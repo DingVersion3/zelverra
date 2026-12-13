@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Zelverra
+Comment=Finds jobs that match your rules and gets you ready to apply
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/zelverra %u
+Terminal=false
+Type=Application
+Icon=zelverra
+Categories=Utility;
+StartupWMClass=zelverra
+
+ 
