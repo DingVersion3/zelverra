@@ -1,0 +1,214 @@
+# Zelverra Frontend Spec
+
+The repo copy of the frontend spec, for agents that cannot open claude.ai. The source of truth is the Zelverra Frontend Spec doc; when they differ, ask in the pull request.
+
+Zelverra's dashboard is modern and minimalist, with light and dark modes the user chooses between. Ding reviews every screen before its phase counts as done.
+
+## Who builds what
+
+OpenCode builds every screen. Claude builds every backend service, writes OpenCode's tickets and reviews its pull requests. Ding reviews everything before a phase is done. Five screens handle personal data: for those, OpenCode only wires fields and buttons to stub services with fake data, so it never sees anyone's real details.
+
+| Screen | Backend service | Personal data |
+| --- | --- | --- |
+| Home | `HomeService` | No |
+| Postings list, posting detail, ghost and evergreen lists | `PostingService` | No |
+| Review queue | `ReviewService` | No |
+| Tracker | `TrackerService` | No |
+| Rules, companies | `RulesService` | No |
+| Sources | `SourceService` | No |
+| AI providers and router | `RouterService` | No |
+| Local model | `LocalModelService` | No |
+| Tracking and data settings, theme switcher | `SettingsService` | No |
+| Fact bank editor | `FactBankService` | Yes |
+| First-run resume import | `ImportService` | Yes |
+| Cloud opt-in warning | `ConsentService` | Yes |
+| Copy panel | `CopyPanelService` | Yes |
+| Alerts settings | `AlertService` | Yes |
+
+Service names are working names until each contract lands in `internal/services/`.
+
+## Look and feel
+
+Neutral greys, one accent colour and plenty of whitespace, so the job data is the loudest thing on screen.
+
+| Decision | Choice |
+| --- | --- |
+| Theme | Full light and dark themes. A switcher offers Light, Dark and System; System is the default, and the choice is saved through `SettingsService` (`GetTheme` / `SetTheme`) |
+| Neutrals | Zinc grey scale for backgrounds, borders and text. Dark mode uses near-black (zinc-950), never pure black |
+| Accent colour | Indigo, used only for primary buttons, links, focus rings and the selected nav item |
+| Typeface | Inter, bundled with the app (the frontend makes no network calls, so no font downloads); tabular numbers in tables and counts |
+| Type scale | 13 px for tables and secondary text, 14 px body, 16 px section titles, 20 to 24 px page titles; weights 400 and 600 only |
+| Spacing | 4 px grid; 16 to 24 px padding inside panels, 32 px between page sections |
+| Corners, borders, shadows | 8 px corners; 1 px borders separate areas; shadows only on menus, dialogs and popovers |
+| Navigation | Left sidebar that collapses to icons, with settings screens grouped under one Settings entry and the theme switcher at its foot |
+| Component library | shadcn/ui on Radix primitives: accessible, minimal by default, and its code lives in the repo |
+| Styling | Tailwind CSS with theme colours as CSS variables, so one class on the root element switches light and dark |
+| Icons | Lucide, 16 px in tables and 20 px in navigation, 1.5 px stroke |
+| Motion | Fades and short slides of 150 ms or less, switched off when the system asks for reduced motion |
+| Smallest window | 1024 × 700 px |
+| Reference feel | Linear and the Vercel dashboard: quiet chrome, content first |
+
+**Status colours.** Each chip is a soft tint with the status word in readable text, so colour is never the only signal.
+
+| Status | Colour |
+| --- | --- |
+| Found | Grey |
+| Filtered out | Grey, dimmed |
+| Needs your call | Amber |
+| Shortlisted | Indigo |
+| Ready | Indigo |
+| Applied | Blue |
+| Interviewing | Violet |
+| Rejected | Red |
+| Offer | Green |
+| No response | Grey, dimmed |
+
+**Design rules**
+
+- Text meets WCAG AA contrast (4.5:1) in both themes. Every screen is checked in light and dark before its pull request opens, with a screenshot of each.
+- One primary button per view; other actions are secondary or ghost buttons.
+- Lists of postings and applications are tables; cards are only for the summaries on Home.
+- No decorative images, gradients or illustrations. Empty states use one icon and one sentence.
+- Every interactive element shows a visible focus ring.
+- Background events (new matches, cooldowns) appear as quiet toasts; source failures also get the banner.
+
+## Screen map
+
+17 screens in three sidebar groups. Indented screens open from the one above.
+
+- **Daily work:** Home · Postings list → Posting detail · Review queue · Tracker · Ghost and evergreen
+- **Settings:** Rules · Companies · Sources · AI providers and router → Local model · Tracking and data settings
+- **Personal data:** First-run resume import (fills) → Fact bank editor (feeds) → Copy panel · Cloud opt-in warning · Alerts settings
+
+The tracker opens the copy panel beside a job.
+
+## Screens
+
+Each screen lists what it shows, what the user can do there, and any state beyond the shared loading, empty and error states. Field names come from the generated Go types, not from this doc.
+
+### First run
+
+A new user goes through five steps in this order, with a progress indicator. Every step except rules can be skipped and finished later in Settings.
+
+1. **Rules:** the job the user wants (title, location, work mode, seniority).
+2. **Sources:** turn on built-in sources and paste any keys they need.
+3. **AI:** the hardware check, then a local model or cloud slots.
+4. **Resume import:** read by the local model, by a cloud model after the opt-in warning, or kept as plain text, depending on step 3.
+5. **Alerts:** optional; skipping leaves every alert off.
+
+### Tray menu
+
+Four items: Open Zelverra, Check now (polls every source at once), Pause checking or Resume checking, and Quit.
+
+### Home
+
+- **Shows:** new matches since the last visit, the number of questions waiting in the review queue, counts by status, any failing source, and which AI slot is active or cooling down.
+- **Actions:** jump to the review queue, the postings list, or a failing source.
+- **States:** first visit before any source has run shows a prompt to set up rules and sources.
+
+### Postings list
+
+- **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where one applies. Ghost-flagged postings are hidden here.
+- **Actions:** sort, filter by status, tier or work mode, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
+
+### Posting detail
+
+- **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the version history (edits and reposts), and the ghost signals behind any ghost score.
+- **Actions:** open the posting in the browser, shortlist, and report a bad posting as misread, wrong match or scam.
+- **States:** a posting with no AI extraction yet shows its title and link with facts marked as pending.
+
+### Review queue
+
+- **Shows:** one question per ambiguity, quoting the exact phrase from the posting (for example "backend-leaning generalist") with a link to the posting.
+- **Actions:** answer the question. The answer is saved as a rule, and the screen shows the rule it created so the user knows it will not be asked again.
+- **States:** an empty queue says no questions are waiting.
+
+### Tracker
+
+- **Shows:** a sortable table of every shortlisted job, with a filter tab per status, showing its status (shortlisted, ready, applied, interviewing, rejected, offer, no response), posting URL, apply URL and the saved posting snapshot.
+- **Actions:** open the apply link in the browser, change status, accept or dismiss the app's no-response suggestion, and open the copy panel beside the job.
+- **States:** a no-response suggestion appears after 21 days with nothing logged (the user can set 14 to 30 days).
+
+### Ghost and evergreen lists
+
+- **Shows:** ghost-flagged postings with the signals that flagged them, and evergreen postings in their own list, ranked lower.
+- **Actions:** un-flag a ghost posting, which returns it to the postings list.
+
+### Rules
+
+- **Shows:** title, seniority (title words and years required), location, work mode, keywords and the skills the user is applying with, plus every rule saved from a review queue answer.
+- **Actions:** add, edit and delete rules, including saved answer rules.
+
+### Companies
+
+- **Shows:** the Tier 1 list, the big-companies switch, the mid-size and small switch, and the blocklist.
+- **Actions:** add or remove Tier 1 and blocked companies, and flip either switch.
+
+### Sources
+
+- **Shows:** every built-in source with an on or off switch, an API key field where the source needs one, generic feed URLs, and each source's health with its last error.
+- **Actions:** enable or disable a source, paste a key, add or remove a feed URL, and retry a failed source.
+- **States:** a failing source shows its name and error here and in the shared failure banner.
+
+### AI providers and router
+
+- **Shows:** the ranked list of slots. Each slot shows its adapter (OpenAI-compatible or Anthropic), model name, local or cloud, whether it passes the eval set, and whether it is available or cooling down, with a countdown.
+- **Actions:** reorder slots by dragging, add a slot (base URL, optional API key and model name, or API key and model name for Anthropic), and remove a slot. Key fields are masked and never shown again after saving.
+
+### Local model
+
+- **Shows:** the hardware check (RAM, GPU memory, processor, free disk space), the tier the computer falls in, and the model matched to it.
+- **Actions:** turn local models on, approve installing Ollama if it is missing, watch the download progress bar, and remove the model.
+- **States:** below the minimum spec, local models are switched off and the screen explains which part of the hardware fell short.
+
+### Tracking and data settings
+
+- **Shows:** the ghost age threshold (default 60 days, with 30 or 90 as options), the no-response window (default 21 days, 14 to 30), and a "Remove all my data" button.
+- **Actions:** change either setting; a changed setting always overrides the tuned default. "Remove all my data" deletes the database and every stored key and account secret, after a confirm dialog that names what goes.
+
+### Personal-data screens
+
+These five screens show the user's own details. OpenCode builds them against fake data from stub services.
+
+#### First-run resume import
+
+- **Shows:** a file picker for the resume and cover letters, then the fields pulled from them for the user to review and correct.
+- **Actions:** import files, correct fields, and confirm.
+- **States:** with a local model, fields fill automatically. Without one, the screen offers the cloud opt-in. With neither, it shows the resume's plain text and explains that the copy panel will use it.
+
+#### Cloud opt-in warning
+
+- **Shows:** a clear warning that personal data will leave the computer and go to the named cloud model.
+- **Actions:** opt in or decline. Declining is the default.
+
+#### Fact bank editor
+
+- **Shows:** experience, projects, skills and contact details.
+- **Actions:** add, edit and delete entries.
+
+#### Copy panel
+
+- **Shows:** fact bank fields beside a job in the tracker, or the resume's plain text when there is no fact bank.
+- **Actions:** copy any field with one click. The panel never fills a form.
+
+#### Alerts settings
+
+- **Shows:** the email and Telegram channels, each off until the user turns it on, and which matches send an instant alert (a Tier 1 company with a near-perfect match) versus the daily digest.
+- **Actions:** enter the user's own email account or Telegram bot details, and turn each channel on or off. Turning one on asks for confirmation first.
+- **States:** a channel that fails to send shows its error.
+
+## Shared components
+
+Built once and reused on every screen, so the same thing always looks the same.
+
+| Component | What it shows | Used on |
+| --- | --- | --- |
+| Status chip | One of the 10 statuses, coloured as in Look and feel | Postings list, detail, tracker, home |
+| Ghost and evergreen labels | A ghost flag with its score, or an evergreen label; visually distinct from status chips | Postings list, detail, ghost and evergreen lists |
+| Source failure banner | Source name and error, with a link to the Sources screen. Stays until the source recovers or is turned off | Top of every screen |
+| Slot status badge | Available, or cooling down with a countdown | Home, AI providers and router |
+| External link | Opens in the user's default browser, never inside the app window | Anywhere a posting or apply URL appears |
+| Loading state | A skeleton of the screen's layout | Every screen |
+| Empty state | One sentence saying why it is empty and the one action that fills it | Every list |
+| Error state | What failed in plain words and a retry button | Every screen |
+| Confirm dialog | Names what will be removed before it goes | Removing a rule, a slot, a source key, the local model, or all of the user's data |

@@ -40,3 +40,7 @@ Thumbs.db
 # Go
 /coverage.out
 /tmp/
+
+# Wails
+.task/
+.wails/
