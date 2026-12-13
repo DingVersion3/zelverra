@@ -28,7 +28,6 @@ export function ThemeSwitcher({ collapsed = false }: { collapsed?: boolean }) {
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
           aria-label={`Theme: ${current.label}`}
           className={cn(
             "w-full justify-start gap-2 px-3 text-muted-foreground hover:text-foreground",

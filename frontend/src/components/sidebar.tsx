@@ -17,20 +17,20 @@ const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+  const location = useLocation();
+  const isActive = location.pathname === item.path;
+
   const link = (
     <NavLink
       to={item.path}
-      end={item.path === "/"}
-      className={({ isActive }) =>
-        cn(
-          "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-          focusRing,
-          isActive
-            ? "bg-primary/10 text-primary"
-            : "text-muted-foreground hover:bg-accent hover:text-foreground",
-          collapsed && "justify-center px-2",
-        )
-      }
+      className={cn(
+        "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+        focusRing,
+        isActive
+          ? "bg-primary/10 text-primary"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+        collapsed && "justify-center px-2",
+      )}
     >
       <item.icon className="size-5 shrink-0" aria-hidden="true" />
       {!collapsed && <span className="truncate">{item.title}</span>}
@@ -76,7 +76,7 @@ export function Sidebar() {
         "flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
         focusRing,
         inSettings
-          ? "text-foreground"
+          ? "bg-primary/10 text-primary"
           : "text-muted-foreground hover:bg-accent hover:text-foreground",
         collapsed && "justify-center px-2",
       )}
@@ -100,7 +100,6 @@ export function Sidebar() {
   const collapseButton = (
     <Button
       variant="ghost"
-      size="sm"
       aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       onClick={() => setCollapsed((value) => !value)}
       className={cn(
