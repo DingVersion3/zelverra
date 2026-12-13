@@ -1,0 +1,42 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.deb
+*.rpm
+*.app/
+*.dmg
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Local user data — never commit
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+/data/
+/imports/
+*.key
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Go
+/coverage.out
+/tmp/
