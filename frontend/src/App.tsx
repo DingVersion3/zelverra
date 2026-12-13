@@ -1,21 +1,48 @@
-import { useEffect, useState } from "react";
-import { SettingsService } from "../bindings/github.com/DingVersion3/zelverra/internal/services";
+import { HashRouter, Navigate, Route, Routes } from "react-router";
 
-// Placeholder until the app shell lands (phase 0, built by OpenCode).
-// It proves the frontend can call the Go backend through the generated bindings.
-export default function App() {
-  const [theme, setTheme] = useState<string>("loading");
+import { Sidebar } from "@/components/sidebar";
+import { ThemeProvider, useTheme } from "@/components/theme-provider";
+import { Toaster } from "@/components/ui/sonner";
+import { allNavItems } from "@/lib/navigation";
+import { PlaceholderPage } from "@/pages/PlaceholderPage";
 
-  useEffect(() => {
-    SettingsService.GetTheme()
-      .then(setTheme)
-      .catch((err: unknown) => setTheme(`error: ${String(err)}`));
-  }, []);
+function AppShell() {
+  const { resolvedTheme } = useTheme();
 
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: 32 }}>
-      <h1>Zelverra</h1>
-      <p>Saved theme: {theme}</p>
-    </main>
+    <>
+      <HashRouter>
+        <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+          <Sidebar />
+          <main className="flex-1 overflow-y-auto">
+            <Routes>
+              {allNavItems.map((item) => (
+                <Route
+                  key={item.path}
+                  path={item.path}
+                  element={
+                    <PlaceholderPage
+                      title={item.title}
+                      phase={item.phase}
+                      icon={item.icon}
+                    />
+                  }
+                />
+              ))}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </main>
+        </div>
+      </HashRouter>
+      <Toaster theme={resolvedTheme} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppShell />
+    </ThemeProvider>
   );
 }
