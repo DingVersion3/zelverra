@@ -91,13 +91,11 @@ jobs:
           sudo apt-get install -y pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
-      - name: Bindings are up to date
-        if: runner.os == 'Linux'
-        run: |
-          wails3 generate bindings -ts
-          git diff --exit-code -- frontend/bindings
       - name: Build
         run: wails3 build
+      - name: Committed bindings match the build
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- frontend/bindings
       - name: Package .deb and .rpm
         if: runner.os == 'Linux'
         run: wails3 task linux:package
