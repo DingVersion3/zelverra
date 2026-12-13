@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -41,6 +42,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia(MEDIA_QUERY).matches,
   );
+  // Set once the user picks a theme so a late GetTheme() answer never
+  // overwrites their choice.
+  const userChosenRef = useRef(false);
 
   // Follow prefers-color-scheme live so "system" updates when the OS changes.
   useEffect(() => {
@@ -56,12 +60,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     SettingsService.GetTheme()
       .then((saved) => {
-        if (!cancelled && isTheme(saved)) {
+        if (!cancelled && !userChosenRef.current && isTheme(saved)) {
           setThemeState(saved);
         }
       })
       .catch(() => {
-        // Keep the system default; nothing to show for a failed read on start.
+        // Keep the system theme, but never fail silently.
+        if (!cancelled) {
+          toast.error("Couldn't load your saved theme.");
+        }
       });
     return () => {
       cancelled = true;
@@ -80,6 +87,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [resolvedTheme]);
 
   const setTheme = useCallback((next: Theme) => {
+    userChosenRef.current = true;
     setThemeState(next);
     SettingsService.SetTheme(next).catch(() => {
       toast.error("Couldn't save the theme. It will reset on the next start.");
