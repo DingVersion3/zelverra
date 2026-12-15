@@ -1,17 +1,22 @@
 # Zelverra big-company list
 #
-# The largest businesses in the United States by revenue: 368 companies,
-# built from Wikidata (data from Wikidata, CC0). It is not taken from any
-# published ranking.
+# The largest businesses in the United States: 407 companies, built from
+# Wikidata (data from Wikidata, CC0). It is not taken from any published
+# ranking.
 #
-# Selection rule: Wikidata items whose country, or whose headquarters'
-# country, is the United States; that are an instance of a kind of business
-# or enterprise, and not of a government agency, nonprofit organization or
-# educational institution; that have no dissolution date; and whose most
-# recent revenue stated in US dollars is at least US$5 billion. They are
-# ranked by that revenue and the top 500 kept; a subsidiary is left out when
-# its parent organization is also on the list. Wikidata's coverage is
-# uneven: a large company with no recent US-dollar revenue there is missing.
+# Selection rule: Wikidata items headquartered in the United States (by
+# country when no headquarters are given) and nowhere else, or else also
+# founded there; that are an instance of a kind of business or enterprise,
+# and not of a government agency, nonprofit organization or educational
+# institution; and that have no dissolution date. A company qualifies if
+# its most recent revenue stated in US dollars is at least US$5 billion.
+# A company with no US-dollar revenue in Wikidata at all qualifies instead
+# if its most recent number of employees is at least 20,000. Companies that
+# qualify by revenue come first, largest revenue first, then those that
+# qualify by employees, most employees first; the top 500 are kept. A
+# subsidiary is left out when a company above it in its chain of parent
+# organizations is also on the list. Wikidata's coverage is uneven: a large
+# company with neither figure there is missing.
 #
 # Queried from the Wikidata Query Service on 2026-12-15.
 # Refresh from the repository root with: go run ./tools/bigcompanies
@@ -19,11 +24,11 @@
 #
 # Format: one company per line, biggest first. Other names for the same
 # company go on the same line, separated by " | "; the comment after a line
-# gives its Wikidata item and revenue. Names are compared after
-# NormalizeCompany, so "Walmart Inc." and "WALMART" both match "Walmart".
-# Matching is exact, never by substring. Aliases that are tickers, codes,
-# web addresses, descriptions, names in another language, shorter than three
-# characters, or common words or phrases are left out.
+# gives its Wikidata item and the figure that qualified it. Names are
+# compared after NormalizeCompany, so "Walmart Inc." and "WALMART" both
+# match "Walmart". Matching is exact, never by substring. Aliases that are
+# tickers, codes, web addresses, descriptions, names in another language,
+# shorter than three characters, or common words or phrases are left out.
 
 Amazon | Amazon.com  # Q3884, US$716.9 billion (2025)
 Walmart | Wal Mart | Wal-Mart Stores | Wall Mart | Wallmart  # Q483551, US$681.0 billion (2024)
@@ -83,7 +88,6 @@ GE Aerospace | GE Aircraft Engines | GE Aviation | General Electric Aircraft Eng
 Progressive Corporation | Progressive Insurance  # Q7248721, US$75.4 billion (2024)
 Lockheed Martin | LockMart | Lockheed  # Q7240, US$71.0 billion (2024)
 Sysco  # Q2376711, US$68.6 billion (2022)
-Bunge Limited | Bunge International  # Q1009458, US$67.2 billion (2022)
 Boeing | United Aircraft and Transport Corp  # Q66, US$66.5 billion (2024)
 Merck & Co. | MSD | Merck Sharp & Dohme  # Q247489, US$64.2 billion (2024)
 Broadcom | Agilent Semiconductor Products Group | Avago Technologies | HP Associates  # Q790060, US$63.9 billion (2025)
@@ -177,7 +181,6 @@ Kraft Heinz  # Q19681433, US$26.5 billion (2022)
 Amgen | Applied Molecular Genetics  # Q470517, US$26.3 billion (2022)
 McDonald's | Macca's | Mc Donalds | McD | McDo | McDonald's Restaurant | Mickey D's  # Q38076, US$25.9 billion (2024)
 BNSF Railway | BNSF | Burlington Northern Santa Fe Railway  # Q267122, US$25.9 billion (2022)
-Flex Ltd. | Flextronics | Flextronics International  # Q1140680, US$25.8 billion (2025)
 EOG Resources | Enron Oil and Gas  # Q1275577, US$25.7 billion (2022)
 Live Nation Entertainment | Live Nation  # Q1061903, US$25.2 billion (2025)
 DXC Technology | DXC Technology Services LLC | dxc  # Q28782856, US$25.0 billion (2017)
@@ -225,8 +228,8 @@ Stryker Corporation  # Q2357515, US$18.4 billion (2022)
 Xerox | Haloid | Haloid Xerox  # Q152433, US$18.0 billion (2015)
 Colgate-Palmolive Company | Colgate & Co | Colgate-Palmolive-Peet  # Q609466, US$18.0 billion (2022)
 BlackRock  # Q219635, US$17.9 billion (2023)
-Estée Lauder Companies | Estee Lauder  # Q1260606, US$17.7 billion (2022)
 Fiserv | First Data Processing  # Q1420513, US$17.7 billion (2022)
+Estée Lauder Companies | Estee Lauder  # Q1260606, US$17.7 billion (2022)
 PPG Industries | PPG  # Q48754, US$17.7 billion (2022)
 Adobe | Adobe Systems  # Q11463, US$17.6 billion (2022)
 Principal Financial Group  # Q3403513, US$17.5 billion (2022)
@@ -253,7 +256,6 @@ Synchrony Financial  # Q18387139, US$15.6 billion (2022)
 Whirlpool Corporation | Upton Machine  # Q1471346, US$15.5 billion (2025)
 Kellogg's | Kelanova | Kellogg Company  # Q856897, US$15.3 billion (2022)
 Xcel Energy  # Q1486956, US$15.3 billion (2022)
-YouTube LLC  # Q112247183, US$15.1 billion (2019)
 Baxter International  # Q761965, US$15.1 billion (2022)
 XPO, Inc.  # Q8042415, US$15.0 billion (2015)
 LabCorp | Laboratory Corporation of America Holdings  # Q6466630, US$14.9 billion (2022)
@@ -304,8 +306,8 @@ Raymond James Financial | Raymond James Financials  # Q7298901, US$11.3 billion 
 S&P Global | McGraw Hill Financial, Inc.  # Q868587, US$11.2 billion (2022)
 AGCO | AGCO Allis | AGCO Tractors | Challenger Equipment  # Q292292, US$11.1 billion (2021)
 Airbnb  # Q63327, US$11.1 billion (2024)
-Penske Automotive Group  # Q1975799, US$11.1 billion (2006)
 eBay | eBay EU liaison office | eBay.com  # Q58024, US$11.1 billion (2025)
+Penske Automotive Group  # Q1975799, US$11.1 billion (2006)
 Simplot | J. R. Simplot Company  # Q3484788, US$11.0 billion (2024)
 Williams Companies  # Q930639, US$11.0 billion (2022)
 American Tower Corporation  # Q4745263, US$10.7 billion (2022)
@@ -322,14 +324,12 @@ Diamondback Energy  # Q65091423, US$9.6 billion (2022)
 Intercontinental Exchange | IntercontinentalExchange Group | IntercontinentalExchange, Inc.  # Q841458, US$9.6 billion (2022)
 Continental Resources  # Q5165314, US$9.5 billion (2022)
 Constellation Brands | Constellation Beers & Spirits | Constellation Wines  # Q1128160, US$9.5 billion (2022)
-Ford Motor Credit Company  # Q1436735, US$9.4 billion (2022)
 CenterPoint Energy | CenterPoint  # Q1053560, US$9.3 billion (2022)
 KLA Corporation | KLA Tencor  # Q624649, US$9.2 billion (2022)
 Perdue Farms | Perdue  # Q7167716, US$9.2 billion (2025)
 Motorola Solutions | Motorola  # Q634815, US$9.1 billion (2022)
 Coterra Energy | Cabot Oil & Gas | Coterra  # Q4035714, US$9.1 billion (2022)
 Vertex Pharmaceuticals  # Q2744099, US$8.9 billion (2022)
-Willis Towers Watson | wtw  # Q21189883, US$8.9 billion (2022)
 Cintas | Acme Industrial Laundry Company  # Q1092571, US$8.8 billion (2022)
 Sirius XM | SIRIUS XM Radio | Sirius XM Satellite Radio | SiriusXM | SiriusXM Satellite Radio  # Q3277465, US$8.7 billion (2024)
 Hertz Global Holdings  # Q95205133, US$8.7 billion (2022)
@@ -346,7 +346,6 @@ Palo Alto Networks  # Q7128508, US$8.0 billion (2024)
 Roper Technologies | Roper Industries  # Q16932392, US$7.9 billion (2025)
 PPL | Pennsylvania Power and Light  # Q2044512, US$7.9 billion (2022)
 Rockwell Automation  # Q1529234, US$7.8 billion (2022)
-Activision Blizzard  # Q344341, US$7.5 billion (2022)
 Suffolk Construction Company  # Q7634545, US$7.5 billion (2025)
 Electronic Arts | EA Games  # Q173941, US$7.4 billion (2022)
 Ametek  # Q470317, US$7.4 billion (2025)
@@ -360,14 +359,12 @@ Cushman & Wakefield  # Q1146061, US$6.9 billion (2017)
 Agilent Technologies | Agilent  # Q393762, US$6.8 billion (2022)
 Yum! Brands | KenHut | KenTaco | KenTacoHut | Taco Bell/KFC Yum! | TacoHut | Tricon Global Restaurants | Yum!  # Q668737, US$6.8 billion (2022)
 Northern Trust  # Q970695, US$6.8 billion (2022)
-Yum China  # Q30645592, US$6.6 billion (2016)
 GlobalFoundries | GloFo | Global Foundries  # Q691592, US$6.6 billion (2021)
 Cincinnati Financial  # Q5120253, US$6.6 billion (2022)
 T. Rowe Price | T. Rowe Price Associates, Inc. | T. Rowe Price Group, Inc.  # Q3511946, US$6.5 billion (2022)
 Hasbro | Hasbro Bradley | Hassenfeld Brothers | Hassenfeld Brothers and Hasbro Bradley  # Q501476, US$6.4 billion (2021)
 Nasdaq, Inc. | NASDAQ OMX Group | National Association of Securities Dealers Automated Quotations  # Q1472929, US$6.2 billion (2022)
 Intuitive Surgical  # Q2743863, US$6.2 billion (2022)
-Organon & Co. | Organon International  # Q903372, US$6.2 billion (2022)
 Teledyne Technologies | RD Instruments | Teledyne Benthos  # Q7696127, US$6.1 billion (2025)
 Alexion Pharmaceuticals | Alexion  # Q204727, US$6.1 billion (2021)
 Warner Music Group | Warner Music  # Q21077, US$6.0 billion (2023)
@@ -391,5 +388,52 @@ GameStop | Babbage's  # Q202210, US$5.3 billion (2024)
 Barnes & Noble | Barnes & Noble Books | Barnes & Noble Booksellers, Inc. | Barnes & Nobles  # Q795454, US$5.2 billion
 Snap-on  # Q1631922, US$5.2 billion (2026)
 Booz Allen Hamilton | Booz Allen  # Q893221, US$5.1 billion (2019)
-CME Group | CME EUROPE  # Q1023876, US$5.0 billion (2022)
 Kind Snacks | Kind Bars | Kind Healthy Snacks  # Q6330925, US$5.0 billion
+R. J. Reynolds Tobacco Company  # Q1759032, 400,000 employees
+Charleys Cheesesteaks | Charley's Grilled Subs | Charleys Philly Steaks  # Q1066777, 213,000 employees
+Hemisphere Media Group  # Q56324202, 208,064 employees
+Century 21 Real Estate | Century 21 | Century21 | Century21 Real Estate Of Japan Ltd.  # Q1054480, 101,000 employees
+Forever Living Products | Forever Living  # Q1002866, 100,000 employees (2006)
+Bath & Body Works, Inc. | L Brands | Limited Brands  # Q931354, 94,600 employees (2014)
+Stop & Shop | Stop & Shop Supermarket Company  # Q3658429, 82,000 employees
+Western Digital | Western Digital Technologies, Inc.  # Q738770, 76,449 employees
+7-Eleven, Inc.  # Q17221821, 76,029 employees (2023)
+Nordstrom  # Q174310, 72,501 employees (2015)
+Halliburton | The Halliburton Oil Well Cementing Co.  # Q656165, 70,000 employees (2014)
+Pilgrim's Corp | Pilgrim's Pride  # Q3388421, 63,000 employees (2025)
+Alcoa | Alco Aluminum | Aluminum Co. of America | Aluminum Company of America  # Q135325, 61,000 employees (2012)
+Kabad  # Q67684488, 58,400 employees
+Wendy's International  # Q2559339, 58,000 employees
+PNC Financial Services | PNC  # Q38928, 52,906 employees
+The Cheesecake Factory  # Q1045842, 38,800 employees (2016)
+Dick's Sporting Goods | Dick's  # Q5272601, 37,600 employees (2015)
+Avery Dennison | Avery Adhesive Label Corp | Avery Adhesive Products, Inc. | Avery Adhesives | Avery Products Corporation | Kum-Kleen Adhesive Products  # Q790650, 36,000 employees
+AMC Theatres | AMC Cinemas | AMC Cines | AMC Entertainment | AMC Loews | AMC Loews Theatres | AMC Theater | AMC Theaters | AMC Theatre | American Multi Cinema | American Multi Cinemas | Cinema Sounds | Durwood Theatre | Durwood Theatres | General Cinemas | General Cinemas Companies Inc. | Planet Movies | Planet Movies by AMC  # Q294721, 34,000 employees (2017)
+Victoria’s Secret  # Q332477, 33,000 employees (2026)
+Virtusa  # Q2516971, 32,000 employees
+Bed Bath & Beyond Inc. | Bed 'n Bath | Bed Bath  # Q813782, 32,000 employees (2022)
+Anheuser-Busch  # Q125074, 30,849 employees
+UST  # Q2471622, 30,000 employees
+Truist Financial | BB&T Corporation | Branch Banking and Trust Company  # Q795486, 30,000 employees
+LKQ Corporation  # Q20711490, 29,500 employees (2014)
+Penske Truck Leasing  # Q7164817, 26,000 employees
+Aéropostale | Aeropostale clothing  # Q794565, 26,000 employees
+Hooters | Hooters of America LLC  # Q1025921, 25,000 employees
+WW International | Weight Watchers | Weight Watchers International  # Q1929466, 25,000 employees (2013)
+Firestone Tire and Rubber Company | Bridgestone-Firestone | Firestone  # Q420837, 23,000 employees
+Dutch Bros. Coffee | Dutch Bros  # Q5317253, 23,000 employees (2025)
+BizLink Holding  # Q141244796, 22,572 employees (2025)
+Medco Health Solutions  # Q1364494, 22,000 employees
+Fanatics, Inc.  # Q18150640, 22,000 employees (2024)
+Estes Express Lines  # Q5401059, 21,700 employees (2021)
+Tenneco | Tenneco Automotive | Tennessee Gas Transmission Company  # Q1509038, 21,000 employees
+Carvana  # Q16247191, 21,000 employees
+Academi | Blackwater | Xe Services  # Q337233, 21,000 employees
+Papa John's | Papa John's Pizza  # Q2759586, 20,700 employees (2013)
+CKE Restaurants  # Q5012359, 20,200 employees (2012)
+Carlson Wagonlit Travel  # Q1043403, 20,000 employees
+Chiquita Brands International  # Q1074666, 20,000 employees
+JetBlue Airways | Jet Blue | JetBlue | JetBlue Air | JetBlue Airlines  # Q161086, 20,000 employees
+Jeld-Wen  # Q1612593, 20,000 employees
+Steak 'n Shake  # Q7605233, 20,000 employees
+Workday, Inc.  # Q8034666, 20,000 employees (2025)

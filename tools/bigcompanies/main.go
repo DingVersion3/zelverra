@@ -1,11 +1,13 @@
 // Command bigcompanies rebuilds internal/rules/bigcompanies.txt, the
 // big-company list that ships with Zelverra, from Wikidata (CC0).
 //
-// The selection rule: businesses in the United States (country, or country
-// of headquarters, is the US) that are not also a government agency,
-// nonprofit or school, not dissolved, with a most recent revenue in US
-// dollars of at least US$5 billion; the top 500 by that revenue, leaving out
-// a subsidiary when its parent organization is also on the list. Each line
+// The selection rule: US businesses (see isUS) that are not also a government agency,
+// nonprofit or school, and not dissolved. One qualifies by a most recent
+// revenue in US dollars of at least US$5 billion or, when Wikidata has no
+// US-dollar revenue for it at all, by a most recent employee count of at
+// least 20,000. Revenue-qualified companies come first by revenue, then
+// employee-qualified ones by employees; the top 500 are kept, leaving out a
+// subsidiary when its parent organization is also on the list. Each line
 // holds the company's English label and its English aliases, minus aliases
 // that would match unrelated employers (see keepAlias). The header written
 // into the file states the rule too; keep the two in step.
@@ -42,11 +44,14 @@ const (
 	userAgent = "ZelverraBigCompanyList/1.0 (https://github.com/DingVersion3/zelverra)"
 	// listSize is how many companies the list holds.
 	listSize = 500
-	// minRevenue is the smallest most-recent revenue, in US dollars, a
-	// company needs. Wikidata has too few US companies with revenue figures
-	// to fill listSize at the scale of the largest companies, so this floor
-	// keeps the list to companies of that scale.
+	// minRevenue is the smallest most-recent revenue, in US dollars, that
+	// qualifies a company. Wikidata has too few US companies with revenue
+	// figures to fill listSize at the scale of the largest companies, so
+	// this floor keeps the list to companies of that scale.
 	minRevenue = 5e9
+	// minEmployees is the smallest most-recent employee count that
+	// qualifies a company with no US-dollar revenue in Wikidata at all.
+	minEmployees = 20000
 	// batchSize is how many companies one query about named items covers.
 	batchSize = 300
 	sep       = "\u001f" // separates values inside GROUP_CONCAT
@@ -70,7 +75,7 @@ var extraAliases = map[string][]string{
 }
 
 // sameCompany maps an item to the item it duplicates, where Wikidata
-// records one company twice with the same revenue. Keep this short.
+// records one company twice. Keep this short.
 var sameCompany = map[string]string{
 	"Q80978":   "Q21404084", // Hewlett-Packard, before its 2015 split, is HP Inc.
 	"Q5376999": "Q5377000",  // Energy Transfer Equity took the name Energy Transfer in 2018
@@ -147,15 +152,30 @@ func main() {
 	}
 }
 
+// figure is the most recent value of one quantity, such as revenue.
+type figure struct {
+	ok     bool    // Wikidata states the quantity at all
+	amount float64 // the most recent value
+	year   string  // its year, or ""
+}
+
+func (f figure) when() string {
+	if f.year == "" {
+		return ""
+	}
+	return " (" + f.year + ")"
+}
+
 // company is one candidate and what Wikidata says about it.
 type company struct {
 	id        string
-	revenue   float64
-	year      string // year of the revenue figure, or ""
+	revenue   figure // most recent US-dollar revenue
+	employees figure // most recent number of employees
 	label     string
 	aliases   []string
 	business  bool
 	excluded  bool // also a government agency, nonprofit or school
+	us        bool // a US company, by isUS
 	dissolved bool
 	parents   []string
 }
@@ -165,7 +185,6 @@ func run(outPath string) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("%d US items with a US-dollar revenue figure of US$%.0f billion or more", len(cands), minRevenue/1e9)
 	ids := make([]string, 0, len(cands))
 	for id := range cands {
 		ids = append(ids, id)
@@ -173,7 +192,7 @@ func run(outPath string) error {
 	sort.Strings(ids)
 	for i := 0; i < len(ids); i += batchSize {
 		batch := ids[i:min(i+batchSize, len(ids))]
-		if err := fetchRevenues(batch, cands); err != nil {
+		if err := fetchFigures(batch, cands); err != nil {
 			return err
 		}
 		if err := fetchDetails(batch, cands); err != nil {
@@ -186,8 +205,12 @@ func run(outPath string) error {
 	for _, c := range cands {
 		why := ""
 		switch {
-		case c.revenue < minRevenue:
-			why = fmt.Sprintf("latest revenue US$%.1f billion (%s)", c.revenue/1e9, c.year)
+		case c.revenue.ok && c.revenue.amount < minRevenue:
+			why = fmt.Sprintf("latest revenue US$%.1f billion%s", c.revenue.amount/1e9, c.revenue.when())
+		case !c.revenue.ok && c.employees.amount < minEmployees:
+			why = fmt.Sprintf("no US-dollar revenue; %s employees%s", thousands(c.employees.amount), c.employees.when())
+		case !c.us:
+			why = "not a US company"
 		case !c.business:
 			why = "not a business"
 		case c.excluded:
@@ -206,11 +229,20 @@ func run(outPath string) error {
 	for _, l := range left {
 		log.Print(l)
 	}
+	// Revenue-qualified companies first, by revenue; then the rest, by
+	// employees.
 	sort.Slice(eligible, func(i, j int) bool {
-		if eligible[i].revenue != eligible[j].revenue {
-			return eligible[i].revenue > eligible[j].revenue
+		a, b := eligible[i], eligible[j]
+		if a.revenue.ok != b.revenue.ok {
+			return a.revenue.ok
 		}
-		return eligible[i].id < eligible[j].id
+		if a.revenue.amount != b.revenue.amount {
+			return a.revenue.amount > b.revenue.amount
+		}
+		if a.employees.amount != b.employees.amount {
+			return a.employees.amount > b.employees.amount
+		}
+		return a.id < b.id
 	})
 
 	eligible = mergeDuplicates(eligible)
@@ -219,6 +251,13 @@ func run(outPath string) error {
 		log.Printf("left out %s (%s): subsidiary of a listed company", s.label, s.id)
 	}
 
+	byRevenue := 0
+	for _, c := range selected {
+		if c.revenue.ok {
+			byRevenue++
+		}
+	}
+	log.Printf("%d companies by revenue, %d by employees", byRevenue, len(selected)-byRevenue)
 	lines := buildLines(selected)
 	text := header(len(lines)) + strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {
@@ -265,7 +304,7 @@ func selectTop(eligible []*company) (selected, left []*company) {
 			}
 		}
 		changed := false
-		for _, c := range selected { // highest revenue first
+		for _, c := range selected { // biggest first
 			for _, p := range c.parents {
 				if p != c.id && in[p] && !excluded[p] {
 					excluded[c.id] = true
@@ -318,9 +357,9 @@ func buildLines(selected []*company) []string {
 			names = append(names, a)
 		}
 		line := strings.Join(names, " | ")
-		comment := fmt.Sprintf("  # %s, US$%.1f billion", c.id, c.revenue/1e9)
-		if c.year != "" {
-			comment += " (" + c.year + ")"
+		comment := fmt.Sprintf("  # %s, US$%.1f billion%s", c.id, c.revenue.amount/1e9, c.revenue.when())
+		if !c.revenue.ok {
+			comment = fmt.Sprintf("  # %s, %s employees%s", c.id, thousands(c.employees.amount), c.employees.when())
 		}
 		lines = append(lines, line+comment)
 	}
@@ -360,6 +399,15 @@ func keepAlias(alias, n string, labelHasDigit, labelASCII bool) bool {
 	return !commonWords[n] && !badAliases[n]
 }
 
+// thousands formats a count with commas: 61000 is "61,000".
+func thousands(n float64) string {
+	s := strconv.FormatFloat(n, 'f', 0, 64)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -379,18 +427,23 @@ func clean(s string) string {
 func header(n int) string {
 	return fmt.Sprintf(`# Zelverra big-company list
 #
-# The largest businesses in the United States by revenue: %d companies,
-# built from Wikidata (data from Wikidata, CC0). It is not taken from any
-# published ranking.
+# The largest businesses in the United States: %d companies, built from
+# Wikidata (data from Wikidata, CC0). It is not taken from any published
+# ranking.
 #
-# Selection rule: Wikidata items whose country, or whose headquarters'
-# country, is the United States; that are an instance of a kind of business
-# or enterprise, and not of a government agency, nonprofit organization or
-# educational institution; that have no dissolution date; and whose most
-# recent revenue stated in US dollars is at least US$%.0f billion. They are
-# ranked by that revenue and the top %d kept; a subsidiary is left out when
-# its parent organization is also on the list. Wikidata's coverage is
-# uneven: a large company with no recent US-dollar revenue there is missing.
+# Selection rule: Wikidata items headquartered in the United States (by
+# country when no headquarters are given) and nowhere else, or else also
+# founded there; that are an instance of a kind of business or enterprise,
+# and not of a government agency, nonprofit organization or educational
+# institution; and that have no dissolution date. A company qualifies if
+# its most recent revenue stated in US dollars is at least US$%.0f billion.
+# A company with no US-dollar revenue in Wikidata at all qualifies instead
+# if its most recent number of employees is at least %s. Companies that
+# qualify by revenue come first, largest revenue first, then those that
+# qualify by employees, most employees first; the top %d are kept. A
+# subsidiary is left out when a company above it in its chain of parent
+# organizations is also on the list. Wikidata's coverage is uneven: a large
+# company with neither figure there is missing.
 #
 # Queried from the Wikidata Query Service on %s.
 # Refresh from the repository root with: go run ./tools/bigcompanies
@@ -398,83 +451,111 @@ func header(n int) string {
 #
 # Format: one company per line, biggest first. Other names for the same
 # company go on the same line, separated by " | "; the comment after a line
-# gives its Wikidata item and revenue. Names are compared after
-# NormalizeCompany, so "Walmart Inc." and "WALMART" both match "Walmart".
-# Matching is exact, never by substring. Aliases that are tickers, codes,
-# web addresses, descriptions, names in another language, shorter than three
-# characters, or common words or phrases are left out.
+# gives its Wikidata item and the figure that qualified it. Names are
+# compared after NormalizeCompany, so "Walmart Inc." and "WALMART" both
+# match "Walmart". Matching is exact, never by substring. Aliases that are
+# tickers, codes, web addresses, descriptions, names in another language,
+# shorter than three characters, or common words or phrases are left out.
 
-`, n, minRevenue/1e9, listSize, time.Now().UTC().Format("2006-01-02"))
+`, n, minRevenue/1e9, thousands(minEmployees), listSize, time.Now().UTC().Format("2006-01-02"))
 }
 
-// usFilter matches items in the United States: by country or by the
-// country of their headquarters.
+// usFilter matches items in the United States, by country or by the
+// country of their headquarters, to find candidates. isUS then decides.
 const usFilter = `{ ?c wdt:P17 wd:Q30 } UNION { ?c wdt:P159/wdt:P17 wd:Q30 }`
 
-// fetchCandidates returns every US item with a US-dollar revenue statement
-// of at least minRevenue. Any company whose latest revenue reaches the floor
-// is among them.
+// fetchCandidates returns every US item that could qualify: those with a
+// US-dollar revenue statement of at least minRevenue, and those with an
+// employee count of at least minEmployees. Any company whose latest figure
+// reaches a floor is among them; fetchFigures then decides.
 func fetchCandidates() (map[string]*company, error) {
-	q := `SELECT DISTINCT ?c WHERE {
+	byRevenue := `SELECT DISTINCT ?c WHERE {
   ` + usFilter + `
   ?c p:P2139/psv:P2139 [ wikibase:quantityAmount ?a ; wikibase:quantityUnit wd:Q4917 ] .
   FILTER(?a >= ` + strconv.FormatFloat(minRevenue, 'f', 0, 64) + `)
 }`
-	rows, err := query(q)
-	if err != nil {
-		return nil, fmt.Errorf("candidates: %w", err)
-	}
+	byEmployees := `SELECT DISTINCT ?c WHERE {
+  ?c p:P1128/ps:P1128 ?e .
+  FILTER(?e >= ` + strconv.Itoa(minEmployees) + `)
+  ` + usFilter + `
+}`
 	out := map[string]*company{}
-	for _, r := range rows {
-		id := entityID(r["c"])
-		out[id] = &company{id: id}
+	for _, q := range []struct{ name, query string }{
+		{"by revenue", byRevenue}, {"by employees", byEmployees},
+	} {
+		rows, err := query(q.query)
+		if err != nil {
+			return nil, fmt.Errorf("candidates %s: %w", q.name, err)
+		}
+		log.Printf("%d US candidates %s", len(rows), q.name)
+		for _, r := range rows {
+			id := entityID(r["c"])
+			out[id] = &company{id: id}
+		}
 	}
 	return out, nil
 }
 
-// fetchRevenues sets each company in a batch to its most recent US-dollar
-// revenue: the latest point in time wins, so an old, larger figure never
-// stands in for a newer one.
-func fetchRevenues(ids []string, cands map[string]*company) error {
-	q := `SELECT ?c ?amt ?time ?rank WHERE {
+// fetchFigures sets each company in a batch to its most recent US-dollar
+// revenue and employee count. The latest point in time wins, so an old,
+// larger figure never stands in for a newer one.
+func fetchFigures(ids []string, cands map[string]*company) error {
+	q := `SELECT ?c ?prop ?amt ?unit ?time ?rank WHERE {
   VALUES ?c { ` + values(ids) + ` }
-  ?c p:P2139 ?st .
-  ?st wikibase:rank ?rank ; psv:P2139 [ wikibase:quantityAmount ?amt ; wikibase:quantityUnit wd:Q4917 ] .
-  OPTIONAL { ?st pq:P585 ?time }
+  {
+    ?c p:P2139 ?st .
+    ?st wikibase:rank ?rank ; psv:P2139 [ wikibase:quantityAmount ?amt ; wikibase:quantityUnit ?unit ] .
+    OPTIONAL { ?st pq:P585 ?time }
+    BIND("revenue" AS ?prop)
+  } UNION {
+    ?c p:P1128 ?st .
+    ?st wikibase:rank ?rank ; psv:P1128 [ wikibase:quantityAmount ?amt ; wikibase:quantityUnit ?unit ] .
+    OPTIONAL { ?st pq:P585 ?time }
+    BIND("employees" AS ?prop)
+  }
 }`
 	rows, err := query(q)
 	if err != nil {
-		return fmt.Errorf("revenues: %w", err)
+		return fmt.Errorf("figures: %w", err)
 	}
 	type best struct {
 		time      string
 		preferred bool
 		amt       float64
 	}
-	bests := map[string]best{}
+	bests := map[[2]string]best{}
 	for _, r := range rows {
 		if strings.HasSuffix(r["rank"], "DeprecatedRank") {
 			continue
 		}
+		if r["prop"] == "revenue" && entityID(r["unit"]) != "Q4917" {
+			continue // not in US dollars
+		}
 		id := entityID(r["c"])
 		amt, err := strconv.ParseFloat(r["amt"], 64)
 		if err != nil {
-			return fmt.Errorf("revenue of %s: %w", id, err)
+			return fmt.Errorf("%s of %s: %w", r["prop"], id, err)
 		}
+		k := [2]string{id, r["prop"]}
 		b := best{time: r["time"], preferred: strings.HasSuffix(r["rank"], "PreferredRank"), amt: amt}
-		cur, ok := bests[id]
+		cur, ok := bests[k]
 		if !ok || later(b.time, b.preferred, b.amt, cur.time, cur.preferred, cur.amt) {
-			bests[id] = b
+			bests[k] = b
 		}
 	}
-	for id, b := range bests {
-		c := cands[id]
+	for k, b := range bests {
+		c := cands[k[0]]
 		if c == nil {
 			continue
 		}
-		c.revenue = b.amt
+		f := figure{ok: true, amount: b.amt}
 		if t := strings.TrimPrefix(b.time, "+"); len(t) >= 4 {
-			c.year = t[:4]
+			f.year = t[:4]
+		}
+		if k[1] == "revenue" {
+			c.revenue = f
+		} else {
+			c.employees = f
 		}
 	}
 	return nil
@@ -482,7 +563,7 @@ func fetchRevenues(ids []string, cands map[string]*company) error {
 
 func values(ids []string) string { return "wd:" + strings.Join(ids, " wd:") }
 
-// later reports whether revenue statement a should win over b: the more
+// later reports whether statement a should win over b: the more
 // recent point in time first (a statement with none is the oldest), then
 // preferred rank, then the larger amount.
 func later(at string, ap bool, aa float64, bt string, bp bool, ba float64) bool {
@@ -502,6 +583,9 @@ func fetchDetails(ids []string, cands map[string]*company) error {
 	q := `SELECT ?c (SAMPLE(?en) AS ?enLabel) (SAMPLE(?mul) AS ?mulLabel)
   (GROUP_CONCAT(DISTINCT ?a; separator="\u001F") AS ?aliases)
   (GROUP_CONCAT(DISTINCT STR(?p); separator=" ") AS ?parents)
+  (GROUP_CONCAT(DISTINCT STR(?hq); separator=" ") AS ?hqCountries)
+  (GROUP_CONCAT(DISTINCT STR(?cc); separator=" ") AS ?countries)
+  (GROUP_CONCAT(DISTINCT STR(?fc); separator=" ") AS ?foundedIn)
   (SAMPLE(?d) AS ?dissolved) (SAMPLE(?b) AS ?business) (SAMPLE(?x) AS ?excluded) WHERE {
   VALUES ?c { ` + values(ids) + ` }
   OPTIONAL { ?c rdfs:label ?en FILTER(LANG(?en) = "en") }
@@ -511,10 +595,14 @@ func fetchDetails(ids []string, cands map[string]*company) error {
     FILTER(LANG(?a) = "en" || LANG(?a) = "mul")
   }
   OPTIONAL {
-    ?c p:P749 ?ps . ?ps ps:P749 ?p ; wikibase:rank ?pr .
+    ?c p:P749 ?ps . ?ps ps:P749 ?p0 ; wikibase:rank ?pr .
     FILTER(?pr != wikibase:DeprecatedRank)
     FILTER NOT EXISTS { ?ps pq:P582 [] } # a past parent has an end time
+    ?p0 wdt:P749* ?p # the parent's own parents count too
   }
+  OPTIONAL { ?c wdt:P159/wdt:P17 ?hq }
+  OPTIONAL { ?c wdt:P17 ?cc }
+  OPTIONAL { ?c wdt:P740/wdt:P17 ?fc }
   OPTIONAL { ?c wdt:P576 ?d }
   BIND(EXISTS { VALUES ?kind { ` + values(businessKinds) + ` } ?c wdt:P31/wdt:P279* ?kind } AS ?b)
   BIND(EXISTS { VALUES ?kind { ` + values(excludedKinds) + ` } ?c wdt:P31/wdt:P279* ?kind } AS ?x)
@@ -541,11 +629,43 @@ func fetchDetails(ids []string, cands map[string]*company) error {
 		for _, p := range strings.Fields(r["parents"]) {
 			c.parents = append(c.parents, entityID(p))
 		}
+		c.us = isUS(r["countries"], r["hqCountries"], r["foundedIn"])
 		c.dissolved = r["dissolved"] != ""
 		c.business = r["business"] == "true"
 		c.excluded = r["excluded"] == "true"
 	}
 	return nil
+}
+
+// isUS decides from lists of country URIs whether a company is a US one.
+// Headquarters decide, or the company's country when no headquarters are
+// given (Wikidata often lists every country a company works in as its
+// country). They must include the US, and either be the US alone or the
+// company was founded in the US: a foreign firm with a US head office as
+// well was founded elsewhere.
+func isUS(countries, hq, founded string) bool {
+	where := hq
+	if strings.TrimSpace(where) == "" {
+		where = countries
+	}
+	if !hasUS(where) {
+		return false
+	}
+	for _, c := range strings.Fields(where) {
+		if entityID(c) != "Q30" {
+			return hasUS(founded)
+		}
+	}
+	return true
+}
+
+func hasUS(countries string) bool {
+	for _, c := range strings.Fields(countries) {
+		if entityID(c) == "Q30" {
+			return true
+		}
+	}
+	return false
 }
 
 func entityID(uri string) string { return uri[strings.LastIndexByte(uri, '/')+1:] }

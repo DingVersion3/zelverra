@@ -126,6 +126,7 @@ func TestIsBig(t *testing.T) {
 		"Johnson & Johnson", "Johnson and Johnson", "AT&T Inc.", "The Home Depot",
 		"Procter & Gamble Co.", "P&G", "J.P. Morgan", "JPMorgan Chase & Co.",
 		"Deere & Company", "Target Corporation", "IBM", "United Parcel Service", "UPS",
+		"PNC Financial Services", "Truist Financial", "Nordstrom", // by employees
 	}
 	for _, name := range big {
 		if !IsBig(NormalizeCompany(name)) {
@@ -151,9 +152,9 @@ func TestBigListIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse embedded list: %v", err)
 	}
-	// Wikidata has US-dollar revenue for about 370 US businesses above the
-	// list's US$5 billion floor; a refresh that falls far short of that
-	// means the query or the data broke.
+	// Wikidata gives about 400 US businesses over the list's floors (US$5
+	// billion revenue, or 20,000 employees); a refresh that falls far short
+	// of that means the query or the data broke.
 	if l.size < 300 || l.size > 500 {
 		t.Errorf("list has %d companies, want 300 to 500", l.size)
 	}
