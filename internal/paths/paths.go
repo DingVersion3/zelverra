@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 const appDirName = "Zelverra"
@@ -19,10 +20,27 @@ func DataDir() (string, error) {
 		return "", fmt.Errorf("find user config folder: %w", err)
 	}
 	dir := filepath.Join(base, appDirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create data folder: %w", err)
+	if err := makePrivateDir(dir); err != nil {
+		return "", err
 	}
 	return dir, nil
+}
+
+// makePrivateDir creates dir if needed and makes it readable by its owner
+// only. MkdirAll leaves an existing folder's mode alone, so the mode is set
+// again in case an older version or another tool made it 0755. Windows has
+// no POSIX modes; there the folder inherits the user profile's access list.
+func makePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create data folder: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("make data folder private: %w", err)
+	}
+	return nil
 }
 
 // DatabaseFile is the SQLite file inside dir.

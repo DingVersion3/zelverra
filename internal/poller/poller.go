@@ -64,6 +64,7 @@ type Outcome struct {
 
 // Poller schedules and runs sources.
 type Poller struct {
+	db       *sql.DB
 	q        *store.Queries
 	registry *sources.Registry
 	postings *postings.Store
@@ -85,6 +86,7 @@ type Poller struct {
 // New returns a poller.
 func New(db *sql.DB, registry *sources.Registry, ps *postings.Store, sec secrets.Store) *Poller {
 	return &Poller{
+		db:       db,
 		q:        store.New(db),
 		registry: registry,
 		postings: ps,
@@ -183,7 +185,9 @@ var ErrAlreadyRunning = errors.New("this source is already being checked")
 
 // RunSource polls one source now, whatever its schedule, and records the run.
 // A failed fetch is returned in the Outcome, not as an error; the error is
-// for problems with Zelverra's own storage.
+// for problems with Zelverra's own storage. A source removed during the run
+// is skipped quietly, and one edited during the run keeps the schedule the
+// edit gave it.
 func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 	p.mu.Lock()
 	if p.running[id] {
@@ -230,17 +234,6 @@ func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 	}
 
 	finished := p.now()
-	if err := p.q.CreateSourceRun(ctx, store.CreateSourceRunParams{
-		SourceID: id, StartedAt: dbtime.Format(started), FinishedAt: dbtime.Format(finished),
-		Ok: boolInt(out.OK), Error: out.Error, Fetched: int64(out.Fetched),
-		NewPostings: int64(out.New), ChangedPostings: int64(out.Changed),
-	}); err != nil {
-		return out, fmt.Errorf("record run of source %d: %w", id, err)
-	}
-	if err := p.q.PruneSourceRuns(ctx, store.PruneSourceRunsParams{SourceID: id, SourceID_2: id}); err != nil {
-		return out, fmt.Errorf("prune runs of source %d: %w", id, err)
-	}
-
 	failures := int64(0)
 	next := finished.Add(p.interval(ctx))
 	if out.OK && res.More {
@@ -250,15 +243,20 @@ func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 		failures = src.ConsecutiveFailures + 1
 		next = finished.Add(Backoff(int(failures)))
 	}
-	if err := p.q.SetSourceSchedule(ctx, store.SetSourceScheduleParams{
-		NextRunAt: sql.NullString{String: dbtime.Format(next), Valid: true}, ConsecutiveFailures: failures, ID: id,
-	}); err != nil {
-		return out, fmt.Errorf("schedule source %d: %w", id, err)
+	stale, err := p.record(ctx, src, out, started, finished, next, failures)
+	if errors.Is(err, errSourceGone) {
+		// Removed while it was being checked: nothing left to record or report.
+		return out, nil
+	}
+	if err != nil {
+		return out, err
 	}
 
 	// Report a change only: ok (or never run) to failing, or failing to ok.
+	// A run of settings the user has since changed says nothing about the
+	// source's health now.
 	wasFailing := hadRun && prev.Ok == 0
-	if p.OnHealth != nil && wasFailing == out.OK {
+	if p.OnHealth != nil && !stale && wasFailing == out.OK {
 		p.OnHealth(HealthChange{SourceID: id, Name: src.Name, Failing: !out.OK, Error: out.Error})
 	}
 	if p.OnNew != nil && out.New > 0 {
@@ -268,6 +266,58 @@ func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 		p.OnChecked(out)
 	}
 	return out, nil
+}
+
+// errSourceGone means the source was removed while it was being checked.
+var errSourceGone = errors.New("source was removed")
+
+// record saves a finished run and the source's next run time in one
+// transaction. The source is read again first, because the user may have
+// changed it while it was being fetched:
+//   - removed: nothing is saved and errSourceGone is returned;
+//   - settings changed, switched on or off, or scheduled again (an edit
+//     makes it due now): the run is saved but the schedule is left alone,
+//     so the newer schedule stands, and stale reports whether the run used
+//     settings that are no longer current.
+func (p *Poller) record(ctx context.Context, src store.Source, out Outcome, started, finished time.Time, next time.Time, failures int64) (stale bool, err error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("start saving run of source %d: %w", src.ID, err)
+	}
+	defer tx.Rollback()
+	q := p.q.WithTx(tx)
+
+	cur, err := q.GetSource(ctx, src.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, errSourceGone
+	}
+	if err != nil {
+		return false, fmt.Errorf("read source %d again: %w", src.ID, err)
+	}
+	stale = cur.Config != src.Config || cur.Enabled != src.Enabled
+	rescheduled := cur.NextRunAt != src.NextRunAt || cur.ConsecutiveFailures != src.ConsecutiveFailures
+
+	if err := q.CreateSourceRun(ctx, store.CreateSourceRunParams{
+		SourceID: src.ID, StartedAt: dbtime.Format(started), FinishedAt: dbtime.Format(finished),
+		Ok: boolInt(out.OK), Error: out.Error, Fetched: int64(out.Fetched),
+		NewPostings: int64(out.New), ChangedPostings: int64(out.Changed),
+	}); err != nil {
+		return false, fmt.Errorf("record run of source %d: %w", src.ID, err)
+	}
+	if err := q.PruneSourceRuns(ctx, store.PruneSourceRunsParams{SourceID: src.ID, SourceID_2: src.ID}); err != nil {
+		return false, fmt.Errorf("prune runs of source %d: %w", src.ID, err)
+	}
+	if !stale && !rescheduled {
+		if err := q.SetSourceSchedule(ctx, store.SetSourceScheduleParams{
+			NextRunAt: sql.NullString{String: dbtime.Format(next), Valid: true}, ConsecutiveFailures: failures, ID: src.ID,
+		}); err != nil {
+			return false, fmt.Errorf("schedule source %d: %w", src.ID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("save run of source %d: %w", src.ID, err)
+	}
+	return stale, nil
 }
 
 func (p *Poller) fetch(ctx context.Context, src store.Source) (sources.Result, error) {

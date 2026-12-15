@@ -27,6 +27,7 @@ type fakeAdapter struct {
 	gotCreds  sources.Credentials
 	calls     int
 	block     chan struct{}
+	entered   chan struct{} // if set, Fetch signals it before blocking
 	needsCred bool
 }
 
@@ -43,6 +44,9 @@ func (f *fakeAdapter) Validate(cfg sources.Config) (sources.Config, string, erro
 }
 
 func (f *fakeAdapter) Fetch(ctx context.Context, cfg sources.Config, creds sources.Credentials) (sources.Result, error) {
+	if f.entered != nil {
+		f.entered <- struct{}{}
+	}
 	if f.block != nil {
 		<-f.block
 	}
@@ -365,5 +369,118 @@ func TestIncrementalAdapterGetsKnownLookup(t *testing.T) {
 	}
 	if inc.calls != 2 || !inc.sawKnown["1"] || inc.sawKnown["2"] {
 		t.Errorf("calls %d, known %v", inc.calls, inc.sawKnown)
+	}
+}
+
+// runWhile starts RunSource, calls during while the fetch is held, then lets
+// the fetch finish and returns RunSource's result.
+func (e *env) runWhile(t *testing.T, id int64, during func()) (Outcome, error) {
+	t.Helper()
+	e.fake.entered = make(chan struct{})
+	e.fake.block = make(chan struct{})
+	type result struct {
+		out Outcome
+		err error
+	}
+	done := make(chan result)
+	go func() {
+		out, err := e.p.RunSource(context.Background(), id)
+		done <- result{out, err}
+	}()
+	<-e.fake.entered
+	during()
+	close(e.fake.block)
+	r := <-done
+	return r.out, r.err
+}
+
+func TestSourceRemovedMidRunIsSkippedQuietly(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	src := e.addSource(t, true)
+	e.fake.result = sources.Result{Postings: []sources.Posting{posting("1")}}
+
+	_, err := e.runWhile(t, src.ID, func() {
+		if err := e.q.DeleteSource(ctx, src.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatalf("a removed source should not be an error: %v", err)
+	}
+	if _, err := e.q.LatestSourceRun(ctx, src.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("run of a removed source was recorded (err %v)", err)
+	}
+	if len(e.health) != 0 || len(e.checked) != 0 {
+		t.Errorf("removed source reported: health %+v, checked %+v", e.health, e.checked)
+	}
+}
+
+func TestSourceChangedMidRunKeepsNewSchedule(t *testing.T) {
+	cases := map[string]struct {
+		change     func(e *env, id int64) error
+		wantHealth bool
+	}{
+		"settings edited": {
+			change: func(e *env, id int64) error {
+				return e.q.UpdateSourceConfig(context.Background(), store.UpdateSourceConfigParams{Name: "Fake", Config: `{"q":"fixed"}`, ID: id})
+			},
+		},
+		"switched off and on": {
+			change: func(e *env, id int64) error {
+				ctx := context.Background()
+				if err := e.q.SetSourceEnabled(ctx, store.SetSourceEnabledParams{Enabled: 0, ID: id}); err != nil {
+					return err
+				}
+				return e.q.SetSourceEnabled(ctx, store.SetSourceEnabledParams{Enabled: 1, ID: id})
+			},
+			// Same settings as the run used, so its result still counts.
+			wantHealth: true,
+		},
+		"switched off": {
+			change: func(e *env, id int64) error {
+				return e.q.SetSourceEnabled(context.Background(), store.SetSourceEnabledParams{Enabled: 0, ID: id})
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			ctx := context.Background()
+			src := e.addSource(t, true)
+			// The source has been failing and is backed off.
+			e.q.SetSourceSchedule(ctx, store.SetSourceScheduleParams{
+				NextRunAt: sql.NullString{String: dbtime.Format(e.now.Add(-time.Minute)), Valid: true}, ConsecutiveFailures: 4, ID: src.ID,
+			})
+			src, _ = e.q.GetSource(ctx, src.ID)
+			e.fake.err = errors.New("feed is gone")
+
+			// Mid-run the user changes the source; the service then makes
+			// it due now with a clean failure count.
+			out, err := e.runWhile(t, src.ID, func() {
+				if err := tc.change(e, src.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.q.SetSourceSchedule(ctx, store.SetSourceScheduleParams{NextRunAt: sql.NullString{}, ConsecutiveFailures: 0, ID: src.ID}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err != nil || out.OK {
+				t.Fatalf("outcome %+v err %v", out, err)
+			}
+			row, _ := e.q.GetSource(ctx, src.ID)
+			if row.NextRunAt.Valid || row.ConsecutiveFailures != 0 {
+				t.Errorf("stale run overwrote the schedule: next %q failures %d", row.NextRunAt.String, row.ConsecutiveFailures)
+			}
+			if run, err := e.q.LatestSourceRun(ctx, src.ID); err != nil || run.Ok != 0 {
+				t.Errorf("run not recorded: %+v %v", run, err)
+			}
+			if len(e.checked) != 1 {
+				t.Errorf("checked reports = %+v", e.checked)
+			}
+			if got := len(e.health) == 1; got != tc.wantHealth {
+				t.Errorf("health reports = %+v, want reported %v", e.health, tc.wantHealth)
+			}
+		})
 	}
 }
