@@ -6,7 +6,6 @@ import {
   Briefcase,
   Calendar,
   CalendarPlus,
-  Check,
   History,
   Loader2,
   MapPin,
@@ -25,6 +24,7 @@ import {
   versionKindLabel,
   workModeLabel,
 } from "@/lib/postings";
+import { cleanError } from "@/lib/errors";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ErrorState } from "@/components/ErrorState";
 import { StatusChip } from "@/components/StatusChip";
@@ -105,15 +105,15 @@ export function PostingDetailPage() {
     try {
       const updated = await PostingService.Shortlist(postingId);
       setDetail((prev) => (prev ? { ...prev, summary: updated } : prev));
-    } catch {
-      toast.error("Couldn't shortlist this posting.");
+    } catch (err) {
+      toast.error(cleanError(err));
     } finally {
       setShortlisting(false);
     }
   };
 
   const summary = detail?.summary;
-  const shortlisted = summary?.status === PostingStatus.StatusShortlisted;
+  const canShortlist = summary?.canShortlist ?? false;
   const factsPending = detail?.facts.state === ExtractionState.ExtractionPending;
   const hasApplyPage =
     Boolean(detail?.applyUrl) && detail?.applyUrl !== summary?.url;
@@ -183,19 +183,19 @@ export function PostingDetailPage() {
                 Open apply page
               </ExternalLink>
             ) : null}
-            <Button
-              onClick={() => void handleShortlist()}
-              disabled={shortlisted || shortlisting}
-            >
-              {shortlisting ? (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              ) : shortlisted ? (
-                <Check aria-hidden="true" />
-              ) : (
-                <BookmarkPlus aria-hidden="true" />
-              )}
-              {shortlisted ? "Shortlisted" : "Shortlist"}
-            </Button>
+            {canShortlist ? (
+              <Button
+                onClick={() => void handleShortlist()}
+                disabled={shortlisting}
+              >
+                {shortlisting ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <BookmarkPlus aria-hidden="true" />
+                )}
+                Shortlist
+              </Button>
+            ) : null}
           </div>
 
           <section className="space-y-3 rounded-lg border border-border p-4">
