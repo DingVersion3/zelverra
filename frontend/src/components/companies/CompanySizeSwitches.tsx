@@ -122,7 +122,7 @@ export function CompanySizeSwitches({
         />
         <SwitchRow
           label="Mid-size and small companies"
-          description="Every company that isn't on the big list."
+          description="Every employer on neither list."
           checked={switches.midsizeSmallOn}
           disabled={busy}
           saving={saving === "small"}
