@@ -4,16 +4,33 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
-	"fmt"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
+	"modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
 )
+
+func init() {
+	// zelverra_lower(text) lower-cases all of Unicode the way Go's
+	// strings.ToLower does. SQLite's own lower() only handles ASCII, so a
+	// search for "école" would miss a title "ÉCOLE Teacher".
+	sqlite.MustRegisterDeterministicScalarFunction("zelverra_lower", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		switch v := args[0].(type) {
+		case string:
+			return strings.ToLower(v), nil
+		case []byte:
+			return strings.ToLower(string(v)), nil
+		}
+		return args[0], nil
+	})
+}
 
 //go:embed migrations/*.sql
 var migrations embed.FS

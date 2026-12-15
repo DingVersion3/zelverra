@@ -48,13 +48,25 @@ type IngestResult struct {
 	Reopen  int // closed postings that came back
 }
 
+// normText lower-cases s and collapses whitespace. A NUL counts as
+// whitespace, so text can never contain the NUL that ContentHash puts
+// between fields.
+func normText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(s), "\x00", " ")), " ")
+}
+
+// locEscaper escapes the "|" that ContentHash puts between locations, so
+// ["a|b", "c"] and ["a", "b|c"] hash differently. Ordinary locations are
+// unchanged, so their hashes are too.
+var locEscaper = strings.NewReplacer(`\`, `\\`, "|", `\|`)
+
 // ContentHash identifies a posting's content: company, title, locations and
 // text, with case and whitespace ignored.
 func ContentHash(p sources.Posting) string {
-	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	norm := normText
 	locs := make([]string, len(p.Locations))
 	for i, l := range p.Locations {
-		locs[i] = norm(l)
+		locs[i] = locEscaper.Replace(norm(l))
 	}
 	sort.Strings(locs)
 	h := sha256.New()

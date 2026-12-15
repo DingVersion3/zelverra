@@ -19,7 +19,7 @@ import (
 //	go test -run='^$' -fuzz='^FuzzList$' -fuzztime=30s ./internal/postings/
 
 // norm mirrors what ContentHash promises to ignore: case and whitespace.
-func norm(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+func norm(s string) string { return normText(s) }
 
 // caseOnly reports whether upper-casing s is a case-only change under
 // strings.ToLower; for a few runes (like the dotless ı) it is not.
@@ -90,9 +90,6 @@ func FuzzContentHash(f *testing.F) {
 		// normalizing hash differently, and ones that match hash the same.
 		same := normalized(p) == normalized(q)
 		if same != (hp == hq) {
-			if !same {
-				knownIssueHashBoundary(t, p, q)
-			}
 			t.Fatalf("normalized equal = %v but hashes equal = %v:\n p %q\n q %q", same, hp == hq, normalized(p), normalized(q))
 		}
 	})
@@ -106,22 +103,6 @@ func normalized(p sources.Posting) [4]string {
 	}
 	sort.Strings(locs)
 	return [4]string{norm(p.Company), norm(p.Title), strings.Join(locs, "\x1f<loc>\x1f"), norm(p.Description)}
-}
-
-// knownIssueHashBoundary skips a known ContentHash gap: fields are joined
-// with a NUL and locations with "|", but neither is escaped, so
-// {Company "a\x00b", Title "c"} and {Company "a", Title "b\x00c"} hash the
-// same, as do Locations ["x|y"] and ["x", "y"]. A matching hash marks a new
-// posting as a duplicate, which hides it from the list. Remove once the
-// fields are length-prefixed or escaped; the seeds then fail until they are.
-func knownIssueHashBoundary(t *testing.T, p, q sources.Posting) {
-	t.Helper()
-	for _, x := range []sources.Posting{p, q} {
-		all := x.Company + x.Title + x.Description + strings.Join(x.Locations, "")
-		if strings.Contains(all, "\x00") || slices.ContainsFunc(x.Locations, func(l string) bool { return strings.Contains(l, "|") }) {
-			t.Skipf("KNOWN ISSUE: ContentHash field boundary collision between %q and %q", normalized(p), normalized(q))
-		}
-	}
 }
 
 // listFixture is a made-up set of postings whose titles and companies hold
@@ -203,8 +184,9 @@ func FuzzList(f *testing.F) {
 		}
 
 		// Search matches title or company as a literal substring: % _ and
-		// \ in it are not wildcards.
-		needle := strings.ToLower(strings.TrimSpace(search))
+		// \ in it are not wildcards, case is folded across all of Unicode,
+		// and a NUL in it is ignored.
+		needle := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(search, "\x00", "")))
 		var want []string
 		for _, fx := range listFixture {
 			if strings.Contains(strings.ToLower(fx.title), needle) || strings.Contains(strings.ToLower(fx.company), needle) {
@@ -222,7 +204,6 @@ func FuzzList(f *testing.F) {
 		sort.Strings(got)
 		sort.Strings(want)
 		if n != len(want) || !slices.Equal(got, want) {
-			knownIssueUnicodeSearch(t, search, got, want)
 			t.Fatalf("search %q matched %q, want %q", search, got, want)
 		}
 
@@ -237,25 +218,6 @@ func FuzzList(f *testing.F) {
 			}
 		}
 	})
-}
-
-// knownIssueUnicodeSearch skips two known List gaps. The search text is
-// lower-cased in Go (all of Unicode) but the columns with SQLite's lower(),
-// which only folds ASCII, so a search for "É" or "école" misses a title
-// "ÉCOLE Teacher" that contains it. And SQLite's LIKE stops reading the
-// pattern at a NUL, so a search holding "\x00" matches as if cut there:
-// "\x00" alone lists every posting. Remove once both sides fold case the
-// same way and NULs are stripped; the saved inputs then fail until they are.
-func knownIssueUnicodeSearch(t *testing.T, search string, got, want []string) {
-	t.Helper()
-	if strings.Contains(search, "\x00") {
-		t.Skipf("KNOWN ISSUE: search %q with a NUL matched %q, want %q", search, got, want)
-	}
-	for _, r := range search {
-		if r > 127 && strings.ToLower(string(r)) != strings.ToUpper(string(r)) {
-			t.Skipf("KNOWN ISSUE: non-ASCII search %q matched %q, want %q", search, got, want)
-		}
-	}
 }
 
 func sameIDs(a, b []Row) bool {
