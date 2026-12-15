@@ -184,6 +184,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Shows:** the sources the user added, grouped as company boards, aggregators and feeds. Each has an on or off switch, its health (working, failing with its last error, not checked yet, or off), when it was last checked and how many postings it returned, and key fields where the source needs a key. A saved key is never shown: only that one is saved.
 - **Actions:** add a source (pick a type, then fill the fields that type asks for, such as company name and board name for a company board), edit or remove it, enable or disable it, save or clear its key, retry one source, and check all sources now.
 - **States:** a failing source shows its name and error here and in the shared failure banner.
+- **Private feed addresses:** the part of a feed's address after "?" (often a private token) is kept in the system's credential store and never shown. When `Source.privateParts` names a field, the screen shows that address without its private part, plus a short note under the field: the private part is saved, editing the address as shown keeps it, and pasting a full address replaces it.
 
 ### AI providers and router
 
