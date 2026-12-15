@@ -94,6 +94,15 @@ type OutputError struct{ Err error }
 func (e *OutputError) Error() string { return "the model's reply was not valid: " + e.Err.Error() }
 func (e *OutputError) Unwrap() error { return e.Err }
 
+// ConfigError: the provider rejected the request itself, as malformed or
+// naming a model it does not have (HTTP 400 or 404). Retrying will not
+// help until the user edits the slot, so the router cools the slot down for
+// 24 hours and shows the error.
+type ConfigError struct{ Err error }
+
+func (e *ConfigError) Error() string { return "the provider rejected the request: " + e.Err.Error() }
+func (e *ConfigError) Unwrap() error { return e.Err }
+
 // ErrNoSlot: no slot can take the request now (none set up, none passed the
 // check set, all cooling down, or the request is personal and there is no
 // local slot).
