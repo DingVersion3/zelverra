@@ -326,6 +326,7 @@ func FuzzFormatRange(f *testing.F) {
 	f.Add("AUD", math.Inf(1), math.NaN(), "PD")
 	f.Add("<script>", 1.0, 2.0, "weekly")
 	f.Add("USD", -5000.0, 1e15, "PA")
+	f.Add("USD", 100e9, 100e9+1, "PA")
 	f.Add("USD", 999999999999999.0, -0.001, "PA")
 	f.Fuzz(func(t *testing.T, currency string, lo, hi float64, interval string) {
 		out := formatRange(currency, lo, hi, interval)
@@ -345,11 +346,11 @@ func FuzzFormatRange(f *testing.F) {
 				}
 			}
 		}
-		// Each finite amount under maxAmount in size is well formed and
+		// Each finite amount up to maxAmount in size is well formed and
 		// reads back as the number given; any other gives "".
 		for _, v := range []float64{lo, hi} {
 			text := groupThousands(v)
-			if math.IsNaN(v) || math.Abs(v) >= maxAmount {
+			if math.IsNaN(v) || math.Abs(v) > maxAmount {
 				if text != "" {
 					t.Fatalf("groupThousands(%v) = %q, want \"\"", v, text)
 				}

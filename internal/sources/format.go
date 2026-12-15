@@ -6,14 +6,15 @@ import (
 	"strings"
 )
 
-// maxAmount bounds the salary amounts worth showing. Anything at or past it
-// is a broken or hostile value, not pay.
-const maxAmount = 1e15
+// maxAmount is the largest salary amount worth showing: 100 billion, well
+// past the biggest pay package anywhere. Anything larger is a broken or
+// hostile value, not pay.
+const maxAmount = 100e9
 
 // usableAmount reports whether v can be a salary amount: positive, finite and
-// under maxAmount. Zero, negative, NaN, infinite and huge amounts are missing.
+// at most maxAmount. Zero, negative, NaN, infinite and huge amounts are missing.
 func usableAmount(v float64) bool {
-	return v > 0 && v < maxAmount
+	return v > 0 && v <= maxAmount
 }
 
 // formatRange renders a salary range as display text, for example
@@ -67,9 +68,9 @@ func intervalSuffix(interval string) string {
 }
 
 // groupThousands formats 120000 as "120,000", -1922 as "-1,922" and 18.5 as
-// "18.50". NaN, infinities and amounts of maxAmount or more in size give "".
+// "18.50". NaN, infinities and amounts larger in size than maxAmount give "".
 func groupThousands(v float64) string {
-	if math.IsNaN(v) || math.Abs(v) >= maxAmount {
+	if math.IsNaN(v) || math.Abs(v) > maxAmount {
 		return ""
 	}
 	if v != math.Trunc(v) {
