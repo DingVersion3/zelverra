@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   ArrowDown,
   ArrowUp,
@@ -37,6 +37,7 @@ import {
   workModeLabel,
   type ListState,
 } from "@/lib/postings";
+import { cleanError } from "@/lib/errors";
 import { relativeTime } from "@/lib/sources";
 import { AddPostingLinkDialog } from "@/pages/postings/AddPostingLinkDialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -244,28 +245,49 @@ export function PostingsPage() {
 
   const query = useMemo(() => toQuery(state), [state]);
 
+  const queryString = searchParams.toString();
+  const listUrl = queryString ? `/postings?${queryString}` : "/postings";
+
+  // All list-state changes replace the current history entry so sorting,
+  // filtering and searching do not pile up Back entries. The detail screen's
+  // Back link already restores state via location.state.
   const applyState = useCallback(
     (patch: Partial<ListState> | ((current: ListState) => ListState)) => {
-      setSearchParams((prev) => {
-        const current = listStateFromParams(prev);
-        const next =
-          typeof patch === "function" ? patch(current) : { ...current, ...patch };
-        return paramsFromListState(next);
-      });
+      setSearchParams(
+        (prev) => {
+          const current = listStateFromParams(prev);
+          const next =
+            typeof patch === "function"
+              ? patch(current)
+              : { ...current, ...patch };
+          return paramsFromListState(next);
+        },
+        { replace: true },
+      );
     },
     [setSearchParams],
   );
 
-  const load = useCallback(async () => {
-    setLoadState({ status: "loading" });
-    try {
-      const page = await PostingService.ListPostings(query);
-      setResult({ postings: page.postings ?? [], total: page.total });
-      setLoadState({ status: "ready" });
-    } catch {
-      setLoadState({ status: "error" });
-    }
-  }, [query]);
+  // A silent reload keeps the current rows on screen; a normal one shows the
+  // skeleton. The background Refresh action reloads silently.
+  const load = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const silent = opts?.silent ?? false;
+      if (!silent) setLoadState({ status: "loading" });
+      try {
+        const page = await PostingService.ListPostings(query);
+        setResult({ postings: page.postings ?? [], total: page.total });
+        setLoadState({ status: "ready" });
+      } catch {
+        if (silent) {
+          toast.error("Couldn't refresh postings.");
+        } else {
+          setLoadState({ status: "error" });
+        }
+      }
+    },
+    [query],
+  );
 
   useEffect(() => {
     void load();
@@ -312,8 +334,8 @@ export function PostingsPage() {
     const off = Events.On(PostingsNew, (event) => {
       const count = event.data.count;
       toast(`${count} new ${count === 1 ? "posting" : "postings"}`, {
-        description: "Found in the background while you were away.",
-        action: { label: "Refresh", onClick: () => void load() },
+        description: "Refresh to see them.",
+        action: { label: "Refresh", onClick: () => void load({ silent: true }) },
       });
     });
     return () => off();
@@ -349,9 +371,7 @@ export function PostingsPage() {
   };
 
   const openPosting = (id: number) => {
-    navigate(`/postings/${id}`, {
-      state: { from: `/postings?${searchParams.toString()}` },
-    });
+    navigate(`/postings/${id}`, { state: { from: listUrl } });
   };
 
   const handleShortlist = async (event: React.MouseEvent, id: number) => {
@@ -364,13 +384,13 @@ export function PostingsPage() {
           posting.id === id ? updated : posting,
         ),
       }));
-    } catch {
-      toast.error("Couldn't shortlist this posting.");
+    } catch (err) {
+      toast.error(cleanError(err));
     }
   };
 
   const handleAdded = () => {
-    void load();
+    void load({ silent: true });
     toast.success("Posting added.");
   };
 
@@ -495,10 +515,13 @@ export function PostingsPage() {
         )
       ) : (
         <div className="rounded-lg border border-border">
-          <Table>
+          <Table className="table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}>
+                <TableHead
+                  className="w-[26%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}
+                >
                   <SortHeaderButton
                     label="Title"
                     sortKey={PostingSort.SortByTitle}
@@ -506,7 +529,10 @@ export function PostingsPage() {
                     onSort={handleSort}
                   />
                 </TableHead>
-                <TableHead aria-sort={ariaSortFor(state, PostingSort.SortByCompany)}>
+                <TableHead
+                  className="w-[12%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByCompany)}
+                >
                   <SortHeaderButton
                     label="Company"
                     sortKey={PostingSort.SortByCompany}
@@ -514,9 +540,10 @@ export function PostingsPage() {
                     onSort={handleSort}
                   />
                 </TableHead>
-                <TableHead>Location &amp; mode</TableHead>
-                <TableHead>Salary</TableHead>
+                <TableHead className="w-[12%]">Location &amp; mode</TableHead>
+                <TableHead className="w-[5%]">Salary</TableHead>
                 <TableHead
+                  className="w-[13%]"
                   aria-sort={
                     state.sort === PostingSort.SortByFound ||
                     state.sort === PostingSort.SortByPosted
@@ -528,7 +555,10 @@ export function PostingsPage() {
                 >
                   <DateSortHeader state={state} onSort={handleSort} />
                 </TableHead>
-                <TableHead aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}>
+                <TableHead
+                  className="w-[32%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}
+                >
                   <SortHeaderButton
                     label="Status"
                     sortKey={PostingSort.SortByStatus}
@@ -542,37 +572,39 @@ export function PostingsPage() {
               {result.postings.map((posting) => (
                 <TableRow
                   key={posting.id}
-                  tabIndex={0}
-                  role="link"
-                  aria-label={`Open ${posting.title} at ${posting.company}`}
                   onClick={() => openPosting(posting.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && event.target === event.currentTarget) {
-                      event.preventDefault();
-                      openPosting(posting.id);
-                    }
-                  }}
-                  className="cursor-pointer focus-visible:bg-primary/10 focus-visible:outline-none"
+                  className="cursor-pointer"
                 >
-                  <TableCell className="max-w-72 truncate font-medium text-foreground">
-                    {posting.title}
+                  <TableCell className="whitespace-normal p-3">
+                    <Link
+                      to={`/postings/${posting.id}`}
+                      state={{ from: listUrl }}
+                      onClick={(event) => event.stopPropagation()}
+                      className="break-words rounded-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      {posting.title}
+                    </Link>
                   </TableCell>
-                  <TableCell className="max-w-48 truncate text-foreground">
+                  <TableCell className="truncate text-foreground">
                     {posting.company}
                   </TableCell>
-                  <TableCell className="max-w-64 truncate text-muted-foreground">
+                  <TableCell className="truncate text-muted-foreground">
                     {locationLine(posting.locations, posting.workModes)}
                   </TableCell>
-                  <TableCell className="text-muted-foreground tabular-nums">
+                  <TableCell className="truncate text-muted-foreground tabular-nums">
                     {posting.salary || "—"}
                   </TableCell>
-                  <TableCell className="text-muted-foreground tabular-nums">
-                    {relativeTime(posting.foundAt) ?? "—"}
+                  <TableCell className="truncate text-muted-foreground tabular-nums">
+                    {relativeTime(
+                      state.sort === PostingSort.SortByPosted
+                        ? posting.postedAt
+                        : posting.foundAt,
+                    ) ?? "—"}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <StatusChip status={posting.status} />
-                      {posting.status !== PostingStatus.StatusShortlisted ? (
+                      {posting.canShortlist ? (
                         <Button
                           variant="ghost"
                           size="sm"
