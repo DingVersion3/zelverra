@@ -1,6 +1,6 @@
 # Zelverra big-company list
 #
-# The largest businesses in the United States: 407 companies, built from
+# The largest businesses in the United States: 403 companies, built from
 # Wikidata (data from Wikidata, CC0). It is not taken from any published
 # ranking.
 #
@@ -16,7 +16,10 @@
 # qualify by employees, most employees first; the top 500 are kept. A
 # subsidiary is left out when a company above it in its chain of parent
 # organizations is also on the list. Wikidata's coverage is uneven: a large
-# company with neither figure there is missing.
+# company with neither figure there is missing. A short table in the
+# script overrides a few items by hand: it drops companies whose Wikidata
+# figures are clearly wrong and keeps US companies the headquarters test
+# misses.
 #
 # Queried from the Wikidata Query Service on 2026-12-15.
 # Refresh from the repository root with: go run ./tools/bigcompanies
@@ -388,11 +391,8 @@ GameStop | Babbage's  # Q202210, US$5.3 billion (2024)
 Barnes & Noble | Barnes & Noble Books | Barnes & Noble Booksellers, Inc. | Barnes & Nobles  # Q795454, US$5.2 billion
 Snap-on  # Q1631922, US$5.2 billion (2026)
 Booz Allen Hamilton | Booz Allen  # Q893221, US$5.1 billion (2019)
+CME Group | CME EUROPE  # Q1023876, US$5.0 billion (2022)
 Kind Snacks | Kind Bars | Kind Healthy Snacks  # Q6330925, US$5.0 billion
-R. J. Reynolds Tobacco Company  # Q1759032, 400,000 employees
-Charleys Cheesesteaks | Charley's Grilled Subs | Charleys Philly Steaks  # Q1066777, 213,000 employees
-Hemisphere Media Group  # Q56324202, 208,064 employees
-Century 21 Real Estate | Century 21 | Century21 | Century21 Real Estate Of Japan Ltd.  # Q1054480, 101,000 employees
 Forever Living Products | Forever Living  # Q1002866, 100,000 employees (2006)
 Bath & Body Works, Inc. | L Brands | Limited Brands  # Q931354, 94,600 employees (2014)
 Stop & Shop | Stop & Shop Supermarket Company  # Q3658429, 82,000 employees
@@ -402,7 +402,6 @@ Nordstrom  # Q174310, 72,501 employees (2015)
 Halliburton | The Halliburton Oil Well Cementing Co.  # Q656165, 70,000 employees (2014)
 Pilgrim's Corp | Pilgrim's Pride  # Q3388421, 63,000 employees (2025)
 Alcoa | Alco Aluminum | Aluminum Co. of America | Aluminum Company of America  # Q135325, 61,000 employees (2012)
-Kabad  # Q67684488, 58,400 employees
 Wendy's International  # Q2559339, 58,000 employees
 PNC Financial Services | PNC  # Q38928, 52,906 employees
 The Cheesecake Factory  # Q1045842, 38,800 employees (2016)

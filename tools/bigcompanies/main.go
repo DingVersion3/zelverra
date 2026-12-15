@@ -81,6 +81,25 @@ var sameCompany = map[string]string{
 	"Q5376999": "Q5377000",  // Energy Transfer Equity took the name Energy Transfer in 2018
 }
 
+// exclude leaves items out whatever Wikidata says, because a figure that
+// qualified them is clearly wrong. A wrong "big" label hides a small
+// company's postings, so this matters more than a missing company. Keep
+// this short, with a reason for each.
+var exclude = map[string]string{
+	"Q1759032":  "R. J. Reynolds Tobacco: 400,000 employees, undated",
+	"Q1066777":  "Charleys Cheesesteaks: 213,000 employees, undated",
+	"Q56324202": "Hemisphere Media Group: 208,064 employees, undated",
+	"Q67684488": "Kabad: 58,400 employees, undated",
+	"Q1054480":  "Century 21 Real Estate: 101,000 employees, undated; counts franchise agents",
+}
+
+// include counts items as US companies when isUS drops them for a second
+// headquarters abroad. Every other rule, including the revenue or
+// employee floor, still applies. Keep this short, with a reason for each.
+var include = map[string]string{
+	"Q1023876": "CME Group: based in Chicago; Wikidata adds a London headquarters",
+}
+
 // knownShort are short all-capital names that are how people name the
 // company, not just stock tickers. Any other alias of five capital letters
 // or fewer is treated as a ticker and dropped.
@@ -209,7 +228,9 @@ func run(outPath string) error {
 			why = fmt.Sprintf("latest revenue US$%.1f billion%s", c.revenue.amount/1e9, c.revenue.when())
 		case !c.revenue.ok && c.employees.amount < minEmployees:
 			why = fmt.Sprintf("no US-dollar revenue; %s employees%s", thousands(c.employees.amount), c.employees.when())
-		case !c.us:
+		case exclude[c.id] != "":
+			why = "excluded by hand: " + exclude[c.id]
+		case !c.us && include[c.id] == "":
 			why = "not a US company"
 		case !c.business:
 			why = "not a business"
@@ -443,7 +464,10 @@ func header(n int) string {
 # qualify by employees, most employees first; the top %d are kept. A
 # subsidiary is left out when a company above it in its chain of parent
 # organizations is also on the list. Wikidata's coverage is uneven: a large
-# company with neither figure there is missing.
+# company with neither figure there is missing. A short table in the
+# script overrides a few items by hand: it drops companies whose Wikidata
+# figures are clearly wrong and keeps US companies the headquarters test
+# misses.
 #
 # Queried from the Wikidata Query Service on %s.
 # Refresh from the repository root with: go run ./tools/bigcompanies
