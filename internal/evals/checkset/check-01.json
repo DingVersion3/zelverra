@@ -1,0 +1,43 @@
+{
+  "id": "check-01",
+  "occupation": "home-health-aides",
+  "source_url": "https://example.com/jobs/check-01",
+  "input": {
+    "title": "Home Health Aide - Dayton & Springfield - $16-$19/hr",
+    "company": "Bramblecrest Home Care",
+    "location": "Dayton, OH",
+    "text": "Bramblecrest Home Care is growing, and we are hiring caring Home Health Aides to support seniors and adults with disabilities in their own homes across the Dayton and Springfield areas. This is an in-person, field-based role: you travel to each client's home.\n\nWhat you'll do:\n- Help clients with bathing, dressing, grooming and toileting\n- Prepare light meals and do light housekeeping\n- Remind clients to take their medications\n- Record visit notes in our mobile app (training provided)\n- Report changes in a client's condition to the nurse supervisor\n\nWhat we need from you:\n- State-tested Home Health Aide (HHA) or Certified Nursing Assistant (CNA) certification\n- Current CPR certification, or willingness to get it in your first 30 days\n- Valid driver's license, reliable transportation and auto insurance\n- Able to lift up to 50 lbs with assistance\n\nNo experience? That's ok - this is an entry-level role and new HHAs are welcome! We pair every new aide with a mentor for their first two weeks.\n\nSchedule: visits are Monday through Friday between 7am and 7pm, with occasional weekend coverage. Full-time and part-time caseloads available.\n\nPay and benefits:\n- $16.00 - $19.00 per hour, depending on certification\n- Mileage reimbursement between client visits\n- Weekly pay, paid time off, 401(k) with match\n\nBramblecrest Home Care is an equal opportunity employer. Questions? Email careers@example.com.\n"
+  },
+  "labels": {
+    "title": "Home Health Aide",
+    "seniority": "entry",
+    "years_required": null,
+    "stack": [
+      "HHA certification",
+      "CNA certification",
+      "CPR certification",
+      "Driver's license"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Dayton, OH",
+      "Springfield, OH"
+    ],
+    "salary": {
+      "min": 16,
+      "max": 19,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": [
+      {
+        "field": "other",
+        "phrase": "occasional weekend coverage",
+        "question": "How often are you willing to work weekends?"
+      }
+    ]
+  },
+  "ci": false
+}

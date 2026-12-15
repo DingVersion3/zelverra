@@ -1,0 +1,40 @@
+{
+  "id": "check-05",
+  "occupation": "fast-food-counter-workers",
+  "source_url": "https://example.com/jobs/check-05",
+  "input": {
+    "title": "Shift Leader",
+    "company": "Saffronbell Taqueria",
+    "location": "Fort Worth, TX",
+    "text": "Saffronbell Taqueria is looking for an energetic Shift Leader for our Fort Worth (Alliance) restaurant.\n\nThe Shift Leader runs the floor when the General Manager is away: you lead a crew of 6-10, open or close the store, handle cash deposits, and make sure every guest leaves happy. This is a lead role with real responsibility and a path to Assistant Manager.\n\nResponsibilities:\n- Lead, coach and schedule crew members during your shift\n- Count drawers, prepare bank deposits and complete shift reports\n- Check food temperatures and follow food safety procedures\n- Resolve guest complaints with a smile\n\nRequirements:\n- At least 1 year of restaurant experience required, including some time supervising others\n- ServSafe Food Protection Manager certification, or able to pass it within 60 days\n- Basic math and cash handling skills\n- Reliable transportation; this position may require occasional travel to nearby stores to cover shifts\n\nPay: $16.50 - $18.00 an hour, plus a quarterly bonus based on store results. Benefits include medical insurance after 60 days, paid vacation, and 50% off meals.\n\nSaffronbell Taqueria is an equal opportunity employer.\n"
+  },
+  "labels": {
+    "title": "Shift Leader",
+    "seniority": "lead",
+    "years_required": 1,
+    "stack": [
+      "ServSafe Food Protection Manager certification",
+      "Cash handling"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Fort Worth, TX"
+    ],
+    "salary": {
+      "min": 16.5,
+      "max": 18,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": [
+      {
+        "field": "locations",
+        "phrase": "occasional travel to nearby stores to cover shifts",
+        "question": "How far are you willing to travel to cover shifts at other stores?"
+      }
+    ]
+  },
+  "ci": false
+}

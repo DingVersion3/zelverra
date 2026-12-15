@@ -1,0 +1,41 @@
+{
+  "id": "check-13",
+  "occupation": "customer-service-reps",
+  "source_url": "https://example.com/jobs/check-13",
+  "input": {
+    "title": "Customer Service Representative I",
+    "company": "Glimmerbrook Insurance Services",
+    "location": "Tampa, FL",
+    "text": "Glimmerbrook Insurance Services | Customer Service Representative I | Tampa, FL\n\nGlimmerbrook Insurance Services helps homeowners and drivers across Florida with their insurance questions. Our customer service team answers calls, chats and emails from policyholders about billing, coverage changes and claims status.\n\nWhat you'll do\n- Answer 40-60 inbound calls a day and respond to chats and emails\n- Explain bills, take payments and update policies in Salesforce\n- Send claims questions to the right adjuster\n- Document every contact clearly\n\nWhat we're looking for\n- 1 year of customer service experience required (call center experience is a plus)\n- Comfortable with Microsoft Office and learning new systems\n- Clear, friendly phone voice\n- Bilingual in English and Spanish preferred\n\nWhere you'll work: this role is hybrid after training. Training lasts 8 weeks and is fully in our Tampa office; after that you'll work from home 3 days a week.\n\nPay: $19.00 per hour. We also offer a monthly performance incentive, medical, dental and vision insurance, a 401(k) with match, and 15 days of paid time off in your first year.\n\nGlimmerbrook Insurance Services is an equal opportunity employer.\n"
+  },
+  "labels": {
+    "title": "Customer Service Representative I",
+    "seniority": "unknown",
+    "years_required": 1,
+    "stack": [
+      "Salesforce",
+      "Microsoft Office",
+      "Spanish"
+    ],
+    "work_modes": [
+      "hybrid"
+    ],
+    "locations": [
+      "Tampa, FL"
+    ],
+    "salary": {
+      "min": 19,
+      "max": 19,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": [
+      {
+        "field": "work_modes",
+        "phrase": "hybrid after training",
+        "question": "Can you work fully in the office for the first 8 weeks?"
+      }
+    ]
+  },
+  "ci": false
+}

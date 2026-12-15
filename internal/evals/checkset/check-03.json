@@ -1,0 +1,40 @@
+{
+  "id": "check-03",
+  "occupation": "retail-salespersons",
+  "source_url": "https://example.com/jobs/check-03",
+  "input": {
+    "title": "Part-Time Sales Associate - Boise, ID",
+    "company": "Zinniford Outfitters",
+    "location": "Boise, ID",
+    "text": "Love the outdoors? Join the Zinniford Outfitters team at our Boise store!\n\nAs a Part-Time Sales Associate you'll help hikers, climbers and campers find the right gear, keep the sales floor stocked and tidy, and process purchases and returns at the register. This is an entry-level position - retail experience is nice but not required, and we'll teach you everything you need to know about our products.\n\nYou'll be great here if you:\n- Enjoy talking with people and solving problems\n- Can work at least 15-25 hours a week, including evenings and at least one weekend day\n- Are comfortable using a point-of-sale (POS) system\n- Can stand for long periods and lift boxes up to 30 pounds\n- Speak Spanish (a plus, not required)\n\nPay: $15.50/hour plus commission on footwear sales. Employee discount of 40% on all gear, and free rentals on your days off.\n\nAll work is in store; this is not a remote role. Zinniford Outfitters is proud to be an equal opportunity employer.\n"
+  },
+  "labels": {
+    "title": "Part-Time Sales Associate",
+    "seniority": "entry",
+    "years_required": null,
+    "stack": [
+      "POS system",
+      "Spanish"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Boise, ID"
+    ],
+    "salary": {
+      "min": 15.5,
+      "max": 15.5,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": [
+      {
+        "field": "salary",
+        "phrase": "plus commission on footwear sales",
+        "question": "How much do you expect commission to add to the hourly pay?"
+      }
+    ]
+  },
+  "ci": false
+}

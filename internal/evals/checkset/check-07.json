@@ -1,0 +1,38 @@
+{
+  "id": "check-07",
+  "occupation": "general-operations-managers",
+  "source_url": "https://example.com/jobs/check-07",
+  "input": {
+    "title": "Director of Operations (Hybrid)",
+    "company": "Larkmoor Hospitality Group",
+    "location": "Charlotte, NC",
+    "text": "Larkmoor Hospitality Group owns and operates eleven select-service hotels in the Carolinas. We're looking for a Director of Operations to lead hotel performance across the portfolio.\n\nIn this role you will:\n* Oversee the general managers of all eleven properties\n* Own each hotel's P&L, budget and capital plan\n* Drive guest satisfaction scores and brand standards audits\n* Recruit, develop and retain strong hotel leaders\n* Partner with sales, revenue management and finance on the annual plan\n\nYou have:\n* 8 or more years of hotel operations experience, with at least 3 years over multiple properties\n* Proven P&L management and budgeting experience\n* Advanced Microsoft Excel and comfort with revenue management systems\n* A valid driver's license; you will visit properties regularly\n\nWork arrangement: hybrid, 3 days per week in our Charlotte office, with the rest of the week spent at properties or at home.\n\nWe offer a competitive salary, an annual bonus, a company car allowance, full benefits and hotel discounts across the brand.\n"
+  },
+  "labels": {
+    "title": "Director of Operations",
+    "seniority": "director",
+    "years_required": 8,
+    "stack": [
+      "P&L management",
+      "Budgeting",
+      "Microsoft Excel",
+      "Revenue management systems",
+      "Driver's license"
+    ],
+    "work_modes": [
+      "hybrid"
+    ],
+    "locations": [
+      "Charlotte, NC"
+    ],
+    "salary": null,
+    "ambiguities": [
+      {
+        "field": "salary",
+        "phrase": "competitive salary",
+        "question": "What is the lowest salary you would accept for this role?"
+      }
+    ]
+  },
+  "ci": false
+}

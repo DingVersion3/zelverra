@@ -150,6 +150,11 @@ type RouterService struct {
 	// Extraction provides it; nil counts none. Set it before the app runs.
 	Waiting func(ctx context.Context) (int, error)
 
+	// SlotReady is called when a slot becomes available, for example when
+	// it passes the check set, so extraction can start without waiting
+	// for its next timed pass. Set it before the app runs.
+	SlotReady func()
+
 	// Check-set runs happen in the background, under base, which
 	// ServiceShutdown cancels.
 	base context.Context
@@ -194,6 +199,9 @@ func (s *RouterService) slotChanged(id int64) {
 	if err != nil {
 		log.Printf("router: %v", err)
 		return
+	}
+	if sl.Status == SlotAvailable && s.SlotReady != nil {
+		s.SlotReady()
 	}
 	s.emit(EventSlotChanged, SlotChangedEvent{Slot: sl})
 }
