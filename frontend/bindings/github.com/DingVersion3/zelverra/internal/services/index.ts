@@ -18,6 +18,7 @@ export {
     CompanyList,
     CompanyTier,
     ExtractionState,
+    FilterSettings,
     PostingSort,
     PostingStatus,
     RuleKind,

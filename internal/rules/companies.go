@@ -97,18 +97,22 @@ func NormalizeCompany(name string) string {
 }
 
 // joinSingles joins each run of two or more one-character words into one
-// word, so "u s bank" becomes "us bank". It reuses words' backing array.
+// word, so "u s bank" becomes "us bank". It reuses words' backing array and
+// takes time linear in the input, however long a run is.
 func joinSingles(words []string) []string {
 	out := words[:0]
-	run := false // the last word in out is a run of single characters
-	for _, w := range words {
-		single := utf8.RuneCountInString(w) == 1
-		if single && run {
-			out[len(out)-1] += w
+	for i := 0; i < len(words); {
+		j := i
+		for j < len(words) && utf8.RuneCountInString(words[j]) == 1 {
+			j++
+		}
+		if j-i < 2 {
+			out = append(out, words[i])
+			i++
 			continue
 		}
-		out = append(out, w)
-		run = single
+		out = append(out, strings.Join(words[i:j], ""))
+		i = j
 	}
 	return out
 }

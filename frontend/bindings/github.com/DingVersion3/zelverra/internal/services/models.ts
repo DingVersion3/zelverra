@@ -100,6 +100,21 @@ export enum ExtractionState {
 };
 
 /**
+ * FilterSettings names a settings screen that holds the rule hiding a
+ * posting.
+ */
+export enum FilterSettings {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    FilterSettingsNone = "",
+    FilterSettingsRules = "rules",
+    FilterSettingsCompanies = "companies",
+};
+
+/**
  * FilterSummary says how many open postings the rules show and hide.
  */
 export interface FilterSummary {
@@ -288,6 +303,12 @@ export interface PostingSummary {
      * posting, or is "" when they don't.
      */
     "filterReason": string;
+
+    /**
+     * FilterSettings names the settings screen where the user can change
+     * what hides this posting, or is "" when nothing hides it.
+     */
+    "filterSettings": FilterSettings;
 
     /**
      * FoundAt is when Zelverra first saw it; PostedAt is when the source
