@@ -37,7 +37,7 @@ func applyRules(ctx context.Context, q *store.Queries, id int64, status, hash st
 
 // cachedYears returns the years required that extraction read from the
 // text with this hash under the current schema version, or nil.
-func cachedYears(ctx context.Context, q *store.Queries, hash string) (*int, error) {
+func cachedYears(ctx context.Context, q *store.Queries, hash string) (*float64, error) {
 	f, err := q.GetPostingFacts(ctx, store.GetPostingFactsParams{ContentHash: hash, SchemaVersion: extract.SchemaVersion})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -52,12 +52,12 @@ func cachedYears(ctx context.Context, q *store.Queries, hash string) (*int, erro
 }
 
 // yearsOf reads years_required from stored facts JSON; "" means none.
-func yearsOf(facts string) (*int, error) {
+func yearsOf(facts string) (*float64, error) {
 	if facts == "" {
 		return nil, nil
 	}
 	var f struct {
-		YearsRequired *int `json:"years_required"`
+		YearsRequired *float64 `json:"years_required"`
 	}
 	if err := json.Unmarshal([]byte(facts), &f); err != nil {
 		return nil, fmt.Errorf("read stored facts: %w", err)

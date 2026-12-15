@@ -199,12 +199,20 @@ type PostingFacts struct {
 	// Error says why extraction failed, in plain words; empty otherwise.
 	Error     string    `json:"error"`
 	Seniority Seniority `json:"seniority"`
-	// YearsRequired is the fewest years of experience the posting asks for.
-	YearsRequired *int `json:"yearsRequired"`
+	// YearsRequired is the fewest years of experience the posting asks
+	// for, in years (6 months is 0.5). 0: the posting says no experience
+	// is required. null: it says nothing about experience.
+	YearsRequired *float64 `json:"yearsRequired"`
+	// YearsText is YearsRequired in words for display: "No experience
+	// required", "6 months", "3 years", or "Not stated". Empty unless
+	// State is done.
+	YearsText string `json:"yearsText"`
 	// Stack is the tools, skills, licenses and certifications it asks for.
-	Stack       []string     `json:"stack"`
-	WorkModes   []WorkMode   `json:"workModes"`
-	Locations   []string     `json:"locations"`
+	Stack     []string   `json:"stack"`
+	WorkModes []WorkMode `json:"workModes"`
+	Locations []string   `json:"locations"`
+	// Salary is null when the posting states no pay (show "Salary not
+	// found"); the job board's own pay field counts as stated.
 	Salary      *SalaryFacts `json:"salary"`
 	Ambiguities []Ambiguity  `json:"ambiguities"`
 	// Model is the model that read it, and ExtractedAt when (RFC 3339).
@@ -518,6 +526,7 @@ func doneFacts(row store.PostingFact) (PostingFacts, error) {
 		f.Seniority = Seniority(x.Seniority)
 	}
 	f.YearsRequired = x.YearsRequired
+	f.YearsText = yearsText(x.YearsRequired)
 	f.Stack = append(f.Stack, x.Stack...)
 	for _, m := range x.WorkModes {
 		f.WorkModes = append(f.WorkModes, WorkMode(m))
@@ -591,4 +600,24 @@ func formatAmount(v float64) string {
 		fmt.Fprintf(&b, ".%02d", cents)
 	}
 	return b.String()
+}
+
+// yearsText writes years of experience out for display.
+func yearsText(y *float64) string {
+	switch {
+	case y == nil:
+		return "Not stated"
+	case *y == 0:
+		return "No experience required"
+	case *y < 1:
+		months := int(math.Round(*y * 12))
+		if months <= 1 {
+			return "1 month"
+		}
+		return strconv.Itoa(months) + " months"
+	case *y == 1:
+		return "1 year"
+	default:
+		return strconv.FormatFloat(*y, 'f', -1, 64) + " years"
+	}
 }

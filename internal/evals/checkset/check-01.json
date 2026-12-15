@@ -11,7 +11,7 @@
   "labels": {
     "title": "Home Health Aide",
     "seniority": "entry",
-    "years_required": null,
+    "years_required": 0,
     "stack": [
       "HHA certification",
       "CNA certification",

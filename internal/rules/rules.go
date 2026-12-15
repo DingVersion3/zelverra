@@ -117,7 +117,7 @@ type Posting struct {
 	// YearsRequired is the fewest years of experience AI extraction read
 	// from the posting; nil until it has read it, or when the posting names
 	// none. Unknown years always pass.
-	YearsRequired *int
+	YearsRequired *float64
 }
 
 // Verdict is what the rules decided about one posting.
@@ -182,8 +182,8 @@ func Evaluate(p Posting, s Set) Verdict {
 			return fail(CodeSeniority, 0, string(lvl))
 		}
 	}
-	if max, years := s.Settings.MaxYearsRequired, p.YearsRequired; max != nil && years != nil && *years > *max {
-		return fail(CodeYears, 0, strconv.Itoa(*years))
+	if max, years := s.Settings.MaxYearsRequired, p.YearsRequired; max != nil && years != nil && *years > float64(*max) {
+		return fail(CodeYears, 0, strconv.FormatFloat(*years, 'f', -1, 64))
 	}
 	if !Fits(p, s.Settings.WorkModes, values(byKind[KindLocation]), values(byKind[KindRemoteLocation])) {
 		return fail(CodeWhere, 0, "")

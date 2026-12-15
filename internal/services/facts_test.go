@@ -80,9 +80,9 @@ func TestFactsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := e.factsOf(t, id)
-	lo, hi, two := 24.0, 31.5, 2
+	lo, hi, two := 24.0, 31.5, 2.0
 	want := PostingFacts{
-		State: ExtractionDone, Seniority: "", YearsRequired: &two, Stack: []string{"Excel", "Filing"},
+		State: ExtractionDone, Seniority: "", YearsRequired: &two, YearsText: "2 years", Stack: []string{"Excel", "Filing"},
 		WorkModes: []WorkMode{WorkModeOnsite}, Locations: []string{"Springfield, IL"},
 		Salary:      &SalaryFacts{Min: &lo, Max: &hi, Currency: "USD", Period: SalaryHour, Text: "$24–$31.50 an hour"},
 		Ambiguities: []Ambiguity{{Field: FactOther, Phrase: "File things", Question: "Which things?"}},
@@ -222,3 +222,23 @@ func TestSalaryText(t *testing.T) {
 }
 
 func sqlString(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+
+func TestYearsText(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, tc := range []struct {
+		in   *float64
+		want string
+	}{
+		{nil, "Not stated"},
+		{f(0), "No experience required"},
+		{f(0.5), "6 months"},
+		{f(0.08), "1 month"},
+		{f(1), "1 year"},
+		{f(2.5), "2.5 years"},
+		{f(10), "10 years"},
+	} {
+		if got := yearsText(tc.in); got != tc.want {
+			t.Errorf("yearsText(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

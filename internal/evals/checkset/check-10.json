@@ -11,7 +11,7 @@
   "labels": {
     "title": "Cashier",
     "seniority": "entry",
-    "years_required": null,
+    "years_required": 0,
     "stack": [
       "POS system",
       "Cash handling"

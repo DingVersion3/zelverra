@@ -13,7 +13,7 @@ import (
 // posting text's content hash and this version, so a bump is what makes
 // every posting be read again with the new instructions; without one, old
 // facts stay in use.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // Cache states, in posting_facts.state.
 const (
@@ -39,10 +39,11 @@ type Facts struct {
 	// Seniority: intern, entry, mid, senior, lead, director, or "unknown"
 	// when the posting doesn't say.
 	Seniority string `json:"seniority"`
-	// YearsRequired is the fewest years of experience asked for; nil when
-	// the posting names none. "Preferred" years count only when no
-	// required figure is given.
-	YearsRequired *int `json:"years_required"`
+	// YearsRequired is the fewest years of experience asked for, in years
+	// (months as fractions: 6 months is 0.5). 0 means the posting says no
+	// experience is required; nil means it says nothing about experience.
+	// "Preferred" years count only when no required figure is given.
+	YearsRequired *float64 `json:"years_required"`
 	// Stack: tools, technologies, skills, licenses and certifications the
 	// posting asks for, as short names ("Python", "CNA license",
 	// "Forklift certification").

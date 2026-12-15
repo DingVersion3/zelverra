@@ -87,7 +87,7 @@ func (q *Queries) ListPostingIDsByHash(ctx context.Context, contentHash string) 
 }
 
 const listPostingsToExtract = `-- name: ListPostingsToExtract :many
-SELECT p.id, p.company, p.title, p.locations, p.content_hash,
+SELECT p.id, p.company, p.title, p.locations, p.salary, p.content_hash,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
                       WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
 FROM postings p
@@ -109,6 +109,7 @@ type ListPostingsToExtractRow struct {
 	Company     string
 	Title       string
 	Locations   string
+	Salary      string
 	ContentHash string
 	Description string
 }
@@ -130,6 +131,7 @@ func (q *Queries) ListPostingsToExtract(ctx context.Context, arg ListPostingsToE
 			&i.Company,
 			&i.Title,
 			&i.Locations,
+			&i.Salary,
 			&i.ContentHash,
 			&i.Description,
 		); err != nil {
