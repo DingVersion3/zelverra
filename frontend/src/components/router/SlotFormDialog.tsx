@@ -58,7 +58,11 @@ export function SlotFormDialog({
 
   // Reset the form each time the dialog opens.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // Don't keep a typed key in memory once the dialog is closed.
+      setApiKey("");
+      return;
+    }
     setError(null);
     setSubmitting(false);
     if (editing) {
