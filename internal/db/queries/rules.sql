@@ -38,15 +38,31 @@ DELETE FROM companies WHERE id = ?;
 
 -- name: ListPostingsToFilter :many
 -- A batch of postings after an id, with what the rules read: its newest
--- text included.
+-- text, and the facts AI extraction read from it under this schema version
+-- ('' when there are none).
 SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
        p.tier, p.filter_code, p.filter_rule_id, p.filter_detail,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
-                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
+                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description,
+       CAST(COALESCE((SELECT f.facts FROM posting_facts f
+                      WHERE f.content_hash = p.content_hash AND f.schema_version = sqlc.arg(schema_version)
+                        AND f.state = 'done'), '') AS TEXT) AS facts
 FROM postings p
 WHERE p.id > sqlc.arg(after_id)
 ORDER BY p.id
 LIMIT sqlc.arg(max_rows);
+
+-- name: GetPostingToFilter :one
+-- One posting with what the rules read, as ListPostingsToFilter returns it.
+SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
+       p.tier, p.filter_code, p.filter_rule_id, p.filter_detail,
+       CAST(COALESCE((SELECT v.description FROM posting_versions v
+                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description,
+       CAST(COALESCE((SELECT f.facts FROM posting_facts f
+                      WHERE f.content_hash = p.content_hash AND f.schema_version = sqlc.arg(schema_version)
+                        AND f.state = 'done'), '') AS TEXT) AS facts
+FROM postings p
+WHERE p.id = sqlc.arg(id);
 
 -- name: SetPostingFilter :exec
 UPDATE postings

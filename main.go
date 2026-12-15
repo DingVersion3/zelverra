@@ -10,6 +10,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/paths"
 	"github.com/DingVersion3/zelverra/internal/poller"
 	"github.com/DingVersion3/zelverra/internal/postings"
@@ -65,6 +66,19 @@ func main() {
 	registry := sources.NewRegistry(sources.NewClient())
 	postingStore := postings.New(conn)
 	checker := poller.New(conn, registry, postingStore, secretStore)
+
+	// AI extraction reads the facts of postings the rules let through. It
+	// wakes whenever postings are stored (by the poller or a pasted link)
+	// or the rules re-run, and every few minutes.
+	// The AI router picks the first slot, in the user's order, that has
+	// passed the check set and is not cooling down.
+	aiHTTP := ai.NewHTTPClient()
+	aiRouter := ai.NewRouter(conn, secretStore, func(c ai.SlotConfig) (ai.Provider, error) {
+		return ai.NewProvider(c, aiHTTP)
+	})
+	extractor := extract.NewWorker(conn, aiRouter, postingStore.Rejudge)
+	extractor.OnFacts = func(n int) { emit(services.EventFactsReady, services.FactsReadyEvent{Count: n}) }
+	postingStore.OnChange = extractor.Wake
 	// Private feed tokens saved in plain text by an older version move
 	// into the credential store before anything reads the settings.
 	if n, err := checker.MovePrivateParts(ctx); err != nil {
@@ -73,12 +87,10 @@ func main() {
 		log.Printf("moved the private part of %d feed addresses to the credential store", n)
 	}
 
-	// TODO(phase 3): pass the real adapters (ai.NewProvider with
-	// ai.NewHTTPClient) as the factory, the check set as the checker, and
-	// extraction's waiting count as routerService.Waiting. Until then no
-	// slot can pass the check set, so the router uses none.
-	aiRouter := ai.NewRouter(conn, secretStore, nil)
+	// TODO(phase 3): pass the check set as the checker once it lands.
+	// Until then no slot can pass the check set, so the router uses none.
 	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, nil)
+	routerService.Waiting = extractor.Waiting
 
 	app := application.New(application.Options{
 		Name:        "Zelverra",
@@ -86,7 +98,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
-			application.NewService(services.NewPostingService(conn, postingStore, registry)),
+			application.NewService(services.NewPostingService(conn, postingStore, registry, extractor)),
 			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
@@ -121,6 +133,7 @@ func main() {
 		if _, err := postingStore.Refilter(pollCtx); err != nil {
 			log.Printf("re-run rules at start: %v", err)
 		}
+		go extractor.Run(pollCtx)
 		checker.Run(pollCtx)
 	}()
 

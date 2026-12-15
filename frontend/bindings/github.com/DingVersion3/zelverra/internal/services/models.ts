@@ -157,8 +157,8 @@ export enum ExtractionState {
     ExtractionFailed = "failed",
 
     /**
-     * ExtractionSkipped: the user's rules filtered the posting out before
-     * any AI call, so it was not read. Facts are empty.
+     * ExtractionSkipped: the user's rules filtered the posting out, or it
+     * closed, before any AI call, so it was not read. Facts are empty.
      */
     ExtractionSkipped = "skipped",
 
@@ -229,7 +229,7 @@ export interface FilterSummary {
     "byTitle": number;
 
     /**
-     * seniority levels
+     * seniority levels and years of experience
      */
     "bySeniority": number;
 

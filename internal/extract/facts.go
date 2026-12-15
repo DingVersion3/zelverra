@@ -8,9 +8,22 @@ import (
 	"encoding/json"
 )
 
-// SchemaVersion changes whenever the prompt or Schema changes, so facts
-// cached under an older version are read again.
+// SchemaVersion changes whenever the prompt (systemPrompt and prompt in
+// prompt.go), Validate's rules or Schema change. Facts are cached by the
+// posting text's content hash and this version, so a bump is what makes
+// every posting be read again with the new instructions; without one, old
+// facts stay in use.
 const SchemaVersion = 1
+
+// Cache states, in posting_facts.state.
+const (
+	StateDone   = "done"   // facts holds validated JSON
+	StateFailed = "failed" // error says why; attempts counts tries
+)
+
+// MaxAttempts is how many times a text is tried before it is left alone
+// until the user asks for it to be read again.
+const MaxAttempts = 3
 
 // Schema is the JSON Schema every extraction reply must match.
 //

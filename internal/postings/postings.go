@@ -34,6 +34,18 @@ type Store struct {
 	db  *sql.DB
 	q   *store.Queries
 	now func() time.Time
+
+	// OnChange, when set, is called after postings were stored or the
+	// rules re-run over them, so work that reads postings (AI extraction)
+	// can start. It must not block.
+	OnChange func()
+}
+
+// changed reports a change to OnChange.
+func (s *Store) changed() {
+	if s.OnChange != nil {
+		s.OnChange()
+	}
 }
 
 // New returns a store over db.
@@ -126,6 +138,9 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 		}
 		return nil
 	})
+	if err == nil && out.New+out.Changed+out.Reopen > 0 {
+		s.changed()
+	}
 	return out, err
 }
 
@@ -147,6 +162,9 @@ func (s *Store) Upsert(ctx context.Context, sourceID int64, p sources.Posting) (
 		id = row.ID
 		return nil
 	})
+	if err == nil {
+		s.changed()
+	}
 	return id, err
 }
 
@@ -208,7 +226,7 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		if err := addVersion(ctx, q, row.ID, VersionFirstSeen, hash, p.Title, p.Description, at); err != nil {
 			return changeNone, err
 		}
-		if err := applyRules(ctx, q, row.ID, row.Status, p, set); err != nil {
+		if err := applyRules(ctx, q, row.ID, row.Status, hash, p, set); err != nil {
 			return changeNone, err
 		}
 		if demote != 0 {
@@ -237,7 +255,7 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		if wasClosed {
 			kind, ch = VersionReopened, changeReopened
 		}
-		if err := applyRules(ctx, q, existing.ID, existing.Status, p, set); err != nil {
+		if err := applyRules(ctx, q, existing.ID, existing.Status, hash, p, set); err != nil {
 			return changeNone, err
 		}
 		return ch, addVersion(ctx, q, existing.ID, kind, hash, p.Title, p.Description, at)
