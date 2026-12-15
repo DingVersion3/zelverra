@@ -148,27 +148,37 @@ func joinSingles(words []string) []string {
 //go:embed bigcompanies.txt
 var bigCompaniesFile string
 
-// bigList is the parsed big-company list.
-type bigList struct {
+//go:embed nonprofits.txt
+var nonprofitsFile string
+
+// companyList is a parsed company list.
+type companyList struct {
 	names map[string]bool // normalized names and aliases
 	size  int             // companies (lines), not aliases
 }
 
-// loadBig parses the embedded list once. The list ships inside the binary
-// and its test parses it too, so a broken list never reaches a build.
-var loadBig = sync.OnceValue(func() bigList {
-	l, err := parseBigList(bigCompaniesFile)
-	if err != nil {
-		panic(fmt.Errorf("embedded big-company list: %w", err))
-	}
-	return l
-})
+// mustParse parses an embedded list once. The lists ship inside the binary
+// and their tests parse them too, so a broken list never reaches a build.
+func mustParse(what, text string) func() companyList {
+	return sync.OnceValue(func() companyList {
+		l, err := parseCompanyList(text)
+		if err != nil {
+			panic(fmt.Errorf("embedded %s list: %w", what, err))
+		}
+		return l
+	})
+}
 
-// parseBigList reads the big-company list format: one company per line,
+var (
+	loadBig        = mustParse("big-company", bigCompaniesFile)
+	loadNonprofits = mustParse("nonprofit", nonprofitsFile)
+)
+
+// parseCompanyList reads the company list format: one company per line,
 // aliases on the same line separated by "|", "#" comments and blank lines
 // allowed. Every name must normalize to something and appear only once.
-func parseBigList(text string) (bigList, error) {
-	l := bigList{names: map[string]bool{}}
+func parseCompanyList(text string) (companyList, error) {
+	l := companyList{names: map[string]bool{}}
 	firstLine := map[string]int{}
 	var errs []error
 	for i, line := range strings.Split(text, "\n") {
@@ -194,7 +204,7 @@ func parseBigList(text string) (bigList, error) {
 		l.size++
 	}
 	if len(errs) > 0 {
-		return bigList{}, errors.Join(errs...)
+		return companyList{}, errors.Join(errs...)
 	}
 	return l, nil
 }
@@ -203,6 +213,13 @@ func parseBigList(text string) (bigList, error) {
 // list that ships with the app. The match is exact: "target" is big,
 // "target logistics" is not.
 func IsBig(norm string) bool { return loadBig().names[norm] }
+
+// IsNonprofit reports whether a normalized name is on the large-nonprofit
+// list that ships with the app. The match is exact, as for IsBig.
+func IsNonprofit(norm string) bool { return loadNonprofits().names[norm] }
+
+// NonprofitListSize is how many employers the large-nonprofit list holds.
+func NonprofitListSize() int { return loadNonprofits().size }
 
 // BigListSize is how many companies the big-company list holds.
 func BigListSize() int { return loadBig().size }

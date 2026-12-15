@@ -202,7 +202,7 @@ func (s *PostingService) ListPostings(ctx context.Context, query PostingQuery) (
 	}
 	tiers := make([]string, 0, len(query.Tiers))
 	for _, t := range query.Tiers {
-		if t != TierOne && t != TierBig && t != TierMidsizeSmall && t != TierBlocked {
+		if t != TierOne && t != TierBig && t != TierNonprofit && t != TierMidsizeSmall && t != TierBlocked {
 			return PostingPage{}, fmt.Errorf("unknown company tier %q", t)
 		}
 		tiers = append(tiers, string(t))

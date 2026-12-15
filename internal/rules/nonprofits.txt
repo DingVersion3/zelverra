@@ -1,0 +1,7 @@
+# Zelverra large-nonprofit list
+#
+# Large US nonprofit employers, kept apart from the big-company list so the
+# user can switch them on or off on their own. Placeholder until
+# tools/bigcompanies builds it from Wikidata.
+
+Mayo Clinic

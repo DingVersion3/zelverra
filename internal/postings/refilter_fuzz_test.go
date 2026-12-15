@@ -56,7 +56,7 @@ func FuzzRefilter(f *testing.F) {
 				t.Fatal(err)
 			}
 		}
-		if err := rules.SaveSwitches(ctx, s.q, flags&1 != 0, flags&2 != 0); err != nil {
+		if err := rules.SaveSwitches(ctx, s.q, flags&1 != 0, true, flags&2 != 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := rules.SaveSettings(ctx, s.q, rules.Settings{Levels: fuzzLevels(flags >> 4), WorkModes: fuzzModes(modes >> 4)}); err != nil {

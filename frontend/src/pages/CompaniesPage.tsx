@@ -132,6 +132,8 @@ export function CompaniesPage() {
       await run(key, () =>
         CompanyService.SetCompanySwitches({
           bigCompaniesOn: key === "big" ? on : view.switches.bigCompaniesOn,
+          // Kept as is until the Large nonprofits switch lands (#32).
+          nonprofitsOn: view.switches.nonprofitsOn,
           midsizeSmallOn: key === "small" ? on : view.switches.midsizeSmallOn,
         }),
       );

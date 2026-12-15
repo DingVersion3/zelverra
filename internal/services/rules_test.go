@@ -164,7 +164,7 @@ func TestCompanies(t *testing.T) {
 	e, _, cs := rulesEnv(t)
 	ctx := context.Background()
 	v, err := cs.GetCompanies(ctx)
-	if err != nil || !v.Switches.BigCompaniesOn || !v.Switches.MidsizeSmallOn || len(v.Tier1)+len(v.Blocked) != 0 {
+	if err != nil || !v.Switches.BigCompaniesOn || !v.Switches.NonprofitsOn || !v.Switches.MidsizeSmallOn || len(v.Tier1)+len(v.Blocked) != 0 || v.NonprofitListSize < 1 {
 		t.Fatalf("start = %+v err %v", v, err)
 	}
 
@@ -186,7 +186,7 @@ func TestCompanies(t *testing.T) {
 	if err != nil || len(v.Blocked) != 0 || len(v.Tier1) != 1 {
 		t.Fatalf("after move = %+v err %v", v, err)
 	}
-	v, err = cs.SetCompanySwitches(ctx, CompanySwitches{BigCompaniesOn: true, MidsizeSmallOn: false})
+	v, err = cs.SetCompanySwitches(ctx, CompanySwitches{BigCompaniesOn: true, NonprofitsOn: true, MidsizeSmallOn: false})
 	if err != nil || v.Summary.Shown != 2 || v.Summary.ByCompany != 1 {
 		t.Fatalf("after switch = %+v err %v", v.Summary, err)
 	}
@@ -265,5 +265,30 @@ func TestRuleListLimit(t *testing.T) {
 	}
 	if _, err := rs.AddRule(ctx, RuleInput{Kind: RuleTitleInclude, Value: "engineer"}); err != nil {
 		t.Errorf("other lists still take rules: %v", err)
+	}
+}
+
+func TestNonprofitSwitch(t *testing.T) {
+	e, _, cs := rulesEnv(t)
+	ctx := context.Background()
+	var srcID int64
+	if err := e.conn.QueryRowContext(ctx, "SELECT id FROM sources LIMIT 1").Scan(&srcID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postings.New(e.conn).Ingest(ctx, srcID, sources.Result{Postings: []sources.Posting{
+		{Key: "n:1", Company: "Mayo Clinic", Title: "Staff Nurse", Description: "Care.", URL: "https://example.com/n1"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(t, e, PostingQuery{Tiers: []CompanyTier{TierNonprofit}}); len(got) != 1 {
+		t.Fatalf("nonprofit postings = %q", got)
+	}
+	v, err := cs.SetCompanySwitches(ctx, CompanySwitches{BigCompaniesOn: true, NonprofitsOn: false, MidsizeSmallOn: true})
+	if err != nil || v.Switches.NonprofitsOn || v.Summary.ByCompany != 1 || v.Summary.Shown != 3 {
+		t.Fatalf("nonprofits off = %+v summary %+v err %v", v.Switches, v.Summary, err)
+	}
+	page, _ := e.postings.ListPostings(ctx, PostingQuery{Statuses: []PostingStatus{StatusFilteredOut}})
+	if len(page.Postings) != 1 || page.Postings[0].FilterReason != "Large nonprofits are switched off" || page.Postings[0].FilterSettings != FilterSettingsCompanies {
+		t.Errorf("hidden = %+v", page.Postings)
 	}
 }

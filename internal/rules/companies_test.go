@@ -150,7 +150,7 @@ func TestIsBig(t *testing.T) {
 }
 
 func TestBigListIntegrity(t *testing.T) {
-	l, err := parseBigList(bigCompaniesFile)
+	l, err := parseCompanyList(bigCompaniesFile)
 	if err != nil {
 		t.Fatalf("parse embedded list: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestBigListIntegrity(t *testing.T) {
 
 func TestParseBigList(t *testing.T) {
 	good := "# comment\n\nAcme Widgets | Acme\r\nZed Tools # trailing comment\n"
-	l, err := parseBigList(good)
+	l, err := parseCompanyList(good)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestParseBigList(t *testing.T) {
 		"alias of another one": "Acme Widgets | Acme\nAcme Corp\n",
 	}
 	for name, text := range bad {
-		if _, err := parseBigList(text); err == nil {
+		if _, err := parseCompanyList(text); err == nil {
 			t.Errorf("%s: parse succeeded, want an error", name)
 		}
 	}
@@ -237,5 +237,42 @@ func BenchmarkNormalizeCompany(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		NormalizeCompany("Acme Widgets Holdings, Inc.")
 		NormalizeCompany("Nestlé S.A.")
+	}
+}
+
+func TestNonprofitList(t *testing.T) {
+	l, err := parseCompanyList(nonprofitsFile)
+	if err != nil {
+		t.Fatalf("parse embedded nonprofit list: %v", err)
+	}
+	if l.size < 1 || NonprofitListSize() != l.size {
+		t.Errorf("list has %d employers, NonprofitListSize() = %d", l.size, NonprofitListSize())
+	}
+	// A name on both lists would make its tier depend on check order.
+	big := loadBig()
+	for n := range l.names {
+		if big.names[n] {
+			t.Errorf("%q is on both the big-company and the nonprofit list", n)
+		}
+	}
+	if !IsNonprofit(NormalizeCompany("Mayo Clinic")) || IsBig(NormalizeCompany("Mayo Clinic")) {
+		t.Error("Mayo Clinic should be a large nonprofit, not a big company")
+	}
+}
+
+func TestNonprofitTier(t *testing.T) {
+	on := Companies{Tier1: map[string]bool{}, Blocked: map[string]bool{}, BigOn: true, NonprofitOn: true, SmallOn: true}
+	p := Posting{Company: "Mayo Clinic", Title: "Nurse"}
+	if v := Evaluate(p, Set{Companies: on}); v.Tier != TierNonprofit || !v.Pass() {
+		t.Errorf("switched on: %+v", v)
+	}
+	off := on
+	off.NonprofitOn = false
+	if v := Evaluate(p, Set{Companies: off}); v.Code != CodeTierNonprofit {
+		t.Errorf("switched off: %+v", v)
+	}
+	off.Tier1 = map[string]bool{NormalizeCompany("Mayo Clinic"): true}
+	if v := Evaluate(p, Set{Companies: off}); v.Tier != TierOne || !v.Pass() {
+		t.Errorf("Tier 1 passes with nonprofits off: %+v", v)
 	}
 }
