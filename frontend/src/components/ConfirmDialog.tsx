@@ -32,7 +32,8 @@ interface ConfirmDialogProps {
 
 /**
  * A shared confirmation that names what will be removed before it goes.
- * Reused for removing a source and clearing a source's saved key.
+ * Reused for removing a source and clearing a source's saved key. If the
+ * action fails, the error is shown inline and the dialog stays open.
  */
 export function ConfirmDialog({
   triggerLabel,
@@ -44,25 +45,32 @@ export function ConfirmDialog({
   destructive = true,
 }: ConfirmDialogProps) {
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setError(null);
+  };
 
   const handleConfirm = async () => {
+    setError(null);
     try {
       await onConfirm();
       setOpen(false);
-    } catch {
-      // The caller surfaces errors; keep the dialog open so the user can retry.
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
         <Button
           variant="ghost"
           size="sm"
           className={
             destructive
-              ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
+              ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
               : undefined
           }
         >
@@ -74,6 +82,14 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+          >
+            {error}
+          </p>
+        ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction

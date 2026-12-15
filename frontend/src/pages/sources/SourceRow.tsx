@@ -85,7 +85,7 @@ export function SourceRow({
           <Switch
             checked={source.enabled}
             onCheckedChange={onToggle}
-            aria-label={`${source.enabled ? "Disable" : "Enable"} ${source.name}`}
+            aria-label={`${source.name} on`}
           />
           <Button
             variant="ghost"

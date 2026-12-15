@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 
 import {
@@ -19,7 +20,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 export function SourceFailureBanner() {
   const [failures, setFailures] = useState<SourceFailure[]>([]);
   const navigate = useNavigate();
+  const location = useLocation();
   const { version } = useSourcesRefresh();
+  const erroredRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,12 +30,19 @@ export function SourceFailureBanner() {
     const load = () => {
       SourceService.FailingSources()
         .then((result) => {
-          if (!cancelled) setFailures(result ?? []);
+          if (cancelled) return;
+          setFailures(result ?? []);
+          erroredRef.current = false;
         })
         .catch(() => {
-          // Never fail silently, but the banner must not crash the screen it
-          // sits above. The Sources screen shows the full failure.
-          if (!cancelled) setFailures([]);
+          // The banner must not crash the screen it sits above; keep it
+          // hidden, but report the load failure once rather than silently.
+          if (cancelled) return;
+          setFailures([]);
+          if (!erroredRef.current) {
+            erroredRef.current = true;
+            toast.error("Couldn't load failing sources.");
+          }
         });
     };
 
@@ -47,6 +57,8 @@ export function SourceFailureBanner() {
   }, [version]);
 
   if (failures.length === 0) return null;
+
+  const onSourcesScreen = location.pathname === "/settings/sources";
 
   return (
     <div className="px-6 pt-4 md:px-8">
@@ -66,13 +78,15 @@ export function SourceFailureBanner() {
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            onClick={() => navigate("/settings/sources")}
-            className="mt-2 inline-flex items-center gap-1 font-medium text-destructive underline underline-offset-4 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-          >
-            Go to Sources
-          </button>
+          {!onSourcesScreen ? (
+            <button
+              type="button"
+              onClick={() => navigate("/settings/sources")}
+              className="mt-2 inline-flex items-center gap-1 font-medium text-destructive-text underline underline-offset-4 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              Go to Sources
+            </button>
+          ) : null}
         </AlertDescription>
       </Alert>
     </div>

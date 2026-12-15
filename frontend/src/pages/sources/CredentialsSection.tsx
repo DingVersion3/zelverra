@@ -37,6 +37,8 @@ export function CredentialsSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const hasInput = Object.values(values).some((value) => value.trim() !== "");
+
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -118,7 +120,7 @@ export function CredentialsSection({
       {error ? (
         <p
           role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
         >
           {error}
         </p>
@@ -129,7 +131,7 @@ export function CredentialsSection({
           variant="secondary"
           size="sm"
           onClick={() => void save()}
-          disabled={saving}
+          disabled={saving || !hasInput}
         >
           {saving ? (
             <Loader2 className="animate-spin" aria-hidden="true" />
