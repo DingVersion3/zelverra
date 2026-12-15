@@ -86,7 +86,7 @@ func boolScore(ok bool) float64 {
 	return 0
 }
 
-func scoreYears(got, want *int) float64 {
+func scoreYears(got, want *float64) float64 {
 	if got == nil || want == nil {
 		return boolScore(got == nil && want == nil)
 	}

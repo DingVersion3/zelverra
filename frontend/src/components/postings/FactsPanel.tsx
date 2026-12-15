@@ -181,10 +181,8 @@ export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
   // ExtractionDone: show the facts the backend returned, nothing more.
   const { byField, other } = splitAmbiguities(facts.ambiguities);
   const stack = facts.stack ?? [];
-  const years =
-    facts.yearsRequired === null || facts.yearsRequired === undefined
-      ? "—"
-      : String(facts.yearsRequired);
+  // The backend writes years out ("No experience required", "6 months").
+  const years = facts.yearsText || "—";
 
   return (
     <div className="space-y-2">
@@ -230,7 +228,7 @@ export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
         />
         <FactRow
           label={FACT_LABELS[FactField.FactSalary] ?? "Salary"}
-          value={facts.salary?.text || "—"}
+          value={facts.salary?.text || "Salary not found"}
           ambiguities={byField.get(FactField.FactSalary) ?? []}
         />
         {other.length > 0 ? (

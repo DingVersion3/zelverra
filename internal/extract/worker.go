@@ -206,7 +206,7 @@ func inputOf(r store.ListPostingsToExtractRow) Input {
 	if err := json.Unmarshal([]byte(r.Locations), &locs); err != nil {
 		locs = nil // unreadable locations: the text still says where
 	}
-	return Input{Title: r.Title, Company: r.Company, Location: strings.Join(locs, "; "), Text: r.Description}
+	return Input{Title: r.Title, Company: r.Company, Location: strings.Join(locs, "; "), Text: r.Description, Salary: r.Salary}
 }
 
 // PlainError says why extraction failed in plain words for the posting

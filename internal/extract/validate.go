@@ -68,10 +68,10 @@ func Validate(raw json.RawMessage, in Input) (Facts, error) {
 		return Facts{}, errors.New("seniority is not one of the allowed levels")
 	}
 	if y := r.YearsRequired; y != nil {
-		if *y != math.Trunc(*y) || *y < 0 || *y > maxYears {
-			return Facts{}, fmt.Errorf("years_required must be a whole number from 0 to %d", maxYears)
+		if math.IsNaN(*y) || *y < 0 || *y > maxYears {
+			return Facts{}, fmt.Errorf("years_required must be a number from 0 to %d", maxYears)
 		}
-		n := int(*y)
+		n := math.Round(*y*100) / 100
 		f.YearsRequired = &n
 	}
 	f.Stack = cleanList(r.Stack, maxStackItem, maxStack)

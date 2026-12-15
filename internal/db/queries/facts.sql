@@ -29,7 +29,7 @@ WHERE content_hash = ? AND schema_version = ? AND state = 'failed';
 -- Open, listed postings the rules let through whose current text has no
 -- facts under this schema version yet, never-tried first, then newest
 -- first. A text that failed max_attempts times is left alone.
-SELECT p.id, p.company, p.title, p.locations, p.content_hash,
+SELECT p.id, p.company, p.title, p.locations, p.salary, p.content_hash,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
                       WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
 FROM postings p

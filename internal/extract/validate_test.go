@@ -31,7 +31,7 @@ func TestValidateAcceptsAGoodReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lo, hi, one := 16.0, 18.0, 1
+	lo, hi, one := 16.0, 18.0, 1.0
 	want := Facts{
 		Title: "Cashier", Seniority: "entry", YearsRequired: &one,
 		Stack: []string{"Point-of-sale systems", "Food handler certificate"}, WorkModes: []string{"onsite"},
@@ -74,7 +74,7 @@ func TestValidateRejects(t *testing.T) {
 		{"unknown seniority", edit("seniority", `"rockstar"`), "seniority"},
 		{"years below zero", edit("years_required", `-1`), "years_required"},
 		{"years above 50", edit("years_required", `51`), "years_required"},
-		{"fractional years", edit("years_required", `2.5`), "years_required"},
+		{"negative years", edit("years_required", `-0.5`), "years_required"},
 		{"years as text", edit("years_required", `"3"`), "wrong type"},
 		{"unknown work mode", edit("work_modes", `["remote", "beach"]`), "work mode"},
 		{"stack not a list", edit("stack", `"Python"`), "wrong type"},

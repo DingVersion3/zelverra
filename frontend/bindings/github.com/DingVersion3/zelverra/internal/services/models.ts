@@ -291,9 +291,18 @@ export interface PostingFacts {
     "seniority": Seniority;
 
     /**
-     * YearsRequired is the fewest years of experience the posting asks for.
+     * YearsRequired is the fewest years of experience the posting asks
+     * for, in years (6 months is 0.5). 0: the posting says no experience
+     * is required. null: it says nothing about experience.
      */
     "yearsRequired": number | null;
+
+    /**
+     * YearsText is YearsRequired in words for display: "No experience
+     * required", "6 months", "3 years", or "Not stated". Empty unless
+     * State is done.
+     */
+    "yearsText": string;
 
     /**
      * Stack is the tools, skills, licenses and certifications it asks for.
@@ -301,6 +310,11 @@ export interface PostingFacts {
     "stack": string[] | null;
     "workModes": WorkMode[] | null;
     "locations": string[] | null;
+
+    /**
+     * Salary is null when the posting states no pay (show "Salary not
+     * found"); the job board's own pay field counts as stated.
+     */
     "salary": SalaryFacts | null;
     "ambiguities": Ambiguity[] | null;
 

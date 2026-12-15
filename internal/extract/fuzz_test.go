@@ -27,7 +27,7 @@ func FuzzValidate(f *testing.F) {
 			t.Fatalf("title or seniority: %+v", facts)
 		}
 		if y := facts.YearsRequired; y != nil && (*y < 0 || *y > maxYears) {
-			t.Fatalf("years %d", *y)
+			t.Fatalf("years %v", *y)
 		}
 		if facts.Stack == nil || facts.WorkModes == nil || facts.Locations == nil || facts.Ambiguities == nil {
 			t.Fatalf("a nil list: %+v", facts)

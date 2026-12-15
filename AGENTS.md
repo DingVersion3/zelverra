@@ -29,6 +29,7 @@ Zelverra is a local-only desktop app that finds jobs matching the user's rules, 
 ## Commands
 
 ```bash
+scripts/check.sh                       # every CI check; run it before each push
 go test ./internal/...                 # backend tests
 sqlc generate                          # after changing internal/db/queries or migrations
 wails3 task common:generate:bindings   # after changing a service in internal/services

@@ -34,11 +34,13 @@ type CaseInput struct {
 	Company  string `json:"company"`
 	Location string `json:"location"`
 	Text     string `json:"text"`
+	// Salary is the job board's own pay field, when it has one.
+	Salary string `json:"salary,omitempty"`
 }
 
 // Extract returns the posting as extraction takes it.
 func (in CaseInput) Extract() extract.Input {
-	return extract.Input{Title: in.Title, Company: in.Company, Location: in.Location, Text: in.Text}
+	return extract.Input{Title: in.Title, Company: in.Company, Location: in.Location, Text: in.Text, Salary: in.Salary}
 }
 
 // LoadDir reads an eval set: every .json file under dir/postings, or under
@@ -158,7 +160,7 @@ func checkCase(c Case) error {
 		}
 	}
 	if l.YearsRequired != nil && (*l.YearsRequired < 0 || *l.YearsRequired > 50) {
-		return fmt.Errorf("labels: years_required %d is out of range", *l.YearsRequired)
+		return fmt.Errorf("labels: years_required %v is out of range", *l.YearsRequired)
 	}
 	if s := l.Salary; s != nil {
 		if !slices.Contains(extract.SalaryPeriods, s.Period) {

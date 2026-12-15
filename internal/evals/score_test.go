@@ -7,7 +7,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/extract"
 )
 
-func ip(n int) *int          { return &n }
+func ip(n float64) *float64  { return &n }
 func fp(f float64) *float64  { return &f }
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 func sal(mn, mx *float64, cur, per string) *extract.Salary {
@@ -41,7 +41,7 @@ func TestScoreSeniorityAndYears(t *testing.T) {
 		t.Error("different seniority should score 0")
 	}
 	for _, tc := range []struct {
-		got, want *int
+		got, want *float64
 		score     float64
 	}{
 		{nil, nil, 1},
@@ -50,6 +50,8 @@ func TestScoreSeniorityAndYears(t *testing.T) {
 		{ip(2), ip(3), 0},
 		{nil, ip(0), 0},
 		{ip(1), nil, 0},
+		{ip(0.5), ip(0.5), 1},
+		{ip(0.5), ip(0), 0},
 	} {
 		if s := Score(extract.Facts{YearsRequired: tc.got}, extract.Facts{YearsRequired: tc.want}); s.YearsRequired != tc.score {
 			t.Errorf("years %v vs %v = %v, want %v", tc.got, tc.want, s.YearsRequired, tc.score)

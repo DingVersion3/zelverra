@@ -73,3 +73,13 @@ func countLines(lines []string, s string) int {
 	}
 	return n
 }
+
+func TestRequestPayLine(t *testing.T) {
+	req := Request(Input{Title: "Picker", Company: "Example Co", Text: "Pick orders.", Salary: "$16.65 an hour"})
+	if !strings.Contains(req.Prompt, "Pay: $16.65 an hour\n") {
+		t.Errorf("prompt has no pay line:\n%s", req.Prompt)
+	}
+	if req = Request(Input{Title: "Picker", Company: "Example Co", Text: "Pick orders."}); strings.Contains(req.Prompt, "Pay:") {
+		t.Errorf("prompt has a pay line with no pay:\n%s", req.Prompt)
+	}
+}

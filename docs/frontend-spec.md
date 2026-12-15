@@ -124,7 +124,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **States:**
   - A posting with no AI extraction yet shows its title and link, with the facts marked as pending.
   - The facts panel follows `PostingFacts.state`:
-    - **done:** shows the facts, plus which model read them and when.
+    - **done:** shows the facts, plus which model read them and when. Years show `yearsText` ("No experience required", "6 months", "3 years" or "Not stated"); a null salary shows "Salary not found".
     - **pending:** waiting for a model.
     - **failed:** shows the error, with a **Read again** action (`ReadPostingAgain`).
     - **skipped:** the rules hid the posting before any AI call, so it wasn't read.
