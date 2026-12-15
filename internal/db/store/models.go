@@ -8,24 +8,36 @@ import (
 	"database/sql"
 )
 
+type Company struct {
+	ID        int64
+	Name      string
+	NormName  string
+	List      string
+	CreatedAt string
+}
+
 type Posting struct {
-	ID          int64
-	SourceID    sql.NullInt64
-	ExternalKey string
-	Company     string
-	Title       string
-	Locations   string
-	WorkModes   string
-	Salary      string
-	Url         string
-	ApplyUrl    string
-	Status      string
-	ContentHash string
-	DuplicateOf sql.NullInt64
-	PostedAt    sql.NullString
-	FirstSeenAt string
-	LastSeenAt  string
-	ClosedAt    sql.NullString
+	ID           int64
+	SourceID     sql.NullInt64
+	ExternalKey  string
+	Company      string
+	Title        string
+	Locations    string
+	WorkModes    string
+	Salary       string
+	Url          string
+	ApplyUrl     string
+	Status       string
+	ContentHash  string
+	DuplicateOf  sql.NullInt64
+	PostedAt     sql.NullString
+	FirstSeenAt  string
+	LastSeenAt   string
+	ClosedAt     sql.NullString
+	Tier         string
+	FilterCode   string
+	FilterRuleID sql.NullInt64
+	FilterDetail string
 }
 
 type PostingVersion struct {
@@ -36,6 +48,15 @@ type PostingVersion struct {
 	Title       string
 	Description string
 	SeenAt      string
+}
+
+type Rule struct {
+	ID        int64
+	Kind      string
+	Value     string
+	NormValue string
+	CreatedAt string
+	UpdatedAt string
 }
 
 type SecretFallback struct {

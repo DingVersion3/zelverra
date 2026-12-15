@@ -188,6 +188,7 @@ export function toQuery(state: ListState): PostingQuery {
   return {
     statuses: state.statuses.length > 0 ? state.statuses : null,
     workModes: state.workModes.length > 0 ? state.workModes : null,
+    tiers: null, // the tier filter arrives with the phase 2 Postings task
     search: state.search,
     sort: state.sort,
     descending: state.descending,
