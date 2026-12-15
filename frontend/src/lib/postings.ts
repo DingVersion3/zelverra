@@ -1,4 +1,5 @@
 import {
+  CompanyTier,
   PostingSort,
   PostingStatus,
   WorkMode,
@@ -30,6 +31,15 @@ export const WORK_MODES: WorkMode[] = [
   WorkMode.WorkModeOnsite,
 ];
 
+/** Every company tier, for filter menus. */
+export const TIERS: CompanyTier[] = [
+  CompanyTier.TierOne,
+  CompanyTier.TierBig,
+  CompanyTier.TierNonprofit,
+  CompanyTier.TierMidsizeSmall,
+  CompanyTier.TierBlocked,
+];
+
 const STATUS_LABELS: Partial<Record<PostingStatus, string>> = {
   [PostingStatus.StatusFound]: "Found",
   [PostingStatus.StatusFilteredOut]: "Filtered out",
@@ -49,6 +59,14 @@ const WORK_MODE_LABELS: Partial<Record<WorkMode, string>> = {
   [WorkMode.WorkModeOnsite]: "Onsite",
 };
 
+const TIER_LABELS: Partial<Record<CompanyTier, string>> = {
+  [CompanyTier.TierOne]: "Tier 1",
+  [CompanyTier.TierBig]: "Big",
+  [CompanyTier.TierNonprofit]: "Nonprofit",
+  [CompanyTier.TierMidsizeSmall]: "Mid-size and small",
+  [CompanyTier.TierBlocked]: "Blocked",
+};
+
 const VERSION_KIND_LABELS: Partial<Record<VersionKind, string>> = {
   [VersionKind.VersionFirstSeen]: "First seen",
   [VersionKind.VersionEdited]: "Edited",
@@ -64,6 +82,11 @@ export function statusLabel(status: PostingStatus): string {
 /** The human label for a work mode. */
 export function workModeLabel(mode: WorkMode): string {
   return WORK_MODE_LABELS[mode] ?? mode;
+}
+
+/** The human label for a company tier. */
+export function tierLabel(tier: CompanyTier): string {
+  return TIER_LABELS[tier] ?? tier;
 }
 
 /** The human label for a version kind. */
@@ -110,6 +133,7 @@ export function statusChipClass(status: PostingStatus): string {
 export interface ListState {
   statuses: PostingStatus[];
   workModes: WorkMode[];
+  tiers: CompanyTier[];
   search: string;
   sort: PostingSort;
   descending: boolean;
@@ -121,6 +145,7 @@ export interface ListState {
 export const DEFAULT_LIST_STATE: ListState = {
   statuses: [],
   workModes: [],
+  tiers: [],
   search: "",
   sort: PostingSort.SortByFound,
   descending: true,
@@ -154,6 +179,10 @@ export function listStateFromParams(params: URLSearchParams): ListState {
     params.get("mode"),
     new Set(WORK_MODES.map(String)),
   ) as WorkMode[];
+  const tiers = parseList(
+    params.get("tier"),
+    new Set(TIERS.map(String)),
+  ) as CompanyTier[];
   const sortParam = params.get("sort");
   const sort = SORT_VALUES.has(sortParam ?? "")
     ? (sortParam as PostingSort)
@@ -162,6 +191,7 @@ export function listStateFromParams(params: URLSearchParams): ListState {
   return {
     statuses,
     workModes,
+    tiers,
     search: params.get("q") ?? "",
     sort,
     descending: params.get("desc") !== "0",
@@ -175,6 +205,7 @@ export function paramsFromListState(state: ListState): URLSearchParams {
   const params = new URLSearchParams();
   if (state.statuses.length > 0) params.set("status", state.statuses.join(","));
   if (state.workModes.length > 0) params.set("mode", state.workModes.join(","));
+  if (state.tiers.length > 0) params.set("tier", state.tiers.join(","));
   if (state.search) params.set("q", state.search);
   if (state.sort !== PostingSort.SortByFound) params.set("sort", state.sort);
   if (!state.descending) params.set("desc", "0");
@@ -188,6 +219,7 @@ export function toQuery(state: ListState): PostingQuery {
   return {
     statuses: state.statuses.length > 0 ? state.statuses : null,
     workModes: state.workModes.length > 0 ? state.workModes : null,
+    tiers: state.tiers.length > 0 ? state.tiers : null,
     search: state.search,
     sort: state.sort,
     descending: state.descending,

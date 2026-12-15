@@ -32,8 +32,9 @@ var sortColumns = map[SortField]string{
 
 // Query selects postings for a list.
 type Query struct {
-	Statuses      []string
+	Statuses      []string // none: every status but filtered out
 	WorkModes     []string
+	Tiers         []string
 	Search        string // matches title or company
 	Sort          SortField
 	Desc          bool
@@ -62,6 +63,15 @@ func (s *Store) List(ctx context.Context, q Query) ([]Row, int, error) {
 	if len(q.Statuses) > 0 {
 		where = append(where, "p.status IN ("+placeholders(len(q.Statuses))+")")
 		for _, v := range q.Statuses {
+			args = append(args, v)
+		}
+	} else {
+		// The list shows what passed the user's rules unless asked.
+		where = append(where, "p.status != 'filtered_out'")
+	}
+	if len(q.Tiers) > 0 {
+		where = append(where, "p.tier IN ("+placeholders(len(q.Tiers))+")")
+		for _, v := range q.Tiers {
 			args = append(args, v)
 		}
 	}
@@ -103,7 +113,8 @@ func (s *Store) List(ctx context.Context, q Query) ([]Row, int, error) {
 	sqlText := fmt.Sprintf(`
 SELECT p.id, p.source_id, p.external_key, p.company, p.title, p.locations, p.work_modes,
        p.salary, p.url, p.apply_url, p.status, p.content_hash, p.duplicate_of, p.posted_at,
-       p.first_seen_at, p.last_seen_at, p.closed_at, COALESCE(s.name, '')
+       p.first_seen_at, p.last_seen_at, p.closed_at, p.tier, p.filter_code, p.filter_rule_id,
+       p.filter_detail, COALESCE(s.name, '')
 FROM postings p LEFT JOIN sources s ON s.id = p.source_id
 WHERE %s
 ORDER BY %s %s, p.id %s
@@ -119,7 +130,8 @@ LIMIT ? OFFSET ?`, cond, col, dir, dir)
 		p := &r.Posting
 		if err := rows.Scan(&p.ID, &p.SourceID, &p.ExternalKey, &p.Company, &p.Title, &p.Locations, &p.WorkModes,
 			&p.Salary, &p.Url, &p.ApplyUrl, &p.Status, &p.ContentHash, &p.DuplicateOf, &p.PostedAt,
-			&p.FirstSeenAt, &p.LastSeenAt, &p.ClosedAt, &r.SourceName); err != nil {
+			&p.FirstSeenAt, &p.LastSeenAt, &p.ClosedAt, &p.Tier, &p.FilterCode, &p.FilterRuleID,
+			&p.FilterDetail, &r.SourceName); err != nil {
 			return nil, 0, fmt.Errorf("read posting row: %w", err)
 		}
 		if err := r.decode(); err != nil {

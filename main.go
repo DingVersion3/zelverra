@@ -70,6 +70,8 @@ func main() {
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
 			application.NewService(services.NewPostingService(conn, postingStore, registry)),
+			application.NewService(services.NewRulesService(conn, postingStore)),
+			application.NewService(services.NewCompanyService(conn, postingStore)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -91,10 +93,18 @@ func main() {
 		DefaultContextMenuDisabled: true,
 	})
 
-	// Check sources in the background until the app quits.
+	// Check sources in the background until the app quits. First re-run the
+	// rules over every stored posting: an update may have changed the rules
+	// code or the big-company list, and postings stored by an older version
+	// would otherwise keep their old verdicts until a rule changes.
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	defer stopPolling()
-	go checker.Run(pollCtx)
+	go func() {
+		if _, err := postingStore.Refilter(pollCtx); err != nil {
+			log.Printf("re-run rules at start: %v", err)
+		}
+		checker.Run(pollCtx)
+	}()
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

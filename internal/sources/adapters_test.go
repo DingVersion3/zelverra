@@ -309,7 +309,9 @@ func TestFormatRangeDropsUnusableAmounts(t *testing.T) {
 		{-5000, 60000, "$60,000 a year"},
 		{50000, inf, "$50,000 a year"},
 		{nan, 70000, "$70,000 a year"},
-		{999999999999999, 0, "$999,999,999,999,999 a year"},
+		{100e9, 0, "$100,000,000,000 a year"},
+		{100e9 + 1, 0, ""},
+		{50000, 100e9 + 1, "$50,000 a year"},
 	}
 	for _, c := range cases {
 		if got := formatRange("USD", c.lo, c.hi, "PA"); got != c.want {
@@ -322,7 +324,7 @@ func TestGroupThousands(t *testing.T) {
 	cases := map[float64]string{
 		0: "0", 7: "7", 922: "922", 1922: "1,922", 120000: "120,000", 18.5: "18.50",
 		-922: "-922", -1922: "-1,922", -120000: "-120,000", -18.5: "-18.50",
-		1e15: "", -1e15: "", 1e19: "", math.Inf(1): "", math.Inf(-1): "", math.NaN(): "",
+		100e9: "100,000,000,000", -100e9: "-100,000,000,000", 100e9 + 1: "", -100e9 - 1: "", 1e15: "", -1e15: "", 1e19: "", math.Inf(1): "", math.Inf(-1): "", math.NaN(): "",
 	}
 	for v, want := range cases {
 		if got := groupThousands(v); got != want {

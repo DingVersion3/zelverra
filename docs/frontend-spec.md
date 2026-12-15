@@ -111,13 +111,19 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where one applies. Ghost-flagged postings are hidden here.
 - **Actions:** sort, filter by status, tier or work mode, search by title or company, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
 - **Pasted links:** a link on Greenhouse, Lever, Ashby or SmartRecruiters is read through that board's public API. Any other site (LinkedIn included) is never fetched, so the user also types the job title and company.
+- **Hidden by rules:** postings the user's rules filter out are hidden by default.
+  - When the rules hide any, a quiet line above the table says how many, with a "Show them" action that filters by the Filtered out status.
+  - A filtered-out row shows the backend's plain-words reason, for example "The title contains "senior"".
+  - The tier column shows Tier 1, Big, Nonprofit or Mid-size and small as a neutral label, not a status colour. A blocked company only appears when filtered-out postings are shown.
 - **States:** a posting that has left its board is hidden unless the user turns on "Show closed". New postings found in the background appear as a quiet toast with a Refresh action; the list never reorders under the user.
 
 ### Posting detail
 
 - **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the posting's full text, the version history (first seen, edited, closed, reopened, each with the text as it was then), and the ghost signals behind any ghost score.
 - **Actions:** open the posting in the browser, shortlist, and report a bad posting as misread, wrong match or scam.
-- **States:** a posting with no AI extraction yet shows its title and link with facts marked as pending.
+- **States:**
+  - A posting with no AI extraction yet shows its title and link, with the facts marked as pending.
+  - A posting the rules hide says why near the top, with a link to Rules (or to Companies when a company choice hid it).
 
 ### Review queue
 
@@ -139,12 +145,39 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 ### Rules
 
 - **Shows:** title, seniority (title words and years required), location, work mode, keywords and the skills the user is applying with, plus every rule saved from a review queue answer.
-- **Actions:** add, edit and delete rules, including saved answer rules.
+  - A summary at the top: how many postings the rules show and how many they hide, and why (company lists, title words, seniority, work mode and location, keywords).
+  - **Title words:** "must include one of" and "must not include". Each "must not" word shows how many postings it hides.
+  - **Seniority:** a checkbox for each level (intern, entry, mid, senior, lead, director). None or all ticked means every level passes, and a title that names no level always passes. "Most years of experience" is saved now and applied once AI reads postings (phase 3); say so beside it.
+  - **Where:** checkboxes for remote, hybrid and onsite, then places the user can work onsite or hybrid, then where remote jobs may be based (empty means anywhere).
+  - **Keywords:** "must mention one of" and "must not mention", checked against the title and the full text.
+  - **Skills:** the skills the user is applying with, compared with each posting's stack once AI reads postings.
+  - **Saved answers:** rules saved from review queue answers. These arrive in phase 5, so until then the empty state says so.
+- **Actions:**
+  - Add a word or place by typing it and pressing Enter.
+  - Edit a value in place.
+  - Remove one with the confirm dialog.
+  - Ticking a checkbox saves at once.
+  - Every change re-runs the rules, and the summary updates from the response.
+- **States:**
+  - Loading skeleton, and error with retry.
+  - Each empty list says in one sentence what that means (for example, "No title words: every title passes").
+  - A control is disabled while it saves.
+  - A backend error (a duplicate, or a value that is too long) shows under its input.
 
 ### Companies
 
-- **Shows:** the Tier 1 list, the big-companies switch, the mid-size and small switch, and the blocklist.
-- **Actions:** add or remove Tier 1 and blocked companies, and flip either switch.
+- **Shows:** the Tier 1 list, the size switches (big companies, large nonprofits, mid-size and small), and the blocklist.
+  - The big-companies switch names the size of Zelverra's built-in list of large employers; the large-nonprofits switch names the size of its list of large nonprofit employers, such as health systems and charities.
+  - The same summary as Rules: how many postings show and how many are hidden by company choices.
+- **Actions:**
+  - Add or remove Tier 1 and blocked companies, and flip any switch.
+  - When adding, suggest company names already seen in postings as the user types. Each suggestion shows how many postings it has and its current tier. Free text is allowed.
+  - Adding a company that is on the other list moves it there, and the toast says so.
+  - Removing a company uses the confirm dialog.
+- **States:**
+  - Loading skeleton, and error with retry.
+  - Empty lists explain themselves (for example, "No Tier 1 companies yet: add the employers you most want to work for").
+  - Tier 1 companies always pass the switches; blocked companies never show.
 
 ### Sources
 

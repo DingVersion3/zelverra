@@ -17,6 +17,7 @@ import (
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/rules"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
@@ -84,13 +85,17 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 	var out IngestResult
 	err := s.inTx(ctx, func(q *store.Queries) error {
 		now := s.now()
+		set, err := rules.Load(ctx, q)
+		if err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for _, p := range res.Postings {
 			if p.Key == "" || seen[p.Key] {
 				continue
 			}
 			seen[p.Key] = true
-			change, err := upsert(ctx, q, sourceID, p, now)
+			change, err := upsert(ctx, q, sourceID, p, now, set)
 			if err != nil {
 				return err
 			}
@@ -128,7 +133,11 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 func (s *Store) Upsert(ctx context.Context, sourceID int64, p sources.Posting) (int64, error) {
 	var id int64
 	err := s.inTx(ctx, func(q *store.Queries) error {
-		if _, err := upsert(ctx, q, sourceID, p, s.now()); err != nil {
+		set, err := rules.Load(ctx, q)
+		if err != nil {
+			return err
+		}
+		if _, err := upsert(ctx, q, sourceID, p, s.now(), set); err != nil {
 			return err
 		}
 		row, err := q.GetPostingByKey(ctx, p.Key)
@@ -151,11 +160,12 @@ const (
 	changeReopened
 )
 
-func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time) (change, error) {
+func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time, set rules.Set) (change, error) {
 	if p.Partial {
 		return sighting(ctx, q, sourceID, p.Key, now)
 	}
-	p.Title, p.Company = strings.TrimSpace(p.Title), strings.TrimSpace(p.Company)
+	p.Title, p.Company = capField(p.Title, maxTitle), capField(p.Company, maxCompany)
+	p.Locations = capLocations(p.Locations)
 	// Links come from third parties: only https links reach the screen.
 	p.URL, p.ApplyURL = sources.SafeLink(p.URL), sources.SafeLink(p.ApplyURL)
 	if p.ApplyURL == "" {
@@ -198,6 +208,9 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		if err := addVersion(ctx, q, row.ID, VersionFirstSeen, hash, p.Title, p.Description, at); err != nil {
 			return changeNone, err
 		}
+		if err := applyRules(ctx, q, row.ID, row.Status, p, set); err != nil {
+			return changeNone, err
+		}
 		if demote != 0 {
 			if err := q.MakeDuplicateOf(ctx, store.MakeDuplicateOfParams{OriginalID: sql.NullInt64{Int64: row.ID, Valid: true}, CopyID: demote}); err != nil {
 				return changeNone, fmt.Errorf("hide less trusted copy of %s: %w", p.Key, err)
@@ -224,6 +237,9 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		if wasClosed {
 			kind, ch = VersionReopened, changeReopened
 		}
+		if err := applyRules(ctx, q, existing.ID, existing.Status, p, set); err != nil {
+			return changeNone, err
+		}
 		return ch, addVersion(ctx, q, existing.ID, kind, hash, p.Title, p.Description, at)
 	}
 
@@ -240,6 +256,51 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 // this; a source that sends megabytes on every check would otherwise grow
 // the version history without limit.
 const maxDescription = 256 << 10
+
+// Limits, in characters, on the short fields of a posting. Real values are
+// far shorter; a source sending more is broken or hostile, and the rules
+// read these fields on every check. The company limit matches the longest
+// name the Companies screen accepts, so a saved name can always match.
+const (
+	maxTitle     = 500
+	maxCompany   = 200
+	maxLocation  = 200
+	maxLocations = 50
+)
+
+// capField trims s and cuts it to at most max characters.
+func capField(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s // max bytes is at most max characters
+	}
+	n := 0
+	for i := range s {
+		if n == max {
+			return strings.TrimSpace(s[:i])
+		}
+		n++
+	}
+	return s
+}
+
+// capLocations keeps at most maxLocations non-empty locations, each cut to
+// maxLocation characters.
+func capLocations(locs []string) []string {
+	if locs == nil {
+		return nil
+	}
+	out := make([]string, 0, min(len(locs), maxLocations))
+	for _, l := range locs {
+		if len(out) == maxLocations {
+			break
+		}
+		if l = capField(l, maxLocation); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
 
 func capText(s string) string {
 	if len(s) <= maxDescription {

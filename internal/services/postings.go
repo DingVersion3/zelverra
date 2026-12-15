@@ -78,6 +78,7 @@ const (
 type PostingQuery struct {
 	Statuses   []PostingStatus `json:"statuses"`
 	WorkModes  []WorkMode      `json:"workModes"`
+	Tiers      []CompanyTier   `json:"tiers"`
 	Search     string          `json:"search"`
 	Sort       PostingSort     `json:"sort"`
 	Descending bool            `json:"descending"`
@@ -97,6 +98,13 @@ type PostingSummary struct {
 	WorkModes []WorkMode    `json:"workModes"`
 	Salary    string        `json:"salary"`
 	Status    PostingStatus `json:"status"`
+	Tier      CompanyTier   `json:"tier"`
+	// FilterReason says in plain words why the user's rules hide this
+	// posting, or is "" when they don't.
+	FilterReason string `json:"filterReason"`
+	// FilterSettings names the settings screen where the user can change
+	// what hides this posting, or is "" when nothing hides it.
+	FilterSettings FilterSettings `json:"filterSettings"`
 	// FoundAt is when Zelverra first saw it; PostedAt is when the source
 	// says it was published, or "" if unknown. Both RFC 3339.
 	FoundAt  string `json:"foundAt"`
@@ -115,6 +123,9 @@ type PostingPage struct {
 	Postings []PostingSummary `json:"postings"`
 	// Total is how many postings match the query across all pages.
 	Total int `json:"total"`
+	// FilteredOut is how many open postings the user's rules hide, so the
+	// screen can offer to show them.
+	FilteredOut int `json:"filteredOut"`
 }
 
 // PostingFacts are the facts AI extraction reads from a posting.
@@ -189,15 +200,26 @@ func (s *PostingService) ListPostings(ctx context.Context, query PostingQuery) (
 	for _, m := range query.WorkModes {
 		modes = append(modes, string(m))
 	}
+	tiers := make([]string, 0, len(query.Tiers))
+	for _, t := range query.Tiers {
+		if t != TierOne && t != TierBig && t != TierNonprofit && t != TierMidsizeSmall && t != TierBlocked {
+			return PostingPage{}, fmt.Errorf("unknown company tier %q", t)
+		}
+		tiers = append(tiers, string(t))
+	}
 	rows, total, err := s.store.List(ctx, postings.Query{
-		Statuses: statuses, WorkModes: modes, Search: query.Search,
+		Statuses: statuses, WorkModes: modes, Tiers: tiers, Search: query.Search,
 		Sort: postings.SortField(query.Sort), Desc: query.Descending,
 		IncludeClosed: query.IncludeClosed, Limit: query.Limit, Offset: query.Offset,
 	})
 	if err != nil {
 		return PostingPage{}, err
 	}
-	page := PostingPage{Postings: []PostingSummary{}, Total: total}
+	counts, err := s.store.Counts(ctx)
+	if err != nil {
+		return PostingPage{}, err
+	}
+	page := PostingPage{Postings: []PostingSummary{}, Total: total, FilteredOut: counts.FilteredOut}
 	for _, r := range rows {
 		page.Postings = append(page.Postings, summary(r))
 	}
@@ -334,7 +356,9 @@ func summary(r postings.Row) PostingSummary {
 	out := PostingSummary{
 		ID: r.ID, Title: r.Title, Company: r.Company, Locations: r.LocationList,
 		WorkModes: []WorkMode{}, Salary: r.Salary, Status: PostingStatus(r.Status),
-		FoundAt: rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
+		Tier: CompanyTier(r.Tier), FilterReason: filterReason(r.FilterCode, r.FilterDetail, r.Company),
+		FilterSettings: filterSettings(r.FilterCode),
+		FoundAt:        rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
 		CanShortlist: canShortlist(PostingStatus(r.Status)),
 	}
 	if out.Locations == nil {

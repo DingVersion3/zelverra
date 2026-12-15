@@ -6,10 +6,20 @@ import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { allNavItems } from "@/lib/navigation";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
+import { CompaniesPage } from "@/pages/CompaniesPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
+import { RulesPage } from "@/pages/RulesPage";
 import { SourcesPage } from "@/pages/SourcesPage";
+
+/** Screens that exist; every other nav item gets a placeholder. */
+const pages: Record<string, () => React.JSX.Element> = {
+  "/settings/sources": SourcesPage,
+  "/settings/rules": RulesPage,
+  "/settings/companies": CompaniesPage,
+  "/postings": PostingsPage,
+};
 
 function AppShell() {
   const { resolvedTheme } = useTheme();
@@ -24,15 +34,12 @@ function AppShell() {
               <SourceFailureBanner />
               <div className="flex-1 overflow-y-auto">
                 <Routes>
-                  <Route path="/settings/sources" element={<SourcesPage />} />
-                  <Route path="/postings" element={<PostingsPage />} />
+                  {Object.entries(pages).map(([path, Page]) => (
+                    <Route key={path} path={path} element={<Page />} />
+                  ))}
                   <Route path="/postings/:id" element={<PostingDetailPage />} />
                   {allNavItems
-                    .filter(
-                      (item) =>
-                        item.path !== "/settings/sources" &&
-                        item.path !== "/postings",
-                    )
+                    .filter((item) => !(item.path in pages))
                     .map((item) => (
                       <Route
                         key={item.path}
