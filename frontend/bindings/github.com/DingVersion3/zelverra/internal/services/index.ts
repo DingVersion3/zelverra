@@ -3,26 +3,33 @@
 
 import * as CompanyService from "./companyservice.js";
 import * as PostingService from "./postingservice.js";
+import * as RouterService from "./routerservice.js";
 import * as RulesService from "./rulesservice.js";
 import * as SettingsService from "./settingsservice.js";
 import * as SourceService from "./sourceservice.js";
 export {
     CompanyService,
     PostingService,
+    RouterService,
     RulesService,
     SettingsService,
     SourceService
 };
 
 export {
+    CheckState,
     CompanyList,
     CompanyTier,
     ExtractionState,
+    FactField,
     FilterSettings,
     PostingSort,
     PostingStatus,
     RuleKind,
+    SalaryPeriod,
     SeniorityLevel,
+    SlotAdapter,
+    SlotStatus,
     SourceHealth,
     SourceKind,
     SourceLayer,
@@ -32,11 +39,13 @@ export {
 } from "./models.js";
 
 export type {
+    Ambiguity,
     CompaniesView,
     Company,
     CompanyInput,
     CompanyMatch,
     CompanySwitches,
+    FactsReadyEvent,
     FilterSummary,
     NewPostingsEvent,
     PostingDetail,
@@ -46,10 +55,17 @@ export type {
     PostingQuery,
     PostingSummary,
     PostingVersion,
+    RouterView,
     Rule,
     RuleInput,
     RuleSettings,
     RulesView,
+    SalaryFacts,
+    Seniority,
+    Slot,
+    SlotChangedEvent,
+    SlotCheck,
+    SlotInput,
     Source,
     SourceCheckedEvent,
     SourceFailure,

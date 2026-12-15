@@ -28,6 +28,8 @@ func init() {
 	application.RegisterEvent[services.SourceHealthEvent](services.EventSourceHealth)
 	application.RegisterEvent[services.NewPostingsEvent](services.EventNewPostings)
 	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
+	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
+	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -77,6 +79,7 @@ func main() {
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
 			application.NewService(services.NewPostingService(conn, postingStore, registry)),
+			application.NewService(services.NewRouterService(conn, secretStore, emit)),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 		},

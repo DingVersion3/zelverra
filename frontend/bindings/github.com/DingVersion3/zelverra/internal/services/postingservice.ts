@@ -39,6 +39,14 @@ export function ListPostings(query: $models.PostingQuery): $CancellablePromise<$
 }
 
 /**
+ * ReadPostingAgain asks AI extraction to read a posting again, for one
+ * whose extraction failed. It returns the posting with its facts pending.
+ */
+export function ReadPostingAgain(id: number): $CancellablePromise<$models.PostingDetail> {
+    return $Call.ByID(2239910757, id);
+}
+
+/**
  * Shortlist marks a posting as one the user will apply to.
  */
 export function Shortlist(id: number): $CancellablePromise<$models.PostingSummary> {
