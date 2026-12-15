@@ -109,6 +109,7 @@ var extraAliases = map[string][]string{
 	"Q7393031":  {"SSM Health"},        // SSM Health Care, now named SSM Health
 	"Q30287856": {"UCHealth"},          // University of Colorado Health
 	"Q7751188":  {"Houston Methodist"}, // Houston Methodist Hospital stands for the system
+	"Q7896131":  {"UPMC"},              // University of Pittsburgh Medical Center goes by UPMC
 	"Q7301358": { // Anywhere Real Estate: its brands
 		"Century 21", "Century 21 Real Estate", "Coldwell Banker",
 		"Sotheby's International Realty", "Corcoran",

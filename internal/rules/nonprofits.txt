@@ -42,7 +42,7 @@
 # "Inc." or "LLC" is left off, and a name that is another on its line with
 # a number after it (a tax filer's name) is left out.
 
-University of Pittsburgh Medical Center  # Q7896131, US$30.3 billion (2025)
+University of Pittsburgh Medical Center | UPMC  # Q7896131, US$30.3 billion (2025)
 Mass General Brigham Incorporated And Affiliates Group Return | Mass General Brigham | Partners HealthCare  # Q130896297, US$24.9 billion (2025)
 Battelle Memorial Institute | Battelle  # Q810911, US$13.5 billion (2025)
 Healthfirst Phsp  # Q130894919, US$12.2 billion (2024)
