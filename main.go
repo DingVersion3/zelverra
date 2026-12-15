@@ -10,8 +10,11 @@ import (
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/paths"
+	"github.com/DingVersion3/zelverra/internal/poller"
+	"github.com/DingVersion3/zelverra/internal/postings"
 	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/services"
+	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
 // The built frontend is embedded into the binary.
@@ -41,11 +44,17 @@ func main() {
 		log.Print("no OS credential store found; secrets will be kept encrypted in the database")
 	}
 
+	registry := sources.NewRegistry(sources.NewClient())
+	postingStore := postings.New(conn)
+	checker := poller.New(conn, registry, postingStore, secretStore)
+
 	app := application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
 			application.NewService(services.NewSettingsService(queries)),
+			application.NewService(services.NewSourceService(conn, registry, checker, secretStore)),
+			application.NewService(services.NewPostingService(conn, postingStore, registry)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

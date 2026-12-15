@@ -4,6 +4,40 @@
 
 package store
 
+import (
+	"database/sql"
+)
+
+type Posting struct {
+	ID          int64
+	SourceID    sql.NullInt64
+	ExternalKey string
+	Company     string
+	Title       string
+	Locations   string
+	WorkModes   string
+	Salary      string
+	Url         string
+	ApplyUrl    string
+	Status      string
+	ContentHash string
+	DuplicateOf sql.NullInt64
+	PostedAt    sql.NullString
+	FirstSeenAt string
+	LastSeenAt  string
+	ClosedAt    sql.NullString
+}
+
+type PostingVersion struct {
+	ID          int64
+	PostingID   int64
+	Kind        string
+	ContentHash string
+	Title       string
+	Description string
+	SeenAt      string
+}
+
 type SecretFallback struct {
 	Name       string
 	Nonce      []byte
@@ -15,4 +49,27 @@ type Setting struct {
 	Key       string
 	Value     string
 	UpdatedAt string
+}
+
+type Source struct {
+	ID                  int64
+	Kind                string
+	Name                string
+	Enabled             int64
+	Config              string
+	CreatedAt           string
+	NextRunAt           sql.NullString
+	ConsecutiveFailures int64
+}
+
+type SourceRun struct {
+	ID              int64
+	SourceID        int64
+	StartedAt       string
+	FinishedAt      string
+	Ok              int64
+	Error           string
+	Fetched         int64
+	NewPostings     int64
+	ChangedPostings int64
 }

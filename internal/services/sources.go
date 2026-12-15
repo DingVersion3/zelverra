@@ -1,0 +1,483 @@
+package services
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/poller"
+	"github.com/DingVersion3/zelverra/internal/secrets"
+	"github.com/DingVersion3/zelverra/internal/sources"
+)
+
+// Event names the backend emits.
+const (
+	// EventSourceHealth fires when a source starts or stops failing.
+	EventSourceHealth = "sources:health"
+	// EventNewPostings fires after a check that found new postings.
+	EventNewPostings = "postings:new"
+)
+
+func init() {
+	application.RegisterEvent[SourceHealthEvent](EventSourceHealth)
+	application.RegisterEvent[NewPostingsEvent](EventNewPostings)
+}
+
+// SourceKind names a type of source.
+type SourceKind string
+
+const (
+	SourceKindGreenhouse SourceKind = "greenhouse"
+	SourceKindLever      SourceKind = "lever"
+	SourceKindAshby      SourceKind = "ashby"
+	SourceKindAdzuna     SourceKind = "adzuna"
+	SourceKindUSAJobs    SourceKind = "usajobs"
+	SourceKindFeed       SourceKind = "feed"
+)
+
+// SourceLayer groups source types on the Sources screen.
+type SourceLayer string
+
+const (
+	SourceLayerBoard      SourceLayer = "board"
+	SourceLayerAggregator SourceLayer = "aggregator"
+	SourceLayerFeed       SourceLayer = "feed"
+)
+
+// SourceHealth is a source's state after its latest check.
+type SourceHealth string
+
+const (
+	SourceHealthOK         SourceHealth = "ok"
+	SourceHealthFailing    SourceHealth = "failing"
+	SourceHealthNotChecked SourceHealth = "not_checked"
+	SourceHealthOff        SourceHealth = "off"
+)
+
+// SourceField is one setting or credential a source type asks for.
+type SourceField struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Placeholder string `json:"placeholder"`
+	Help        string `json:"help"`
+	Required    bool   `json:"required"`
+}
+
+// SourceType is a kind of source the user can add.
+type SourceType struct {
+	Kind        SourceKind  `json:"kind"`
+	Label       string      `json:"label"`
+	Description string      `json:"description"`
+	Layer       SourceLayer `json:"layer"`
+	// Multiple is true when the user can add many, such as one board per
+	// company. Other types can be added once.
+	Multiple         bool          `json:"multiple"`
+	ConfigFields     []SourceField `json:"configFields"`
+	CredentialFields []SourceField `json:"credentialFields"`
+	// SignupURL is where to get a key; empty when none is needed.
+	SignupURL string `json:"signupUrl"`
+}
+
+// Source is one source the user added. Credentials are never returned: only
+// whether they are saved.
+type Source struct {
+	ID      int64             `json:"id"`
+	Kind    SourceKind        `json:"kind"`
+	Name    string            `json:"name"`
+	Enabled bool              `json:"enabled"`
+	Config  map[string]string `json:"config"`
+	// NeedsCredentials is true when the type has required credentials;
+	// HasCredentials is true when all of them are saved.
+	NeedsCredentials bool         `json:"needsCredentials"`
+	HasCredentials   bool         `json:"hasCredentials"`
+	Health           SourceHealth `json:"health"`
+	// LastCheckedAt and NextCheckAt are RFC 3339 times, or "" if none.
+	LastCheckedAt string `json:"lastCheckedAt"`
+	NextCheckAt   string `json:"nextCheckAt"`
+	LastError     string `json:"lastError"`
+	// LastFetched is how many postings the latest successful check returned.
+	LastFetched int `json:"lastFetched"`
+}
+
+// SourceFailure is one failing source, for the failure banner.
+type SourceFailure struct {
+	SourceID int64  `json:"sourceId"`
+	Name     string `json:"name"`
+	Error    string `json:"error"`
+	// Since is when the latest failed check finished (RFC 3339).
+	Since string `json:"since"`
+}
+
+// SourceHealthEvent is the data of EventSourceHealth.
+type SourceHealthEvent struct {
+	SourceID int64  `json:"sourceId"`
+	Name     string `json:"name"`
+	Failing  bool   `json:"failing"`
+	Error    string `json:"error"`
+}
+
+// NewPostingsEvent is the data of EventNewPostings.
+type NewPostingsEvent struct {
+	Count int `json:"count"`
+}
+
+// SourceService manages sources and their checks.
+type SourceService struct {
+	q        *store.Queries
+	registry *sources.Registry
+	poller   *poller.Poller
+	secrets  secrets.Store
+	cancel   context.CancelFunc
+}
+
+// NewSourceService returns the service. It also routes the poller's
+// health and new-posting reports to frontend events.
+func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, sec secrets.Store) *SourceService {
+	p.OnHealth = func(h poller.HealthChange) {
+		emit(EventSourceHealth, SourceHealthEvent{SourceID: h.SourceID, Name: h.Name, Failing: h.Failing, Error: h.Error})
+	}
+	p.OnNew = func(n int) { emit(EventNewPostings, NewPostingsEvent{Count: n}) }
+	return &SourceService{q: store.New(db), registry: registry, poller: p, secrets: sec}
+}
+
+// emit sends an event to the frontend when the app is running.
+func emit(name string, data any) {
+	if app := application.Get(); app != nil {
+		app.Event.Emit(name, data)
+	}
+}
+
+// ServiceStartup starts background checking when the app starts.
+func (s *SourceService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	ctx, s.cancel = context.WithCancel(ctx)
+	go s.poller.Run(ctx)
+	return nil
+}
+
+// ServiceShutdown stops background checking.
+func (s *SourceService) ServiceShutdown() error {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	return nil
+}
+
+// SourceTypes lists every type of source the user can add.
+func (s *SourceService) SourceTypes() []SourceType {
+	var out []SourceType
+	for _, info := range s.registry.Infos() {
+		out = append(out, SourceType{
+			Kind: SourceKind(info.Kind), Label: info.Label, Description: info.Description,
+			Layer: SourceLayer(info.Layer), Multiple: info.Multiple,
+			ConfigFields: fields(info.ConfigFields), CredentialFields: fields(info.CredentialFields),
+			SignupURL: info.SignupURL,
+		})
+	}
+	return out
+}
+
+// ListSources returns every added source with its health.
+func (s *SourceService) ListSources(ctx context.Context) ([]Source, error) {
+	rows, err := s.q.ListSources(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list sources: %w", err)
+	}
+	out := []Source{}
+	for _, r := range rows {
+		if sources.Kind(r.Kind) == sources.KindLink {
+			continue
+		}
+		src, err := s.view(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, nil
+}
+
+// AddSource adds a source of the given kind and checks it right away.
+func (s *SourceService) AddSource(ctx context.Context, kind SourceKind, config map[string]string) (Source, error) {
+	a, ok := s.registry.Get(sources.Kind(kind))
+	if !ok {
+		return Source{}, fmt.Errorf("unknown source type %q", kind)
+	}
+	cfg, name, err := a.Validate(config)
+	if err != nil {
+		return Source{}, err
+	}
+	if !a.Info().Multiple {
+		rows, err := s.q.ListSources(ctx)
+		if err != nil {
+			return Source{}, fmt.Errorf("list sources: %w", err)
+		}
+		for _, r := range rows {
+			if r.Kind == string(kind) {
+				return Source{}, fmt.Errorf("%s is already added; edit it instead", a.Info().Label)
+			}
+		}
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return Source{}, fmt.Errorf("encode source settings: %w", err)
+	}
+	if _, err := s.q.GetSourceByKindConfig(ctx, store.GetSourceByKindConfigParams{Kind: string(kind), Config: string(raw)}); err == nil {
+		return Source{}, fmt.Errorf("%s is already added", name)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return Source{}, fmt.Errorf("check for an existing source: %w", err)
+	}
+	row, err := s.q.CreateSource(ctx, store.CreateSourceParams{
+		Kind: string(kind), Name: name, Enabled: 1, Config: string(raw), CreatedAt: dbtime.Format(nowFunc()),
+	})
+	if err != nil {
+		return Source{}, fmt.Errorf("save source: %w", err)
+	}
+	s.poller.Wake()
+	return s.view(ctx, row)
+}
+
+// UpdateSource changes a source's settings and checks it again soon.
+func (s *SourceService) UpdateSource(ctx context.Context, id int64, config map[string]string) (Source, error) {
+	row, a, err := s.get(ctx, id)
+	if err != nil {
+		return Source{}, err
+	}
+	cfg, name, err := a.Validate(config)
+	if err != nil {
+		return Source{}, err
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return Source{}, fmt.Errorf("encode source settings: %w", err)
+	}
+	if err := s.q.UpdateSourceConfig(ctx, store.UpdateSourceConfigParams{Name: name, Config: string(raw), ID: id}); err != nil {
+		return Source{}, fmt.Errorf("save source settings: %w", err)
+	}
+	if err := s.checkSoon(ctx, row); err != nil {
+		return Source{}, err
+	}
+	return s.reload(ctx, id)
+}
+
+// SetSourceEnabled turns a source on or off. A source that is off is never
+// checked and never shows in the failure banner.
+func (s *SourceService) SetSourceEnabled(ctx context.Context, id int64, enabled bool) (Source, error) {
+	row, _, err := s.get(ctx, id)
+	if err != nil {
+		return Source{}, err
+	}
+	if err := s.q.SetSourceEnabled(ctx, store.SetSourceEnabledParams{Enabled: boolInt(enabled), ID: id}); err != nil {
+		return Source{}, fmt.Errorf("switch source %d: %w", id, err)
+	}
+	if enabled {
+		if err := s.checkSoon(ctx, row); err != nil {
+			return Source{}, err
+		}
+	}
+	return s.reload(ctx, id)
+}
+
+// RemoveSource deletes a source and its saved credentials. Postings it found
+// are kept.
+func (s *SourceService) RemoveSource(ctx context.Context, id int64) error {
+	_, a, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, f := range a.Info().CredentialFields {
+		if err := s.secrets.Delete(ctx, poller.SecretName(id, f.Key)); err != nil {
+			return fmt.Errorf("remove %s: %w", f.Label, err)
+		}
+	}
+	if err := s.q.DeleteSource(ctx, id); err != nil {
+		return fmt.Errorf("remove source %d: %w", id, err)
+	}
+	return nil
+}
+
+// SetSourceCredentials saves a source's keys in the OS credential store.
+// Blank values leave a saved key unchanged.
+func (s *SourceService) SetSourceCredentials(ctx context.Context, id int64, values map[string]string) (Source, error) {
+	row, a, err := s.get(ctx, id)
+	if err != nil {
+		return Source{}, err
+	}
+	known := map[string]bool{}
+	for _, f := range a.Info().CredentialFields {
+		known[f.Key] = true
+	}
+	for k, v := range values {
+		if !known[k] {
+			return Source{}, fmt.Errorf("%s has no credential called %q", a.Info().Label, k)
+		}
+		if v == "" {
+			continue
+		}
+		if err := s.secrets.Set(ctx, poller.SecretName(id, k), v); err != nil {
+			return Source{}, fmt.Errorf("save credential: %w", err)
+		}
+	}
+	if err := s.checkSoon(ctx, row); err != nil {
+		return Source{}, err
+	}
+	return s.reload(ctx, id)
+}
+
+// ClearSourceCredentials removes a source's saved keys.
+func (s *SourceService) ClearSourceCredentials(ctx context.Context, id int64) (Source, error) {
+	_, a, err := s.get(ctx, id)
+	if err != nil {
+		return Source{}, err
+	}
+	for _, f := range a.Info().CredentialFields {
+		if err := s.secrets.Delete(ctx, poller.SecretName(id, f.Key)); err != nil {
+			return Source{}, fmt.Errorf("remove %s: %w", f.Label, err)
+		}
+	}
+	return s.reload(ctx, id)
+}
+
+// CheckSource checks one source now and returns it with its new health. This
+// is the Sources screen's retry.
+func (s *SourceService) CheckSource(ctx context.Context, id int64) (Source, error) {
+	if _, _, err := s.get(ctx, id); err != nil {
+		return Source{}, err
+	}
+	if _, err := s.poller.RunSource(ctx, id); err != nil && !errors.Is(err, poller.ErrAlreadyRunning) {
+		return Source{}, fmt.Errorf("check source: %w", err)
+	}
+	return s.reload(ctx, id)
+}
+
+// CheckAllSources asks every enabled source to be checked now, in the
+// background.
+func (s *SourceService) CheckAllSources(ctx context.Context) error {
+	return s.poller.CheckNow(ctx)
+}
+
+// FailingSources lists enabled sources whose latest check failed, for the
+// failure banner.
+func (s *SourceService) FailingSources(ctx context.Context) ([]SourceFailure, error) {
+	all, err := s.ListSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []SourceFailure{}
+	for _, src := range all {
+		if src.Health == SourceHealthFailing {
+			out = append(out, SourceFailure{SourceID: src.ID, Name: src.Name, Error: src.LastError, Since: src.LastCheckedAt})
+		}
+	}
+	return out, nil
+}
+
+func (s *SourceService) get(ctx context.Context, id int64) (store.Source, sources.Adapter, error) {
+	row, err := s.q.GetSource(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Source{}, nil, fmt.Errorf("source %d not found", id)
+	}
+	if err != nil {
+		return store.Source{}, nil, fmt.Errorf("read source %d: %w", id, err)
+	}
+	a, ok := s.registry.Get(sources.Kind(row.Kind))
+	if !ok || sources.Kind(row.Kind) == sources.KindLink {
+		return store.Source{}, nil, fmt.Errorf("source %d cannot be changed here", id)
+	}
+	return row, a, nil
+}
+
+func (s *SourceService) reload(ctx context.Context, id int64) (Source, error) {
+	row, err := s.q.GetSource(ctx, id)
+	if err != nil {
+		return Source{}, fmt.Errorf("read source %d: %w", id, err)
+	}
+	return s.view(ctx, row)
+}
+
+// checkSoon makes a source due now and wakes the poller.
+func (s *SourceService) checkSoon(ctx context.Context, row store.Source) error {
+	if err := s.q.SetSourceSchedule(ctx, store.SetSourceScheduleParams{
+		NextRunAt: sql.NullString{}, ConsecutiveFailures: 0, ID: row.ID,
+	}); err != nil {
+		return fmt.Errorf("schedule source %d: %w", row.ID, err)
+	}
+	s.poller.Wake()
+	return nil
+}
+
+func (s *SourceService) view(ctx context.Context, r store.Source) (Source, error) {
+	out := Source{ID: r.ID, Kind: SourceKind(r.Kind), Name: r.Name, Enabled: r.Enabled == 1, Config: map[string]string{}}
+	if err := json.Unmarshal([]byte(r.Config), &out.Config); err != nil {
+		return Source{}, fmt.Errorf("read settings of source %d: %w", r.ID, err)
+	}
+	if r.NextRunAt.Valid {
+		out.NextCheckAt = rfc3339(r.NextRunAt.String)
+	}
+	if a, ok := s.registry.Get(sources.Kind(r.Kind)); ok {
+		has := true
+		for _, f := range a.Info().CredentialFields {
+			if !f.Required {
+				continue
+			}
+			out.NeedsCredentials = true
+			if _, err := s.secrets.Get(ctx, poller.SecretName(r.ID, f.Key)); err != nil {
+				if !errors.Is(err, secrets.ErrNotFound) {
+					return Source{}, fmt.Errorf("read credential store: %w", err)
+				}
+				has = false
+			}
+		}
+		out.HasCredentials = out.NeedsCredentials && has
+	}
+
+	run, err := s.q.LatestSourceRun(ctx, r.ID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		out.Health = SourceHealthNotChecked
+	case err != nil:
+		return Source{}, fmt.Errorf("read last check of source %d: %w", r.ID, err)
+	default:
+		out.LastCheckedAt = rfc3339(run.FinishedAt)
+		if run.Ok == 1 {
+			out.Health = SourceHealthOK
+			out.LastFetched = int(run.Fetched)
+		} else {
+			out.Health = SourceHealthFailing
+			out.LastError = run.Error
+		}
+	}
+	if !out.Enabled {
+		out.Health = SourceHealthOff
+	}
+	return out, nil
+}
+
+func fields(in []sources.Field) []SourceField {
+	out := []SourceField{}
+	for _, f := range in {
+		out = append(out, SourceField{Key: f.Key, Label: f.Label, Placeholder: f.Placeholder, Help: f.Help, Required: f.Required})
+	}
+	return out
+}
+
+// rfc3339 converts a stored time to RFC 3339 for the frontend.
+func rfc3339(stored string) string {
+	t, err := dbtime.Parse(stored)
+	if err != nil {
+		return ""
+	}
+	return t.Format("2006-01-02T15:04:05Z07:00")
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}

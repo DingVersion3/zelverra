@@ -6,6 +6,7 @@ require (
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/wailsapp/wails/v3 v3.1.0
 	github.com/zalando/go-keyring v0.2.8
+	golang.org/x/net v0.60.0
 	modernc.org/sqlite v1.64.0
 )
 
