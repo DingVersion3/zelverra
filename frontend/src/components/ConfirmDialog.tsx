@@ -16,6 +16,11 @@ import {
 interface ConfirmDialogProps {
   /** The text on the button that opens the dialog. */
   triggerLabel: string;
+  /**
+   * The button's accessible name when its text alone doesn't say what it
+   * acts on, for example "Remove Acme Robotics" for a button showing "Remove".
+   */
+  triggerAriaLabel?: string;
   /** The dialog heading, usually an action like "Remove source". */
   title: string;
   /** Names what will be removed, in plain words. */
@@ -37,6 +42,7 @@ interface ConfirmDialogProps {
  */
 export function ConfirmDialog({
   triggerLabel,
+  triggerAriaLabel,
   title,
   description,
   confirmLabel = "Remove",
@@ -68,6 +74,7 @@ export function ConfirmDialog({
         <Button
           variant="ghost"
           size="sm"
+          aria-label={triggerAriaLabel}
           className={
             destructive
               ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
