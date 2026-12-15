@@ -10,6 +10,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/evals"
 	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/paths"
 	"github.com/DingVersion3/zelverra/internal/poller"
@@ -87,9 +88,8 @@ func main() {
 		log.Printf("moved the private part of %d feed addresses to the credential store", n)
 	}
 
-	// TODO(phase 3): pass the check set as the checker once it lands.
-	// Until then no slot can pass the check set, so the router uses none.
-	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, nil)
+	// A slot is used only once it passes the built-in check set.
+	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, evals.CheckSetChecker{})
 	routerService.Waiting = extractor.Waiting
 
 	app := application.New(application.Options{
