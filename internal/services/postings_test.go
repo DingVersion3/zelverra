@@ -6,12 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
-
-func applicationServiceOptions() application.ServiceOptions { return application.ServiceOptions{} }
 
 func TestListAndGetPostings(t *testing.T) {
 	e := newEnv(t)

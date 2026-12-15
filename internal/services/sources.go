@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/poller"
@@ -27,11 +25,10 @@ const (
 	EventSourceChecked = "sources:checked"
 )
 
-func init() {
-	application.RegisterEvent[SourceHealthEvent](EventSourceHealth)
-	application.RegisterEvent[NewPostingsEvent](EventNewPostings)
-	application.RegisterEvent[SourceCheckedEvent](EventSourceChecked)
-}
+// Emitter sends an event to the frontend. main.go passes one that calls the
+// Wails runtime, and registers the events there, so this package builds and
+// tests without the desktop libraries.
+type Emitter func(name string, data any)
 
 // SourceKind names a type of source.
 type SourceKind string
@@ -145,12 +142,11 @@ type SourceService struct {
 	registry *sources.Registry
 	poller   *poller.Poller
 	secrets  secrets.Store
-	cancel   context.CancelFunc
 }
 
-// NewSourceService returns the service. It also routes the poller's
-// health and new-posting reports to frontend events.
-func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, sec secrets.Store) *SourceService {
+// NewSourceService returns the service. It also routes the poller's reports
+// to frontend events through emit. The caller starts the poller.
+func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, sec secrets.Store, emit Emitter) *SourceService {
 	p.OnHealth = func(h poller.HealthChange) {
 		emit(EventSourceHealth, SourceHealthEvent{SourceID: h.SourceID, Name: h.Name, Failing: h.Failing, Error: h.Error})
 	}
@@ -159,28 +155,6 @@ func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, 
 		emit(EventSourceChecked, SourceCheckedEvent{SourceID: o.SourceID, OK: o.OK, NewPostings: o.New})
 	}
 	return &SourceService{q: store.New(db), registry: registry, poller: p, secrets: sec}
-}
-
-// emit sends an event to the frontend when the app is running.
-func emit(name string, data any) {
-	if app := application.Get(); app != nil {
-		app.Event.Emit(name, data)
-	}
-}
-
-// ServiceStartup starts background checking when the app starts.
-func (s *SourceService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
-	ctx, s.cancel = context.WithCancel(ctx)
-	go s.poller.Run(ctx)
-	return nil
-}
-
-// ServiceShutdown stops background checking.
-func (s *SourceService) ServiceShutdown() error {
-	if s.cancel != nil {
-		s.cancel()
-	}
-	return nil
 }
 
 // SourceTypes lists every type of source the user can add.

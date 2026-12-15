@@ -72,6 +72,7 @@ type testEnv struct {
 	sec      *memSecrets
 	keyed    *keyedAdapter
 	board    string // what the fake Greenhouse board returns
+	events   []string
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -96,7 +97,7 @@ func newEnv(t *testing.T) *testEnv {
 	reg := sources.NewRegistryWith(sources.NewGreenhouseAt(sources.NewClientWithGap(0), srv.URL+"/"), e.keyed)
 	ps := postings.New(conn)
 	p := poller.New(conn, reg, ps, e.sec)
-	e.sources = NewSourceService(conn, reg, p, e.sec)
+	e.sources = NewSourceService(conn, reg, p, e.sec, func(name string, _ any) { e.events = append(e.events, name) })
 	e.postings = NewPostingService(conn, ps, reg)
 	return e
 }
@@ -298,12 +299,15 @@ func TestCheckAllSources(t *testing.T) {
 	}
 }
 
-func TestServiceStartupAndShutdown(t *testing.T) {
+func TestChecksEmitEvents(t *testing.T) {
 	e := newEnv(t)
-	if err := e.sources.ServiceStartup(context.Background(), applicationServiceOptions()); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.sources.ServiceShutdown(); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	src := e.addBoard(t)
+	e.sources.CheckSource(ctx, src.ID) // finds 2 new postings
+	e.board = "not json"
+	e.sources.CheckSource(ctx, src.ID) // starts failing
+	want := []string{EventNewPostings, EventSourceChecked, EventSourceHealth, EventSourceChecked}
+	if strings.Join(e.events, ",") != strings.Join(want, ",") {
+		t.Errorf("events = %v, want %v", e.events, want)
 	}
 }

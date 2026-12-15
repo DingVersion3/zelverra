@@ -22,6 +22,21 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// Events the backend sends the frontend. Registering them here gives the
+// frontend typed event data in the generated bindings.
+func init() {
+	application.RegisterEvent[services.SourceHealthEvent](services.EventSourceHealth)
+	application.RegisterEvent[services.NewPostingsEvent](services.EventNewPostings)
+	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
+}
+
+// emit sends an event to the frontend once the app is running.
+func emit(name string, data any) {
+	if app := application.Get(); app != nil {
+		app.Event.Emit(name, data)
+	}
+}
+
 func main() {
 	ctx := context.Background()
 
@@ -53,7 +68,7 @@ func main() {
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
 			application.NewService(services.NewSettingsService(queries)),
-			application.NewService(services.NewSourceService(conn, registry, checker, secretStore)),
+			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
 			application.NewService(services.NewPostingService(conn, postingStore, registry)),
 		},
 		Assets: application.AssetOptions{
@@ -72,6 +87,11 @@ func main() {
 		MinHeight: 700,
 		URL:       "/",
 	})
+
+	// Check sources in the background until the app quits.
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	defer stopPolling()
+	go checker.Run(pollCtx)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
