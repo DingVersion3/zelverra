@@ -300,10 +300,11 @@ func TestOpenAITransportErrors(t *testing.T) {
 			<-release
 		}))
 		defer close(release)
-		hc.Timeout = 200 * time.Millisecond
-		_, err := newTestOpenAI(t, srv.URL, "", hc).Complete(context.Background(), testRequest())
-		if kindOf(err) != "unavailable" {
-			t.Errorf("error = %v (%s), want unavailable", err, kindOf(err))
+		p := newTestOpenAI(t, srv.URL, "", hc).(*openAI)
+		p.timeout = 200 * time.Millisecond
+		_, err := p.Complete(context.Background(), testRequest())
+		if kindOf(err) != "unavailable" || !strings.Contains(err.Error(), "no answer within") {
+			t.Errorf("error = %v (%s), want unavailable: no answer within", err, kindOf(err))
 		}
 	})
 	t.Run("connection refused", func(t *testing.T) {
@@ -479,5 +480,65 @@ func TestRequestTimeCheck(t *testing.T) {
 	}
 	if err := checkRequestURL(mustURL(t, "http://[::1]:8080/v1")); err != nil {
 		t.Errorf("http to ::1: %v", err)
+	}
+}
+
+// TestOpenAILocalSlots: a server on this computer or network gets the long
+// time limit and is asked not to think; a cloud server gets neither.
+func TestOpenAILocalSlots(t *testing.T) {
+	for _, tc := range []struct {
+		url     string
+		local   bool
+		timeout time.Duration
+	}{
+		{"http://localhost:11434/v1", true, localTimeout},
+		{"https://192.168.1.20:8080/v1", true, localTimeout},
+		{"https://api.example.com/v1", false, cloudTimeout},
+	} {
+		p, err := newOpenAI(SlotConfig{Adapter: AdapterOpenAI, BaseURL: tc.url, Model: "m"}, NewHTTPClient())
+		if err != nil {
+			t.Fatalf("%s: %v", tc.url, err)
+		}
+		if p.local != tc.local || p.timeout != tc.timeout {
+			t.Errorf("%s: local %v timeout %v, want %v %v", tc.url, p.local, p.timeout, tc.local, tc.timeout)
+		}
+		req, err := p.request(testRequest(), openAIAttempt{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]string{true: "none", false: ""}[tc.local]; req.ReasoningEffort != want {
+			t.Errorf("%s: reasoning_effort = %q, want %q", tc.url, req.ReasoningEffort, want)
+		}
+	}
+}
+
+// TestOpenAIReasoningFallback: a local server that rejects reasoning_effort
+// gets the request again without it.
+func TestOpenAIReasoningFallback(t *testing.T) {
+	var calls int
+	srv, hc := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, ok := body["reasoning_effort"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}`)
+			return
+		}
+		io.WriteString(w, chatReply(`{"title":"x"}`, "stop"))
+	}))
+	if _, err := newTestOpenAI(t, srv.URL, "", hc).Complete(context.Background(), testRequest()); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2", calls)
+	}
+}
+
+func TestPlainDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Minute: "1 minute", 10 * time.Minute: "10 minutes", 120 * time.Second: "2 minutes", 90 * time.Second: "90 seconds"} {
+		if got := plainDuration(d); got != want {
+			t.Errorf("plainDuration(%v) = %q, want %q", d, got, want)
+		}
 	}
 }
