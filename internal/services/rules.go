@@ -125,7 +125,7 @@ type FilterSummary struct {
 	// first rule it failed.
 	ByCompany      int `json:"byCompany"`      // blocklist and tier switches
 	ByTitle        int `json:"byTitle"`        // title words, either kind
-	BySeniority    int `json:"bySeniority"`    // seniority levels
+	BySeniority    int `json:"bySeniority"`    // seniority levels and years of experience
 	ByWhere        int `json:"byWhere"`        // work modes and locations
 	ByKeyword      int `json:"byKeyword"`      // keywords, either kind
 	NoTitleMatch   int `json:"noTitleMatch"`   // has none of the title include words
@@ -294,7 +294,7 @@ func summarize(c postings.FilterCounts) FilterSummary {
 		Shown: c.Shown, FilteredOut: c.FilteredOut,
 		ByCompany:      b[rules.CodeBlocked] + b[rules.CodeTierBig] + b[rules.CodeTierNonprofit] + b[rules.CodeTierSmall],
 		ByTitle:        b[rules.CodeTitleExclude] + b[rules.CodeTitleInclude],
-		BySeniority:    b[rules.CodeSeniority],
+		BySeniority:    b[rules.CodeSeniority] + b[rules.CodeYears],
 		ByWhere:        b[rules.CodeWhere],
 		ByKeyword:      b[rules.CodeKeywordExclude] + b[rules.CodeKeywordInclude],
 		NoTitleMatch:   b[rules.CodeTitleInclude],
@@ -372,6 +372,11 @@ func filterReason(code, detail, company string) string {
 		return "The title has none of your title words"
 	case rules.CodeSeniority:
 		return "The title says " + levelWords[rules.Level(detail)]
+	case rules.CodeYears:
+		if detail == "1" {
+			return "It asks for 1 year of experience, more than your maximum"
+		}
+		return "It asks for " + detail + " years of experience, more than your maximum"
 	case rules.CodeWhere:
 		return "No work mode and location you accept"
 	case rules.CodeKeywordExclude:

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/rules"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
@@ -18,12 +20,69 @@ const (
 	statusFilteredOut = "filtered_out"
 )
 
-// applyRules evaluates one posting and stores the verdict.
-func applyRules(ctx context.Context, q *store.Queries, id int64, status string, p sources.Posting, set rules.Set) error {
+// applyRules evaluates one posting and stores the verdict. Facts already
+// read from the same text (hash) count, so a text read before needs no
+// new AI call for the years rule to apply.
+func applyRules(ctx context.Context, q *store.Queries, id int64, status, hash string, p sources.Posting, set rules.Set) error {
+	years, err := cachedYears(ctx, q, hash)
+	if err != nil {
+		return err
+	}
 	v := rules.Evaluate(rules.Posting{
 		Company: p.Company, Title: p.Title, Description: p.Description, Locations: p.Locations, WorkModes: p.WorkModes,
+		YearsRequired: years,
 	}, set)
 	return storeVerdict(ctx, q, id, status, v)
+}
+
+// cachedYears returns the years required that extraction read from the
+// text with this hash under the current schema version, or nil.
+func cachedYears(ctx context.Context, q *store.Queries, hash string) (*int, error) {
+	f, err := q.GetPostingFacts(ctx, store.GetPostingFactsParams{ContentHash: hash, SchemaVersion: extract.SchemaVersion})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read cached facts: %w", err)
+	}
+	if f.State != extract.StateDone {
+		return nil, nil
+	}
+	return yearsOf(f.Facts)
+}
+
+// yearsOf reads years_required from stored facts JSON; "" means none.
+func yearsOf(facts string) (*int, error) {
+	if facts == "" {
+		return nil, nil
+	}
+	var f struct {
+		YearsRequired *int `json:"years_required"`
+	}
+	if err := json.Unmarshal([]byte(facts), &f); err != nil {
+		return nil, fmt.Errorf("read stored facts: %w", err)
+	}
+	return f.YearsRequired, nil
+}
+
+// Rejudge runs the user's rules over one posting again, with the facts
+// stored for its current text. Extraction calls it after storing facts, so
+// the years rule applies as soon as the years are known.
+func (s *Store) Rejudge(ctx context.Context, id int64) error {
+	return s.inTx(ctx, func(q *store.Queries) error {
+		set, err := rules.Load(ctx, q)
+		if err != nil {
+			return err
+		}
+		r, err := q.GetPostingToFilter(ctx, store.GetPostingToFilterParams{SchemaVersion: extract.SchemaVersion, ID: id})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // removed meanwhile
+		}
+		if err != nil {
+			return fmt.Errorf("read posting %d to filter: %w", id, err)
+		}
+		return refilterRows(ctx, q, set, []store.ListPostingsToFilterRow{store.ListPostingsToFilterRow(r)})
+	})
 }
 
 func storeVerdict(ctx context.Context, q *store.Queries, id int64, status string, v rules.Verdict) error {
@@ -64,7 +123,9 @@ func (s *Store) Refilter(ctx context.Context) (FilterCounts, error) {
 			if err != nil {
 				return err
 			}
-			rows, err := q.ListPostingsToFilter(ctx, store.ListPostingsToFilterParams{AfterID: after, MaxRows: refilterBatch})
+			rows, err := q.ListPostingsToFilter(ctx, store.ListPostingsToFilterParams{
+				SchemaVersion: extract.SchemaVersion, AfterID: after, MaxRows: refilterBatch,
+			})
 			if err != nil {
 				return fmt.Errorf("read postings to filter: %w", err)
 			}
@@ -79,6 +140,7 @@ func (s *Store) Refilter(ctx context.Context) (FilterCounts, error) {
 			return FilterCounts{}, err
 		}
 		if done {
+			s.changed()
 			return s.Counts(ctx)
 		}
 	}
@@ -96,6 +158,11 @@ func refilterRows(ctx context.Context, q *store.Queries, set rules.Set, rows []s
 		if err := json.Unmarshal([]byte(r.WorkModes), &p.WorkModes); err != nil {
 			return fmt.Errorf("read work modes of posting %d: %w", r.ID, err)
 		}
+		years, err := yearsOf(r.Facts)
+		if err != nil {
+			return fmt.Errorf("posting %d: %w", r.ID, err)
+		}
+		p.YearsRequired = years
 		v := rules.Evaluate(p, set)
 		if statusAfter(r.Status, v) == r.Status && string(v.Tier) == r.Tier && string(v.Code) == r.FilterCode &&
 			r.FilterRuleID.Int64 == v.RuleID && r.FilterDetail == v.Detail {
