@@ -174,16 +174,27 @@ func Evaluate(p Posting, s Set) Verdict {
 	if !Fits(p, s.Settings.WorkModes, values(byKind[KindLocation]), values(byKind[KindRemoteLocation])) {
 		return fail(CodeWhere, 0, "")
 	}
-	text := p.Title + "\n" + p.Description
-	if r, word, ok := firstMatch(text, byKind[KindKeywordExclude]); ok {
+	// Keywords are checked in the title and the text separately, so the
+	// (possibly large) text is never copied.
+	if r, word, ok := firstMatch2(p.Title, p.Description, byKind[KindKeywordExclude]); ok {
 		return fail(CodeKeywordExclude, r.ID, word)
 	}
 	if inc := byKind[KindKeywordInclude]; len(inc) > 0 {
-		if _, _, ok := firstMatch(text, inc); !ok {
+		if _, _, ok := firstMatch2(p.Title, p.Description, inc); !ok {
 			return fail(CodeKeywordInclude, 0, "")
 		}
 	}
 	return v
+}
+
+// firstMatch2 is firstMatch over two texts: the first rule found in either.
+func firstMatch2(a, b string, rs []Rule) (Rule, string, bool) {
+	for _, r := range rs {
+		if ContainsWord(a, r.Value) || ContainsWord(b, r.Value) {
+			return r, r.Value, true
+		}
+	}
+	return Rule{}, "", false
 }
 
 // firstMatch returns the first rule whose value appears in text as a whole
