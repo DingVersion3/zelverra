@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -289,6 +290,97 @@ func TestFormatRange(t *testing.T) {
 		if got := formatRange(c.cur, c.lo, c.hi, c.interval); got != c.want {
 			t.Errorf("formatRange(%q,%v,%v,%q) = %q, want %q", c.cur, c.lo, c.hi, c.interval, got, c.want)
 		}
+	}
+}
+
+func TestFormatRangeDropsUnusableAmounts(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	cases := []struct {
+		lo, hi float64
+		want   string
+	}{
+		{0, 0, ""},
+		{inf, inf, ""},
+		{nan, nan, ""},
+		{math.Inf(-1), 0, ""},
+		{1e20, 1e21, ""},
+		{1e15, 0, ""},
+		{-922, -1, ""},
+		{-5000, 60000, "$60,000 a year"},
+		{50000, inf, "$50,000 a year"},
+		{nan, 70000, "$70,000 a year"},
+		{999999999999999, 0, "$999,999,999,999,999 a year"},
+	}
+	for _, c := range cases {
+		if got := formatRange("USD", c.lo, c.hi, "PA"); got != c.want {
+			t.Errorf("formatRange(%v, %v) = %q, want %q", c.lo, c.hi, got, c.want)
+		}
+	}
+}
+
+func TestGroupThousands(t *testing.T) {
+	cases := map[float64]string{
+		0: "0", 7: "7", 922: "922", 1922: "1,922", 120000: "120,000", 18.5: "18.50",
+		-922: "-922", -1922: "-1,922", -120000: "-120,000", -18.5: "-18.50",
+		1e15: "", -1e15: "", 1e19: "", math.Inf(1): "", math.Inf(-1): "", math.NaN(): "",
+	}
+	for v, want := range cases {
+		if got := groupThousands(v); got != want {
+			t.Errorf("groupThousands(%v) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestParseAmount(t *testing.T) {
+	cases := map[string]float64{"75000.0": 75000, " 18.5 ": 18.5, "": 0, "n/a": 0, "1e400": 0, "-1e400": 0}
+	for in, want := range cases {
+		if got := parseAmount(in); got != want {
+			t.Errorf("parseAmount(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestUSAJobsOutOfRangeSalaryIsMissing(t *testing.T) {
+	page := strings.Replace(usajobsPage, `"MaximumRange":"98000.0"`, `"MaximumRange":"1e400"`, 1)
+	srv, _ := serve(t, map[string]string{"/": page})
+	u := NewUSAJobsAt(NewClientWithGap(0), srv.URL+"/")
+	res, err := u.Fetch(context.Background(), Config{"keyword": "nurse"}, Credentials{"api_key": "made-up-key", "email": "pat@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := res.Postings[0].Salary; s != "" {
+		t.Errorf("salary = %q, want none", s)
+	}
+}
+
+func TestJSONFeedIDs(t *testing.T) {
+	body := `{"items":[
+ {"id":" a1 "},{"id":1.5e3},{"id":12345678901234567},{"id":12345678901234568},{"id":-0},
+ {"id":{"k":1}},{"id":[1,2]},{"id":true},{"id":null},{}]}`
+	items, _, err := parseFeed([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a1", "1.5e3", "12345678901234567", "12345678901234568", "-0", "", "", "", "", ""}
+	if len(items) != len(want) {
+		t.Fatalf("%d items, want %d", len(items), len(want))
+	}
+	for i, it := range items {
+		if it.id != want[i] {
+			t.Errorf("item %d id = %q, want %q", i, it.id, want[i])
+		}
+	}
+}
+
+func TestJSONFeedObjectIDFallsBackToLink(t *testing.T) {
+	body := `{"items":[{"id":{"k":1},"url":"https://jobs.example.com/7","title":"Night Stocker"}]}`
+	srv, _ := serve(t, map[string]string{"/json": body})
+	res, err := NewFeed(NewClientWithGap(0)).Fetch(context.Background(), Config{"url": srv.URL + "/json", "company": "Bolt Grocers"}, nil)
+	if err != nil || len(res.Postings) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if k := res.Postings[0].Key; !strings.HasSuffix(k, ":https://jobs.example.com/7") {
+		t.Errorf("key = %q, want it to end with the link", k)
 	}
 }
 

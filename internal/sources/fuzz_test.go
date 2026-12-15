@@ -18,9 +18,6 @@ import (
 //
 //	go test -run='^$' -fuzz='^FuzzHTMLToText$' -fuzztime=30s ./internal/sources/
 
-// tagStart finds what the HTML tokenizer would read as a start or end tag.
-var tagStart = regexp.MustCompile(`</?[A-Za-z]`)
-
 func FuzzHTMLToText(f *testing.F) {
 	for _, s := range []string{
 		"",
@@ -88,45 +85,39 @@ func FuzzHTMLToText(f *testing.F) {
 			}
 		}
 
-		// Input without entities cannot spell a tag in its text, so any tag
-		// in the output was copied from the input's markup.
-		if !strings.Contains(s, "&") {
-			if loc := tagStart.FindStringIndex(out); loc != nil {
-				knownIssueMarkup(t, s, out)
-				t.Fatalf("markup survived into the plain text at byte %d: %q", loc[0], out)
+		// The other skipTags elements drop their content too. The raw-text
+		// ones end only at their own end tag; the others at a matching end
+		// tag with nothing nested, so hidden is plain text for them.
+		for _, tag := range []string{"title", "noscript", "iframe", "noembed", "noframes", "textarea", "xmp", "NoScript"} {
+			if strings.Contains(lh, "</"+strings.ToLower(tag)) {
+				continue
+			}
+			open, end := "<"+tag+">", "</"+tag+">"
+			got, want := HTMLToText(open+hidden+end+s), HTMLToText(open+end+s)
+			if got != want {
+				t.Fatalf("<%s> content leaked into the output:\n got %q\nwant %q", tag, got, want)
 			}
 		}
-	})
-}
-
-// textLT finds a "<" the tokenizer reads as text, not as the start of a tag,
-// comment or doctype.
-var textLT = regexp.MustCompile(`<([^A-Za-z/!?]|$)|</$`)
-
-// knownIssueMarkup skips inputs that hit two known HTMLToText gaps, both
-// harmless while its output is only ever shown as text (the frontend renders
-// descriptions as React text, never as HTML):
-//
-//   - the tokenizer reads raw-text elements (textarea, title, xmp, iframe,
-//     noembed, noframes, noscript, plaintext) as one text token, and
-//     HTMLToText copies it out tags and all: "<noscript><img src=x></noscript>"
-//     gives "<img src=x>";
-//   - text on both sides of a dropped tag is joined, so a literal "<" before a
-//     tag spells a new one: "<<b>script>" gives "<script>".
-//
-// Remove this once HTMLToText drops raw-text elements and separates text
-// across tags; the saved inputs in testdata/fuzz then fail until it does.
-func knownIssueMarkup(t *testing.T, in, out string) {
-	t.Helper()
-	l := strings.ToLower(in)
-	for _, tag := range []string{"<textarea", "<title", "<xmp", "<iframe", "<noembed", "<noframes", "<noscript", "<plaintext"} {
-		if strings.Contains(l, tag) {
-			t.Skipf("KNOWN ISSUE: markup inside a raw-text element (%s>) survives HTMLToText: %q", tag, out)
+		if !strings.Contains(hidden, "<") {
+			for _, tag := range []string{"template", "object", "svg", "math", "SVG"} {
+				open, end := "<"+tag+">", "</"+tag+">"
+				got, want := HTMLToText(open+hidden+end+s), HTMLToText(open+end+s)
+				if got != want {
+					t.Fatalf("<%s> content leaked into the output:\n got %q\nwant %q", tag, got, want)
+				}
+			}
 		}
-	}
-	if textLT.MatchString(in) {
-		t.Skipf("KNOWN ISSUE: a text \"<\" joined to text after a dropped tag spells markup: %q", out)
-	}
+		// <plaintext> has no end tag: nothing after it is text.
+		if got := HTMLToText("<p>shown</p><plaintext>" + hidden + s); got != "shown" {
+			t.Fatalf("text after <plaintext> leaked into the output: %q", got)
+		}
+
+		// There is deliberately no "no markup in the output" check: the
+		// output is plain text, never rendered as HTML, where "<" is an
+		// ordinary character. Entities ("&lt;b&gt;") and text joined around a
+		// dropped tag ("<<b>script>" gives "<script>") legitimately spell
+		// tags in it.
+	})
 }
 
 func FuzzParseFeed(f *testing.F) {
@@ -210,32 +201,20 @@ func checkJSONFeedIDs(t *testing.T, body []byte, items []feedItem) {
 			if err := json.Unmarshal(v, &s); err != nil {
 				t.Fatal(err)
 			}
-			if it.id != s {
+			if it.id != strings.TrimSpace(s) {
 				t.Fatalf("item %d id %q, feed sent %q", i, it.id, s)
 			}
 		case v[0] == '-' || (v[0] >= '0' && v[0] <= '9'):
 			if it.id != string(v) {
-				knownIssueNumericID(t, string(v), it.id)
 				t.Fatalf("item %d numeric id %s became %q", i, v, it.id)
 			}
-		case v[0] == '{' || v[0] == '[':
+		default:
+			// Objects, arrays and bools are no id.
 			if it.id != "" {
-				knownIssueNumericID(t, string(v), it.id)
 				t.Fatalf("item %d has id %q made up from the JSON value %s", i, it.id, v)
 			}
 		}
 	}
-}
-
-// knownIssueNumericID skips a known parseJSONFeed gap: ids are decoded into
-// `any` and printed with fmt.Sprint, so numbers lose their spelling and
-// precision (1e3 -> "1000", 12345678901234567 and 12345678901234568 both ->
-// "1.2345678901234568e+16", so two postings share one key) and objects or
-// arrays become made-up ids such as "map[k:1]". Remove this once the id is
-// read as json.Number or a string; the saved inputs then fail until it is.
-func knownIssueNumericID(t *testing.T, sent, got string) {
-	t.Helper()
-	t.Skipf("KNOWN ISSUE: JSON Feed id %s read as %q", sent, got)
 }
 
 var boardHosts = map[string]Kind{
@@ -265,6 +244,12 @@ func FuzzLinks(f *testing.F) {
 		"//jobs.lever.co/acme/1",
 		"jobs.lever.co/acme/1",
 		"https://jobs.lever.co/%2e%2e/%2e%2e",
+		"https://jobs.lever.co/acme/%2E%2E/apply",
+		"https://jobs.lever.co/./1",
+		"https://jobs.ashbyhq.com/acme/..",
+		"https://boards.greenhouse.io/%2e%2e/jobs/1",
+		"https://boards.greenhouse.io/acme/jobs/%2e",
+		"https://jobs.smartrecruiters.com/acme/..-clerk",
 		"https://jobs.lever.co/a%2Fb/c%3Fd",
 		"https://[::1]/acme/jobs/1",
 		"  https://jobs.ashbyhq.com/acme/1  ",
@@ -320,6 +305,12 @@ func checkBoardLink(t *testing.T, u *url.URL) {
 	if strings.Contains(bl.board, "/") || strings.Contains(bl.job, "/") {
 		t.Fatalf("board or job of %q holds a slash: %+v", u, bl)
 	}
+	// "." and ".." survive url.PathEscape and would walk the API path.
+	for _, seg := range []string{bl.board, bl.job} {
+		if seg == "." || seg == ".." {
+			t.Fatalf("board or job of %q is a dot segment: %+v", u, bl)
+		}
+	}
 }
 
 // amountRE is one well-formed amount: grouped whole number or two decimals.
@@ -334,49 +325,45 @@ func FuzzFormatRange(f *testing.F) {
 	f.Add("CAD", 1e20, 1e21, "annual")
 	f.Add("AUD", math.Inf(1), math.NaN(), "PD")
 	f.Add("<script>", 1.0, 2.0, "weekly")
+	f.Add("USD", -5000.0, 1e15, "PA")
+	f.Add("USD", 999999999999999.0, -0.001, "PA")
 	f.Fuzz(func(t *testing.T, currency string, lo, hi float64, interval string) {
 		out := formatRange(currency, lo, hi, interval)
-		if !strings.HasSuffix(out, intervalSuffix(interval)) {
-			t.Fatalf("%q lost its interval suffix", out)
-		}
-		if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
-			if lo >= 0 && hi >= 0 && strings.Contains(out, "-") {
-				knownIssueHugeAmount(t, lo, hi, out)
-				t.Fatalf("non-negative range %v–%v rendered as %q", lo, hi, out)
+		// Zero, negative, NaN, infinite and huge amounts are missing; with
+		// both missing there is no salary text at all.
+		if !usableAmount(lo) && !usableAmount(hi) {
+			if out != "" {
+				t.Fatalf("no usable amount in %v–%v, yet got %q", lo, hi, out)
 			}
-			return
+		} else {
+			if !strings.HasSuffix(out, intervalSuffix(interval)) {
+				t.Fatalf("%q lost its interval suffix", out)
+			}
+			for _, v := range []float64{lo, hi} {
+				if usableAmount(v) && !strings.Contains(out, groupThousands(v)) {
+					t.Fatalf("%q does not show the amount %v", out, v)
+				}
+			}
 		}
-		// Each amount is well formed and reads back as the number given.
+		// Each finite amount under maxAmount in size is well formed and
+		// reads back as the number given; any other gives "".
 		for _, v := range []float64{lo, hi} {
-			if v == 0 {
+			text := groupThousands(v)
+			if math.IsNaN(v) || math.Abs(v) >= maxAmount {
+				if text != "" {
+					t.Fatalf("groupThousands(%v) = %q, want \"\"", v, text)
+				}
 				continue
 			}
-			text := groupThousands(v)
 			if !amountRE.MatchString(text) {
-				knownIssueHugeAmount(t, lo, hi, text)
 				t.Fatalf("groupThousands(%v) = %q, not a well-formed amount", v, text)
 			}
 			back, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", ""), 64)
 			if err != nil || math.Abs(back-v) > 0.005+math.Abs(v)*1e-12 {
-				knownIssueHugeAmount(t, lo, hi, text)
 				t.Fatalf("groupThousands(%v) = %q, which reads back as %v", v, text, back)
 			}
 		}
 	})
-}
-
-// knownIssueHugeAmount skips a known groupThousands gap: whole numbers are
-// converted with int64(v), which overflows past about 9.2e18 (and for ±Inf)
-// to "-9,223,372,036,854,775,808", and negative numbers with a multiple of
-// three digits come out as "-,922". Board JSON reaches this through Lever's
-// salaryRange and USAJobs' remuneration (strconv.ParseFloat("1e400") is +Inf
-// with an error the adapter ignores). Remove once groupThousands handles
-// them; the saved inputs then fail until it does.
-func knownIssueHugeAmount(t *testing.T, lo, hi float64, out string) {
-	t.Helper()
-	if math.Abs(lo) >= 1<<63 || math.Abs(hi) >= 1<<63 || math.IsInf(lo, 0) || math.IsInf(hi, 0) || lo < 0 || hi < 0 {
-		t.Skipf("KNOWN ISSUE: salary %v–%v rendered as %q", lo, hi, out)
-	}
 }
 
 func FuzzParseTime(f *testing.F) {

@@ -21,8 +21,24 @@ type boardLink struct {
 }
 
 // parseBoardLink recognizes job links on Greenhouse, Lever, Ashby and
-// SmartRecruiters.
+// SmartRecruiters. A board or job that is "." or "..", even escaped as
+// "%2e%2e", is refused: url.PathEscape leaves dots alone, so it would walk up
+// the board's API path.
 func parseBoardLink(u *url.URL) (boardLink, bool) {
+	bl, ok := matchBoardLink(u)
+	if !ok || dotSegment(bl.board) || dotSegment(bl.job) {
+		return boardLink{}, false
+	}
+	return bl, true
+}
+
+// dotSegment reports whether a path segment is "." or "..".
+func dotSegment(s string) bool {
+	return s == "." || s == ".."
+}
+
+// matchBoardLink reads the board and job out of a link on a known board.
+func matchBoardLink(u *url.URL) (boardLink, bool) {
 	host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
 	switch host {

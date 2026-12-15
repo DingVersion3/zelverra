@@ -136,13 +136,13 @@ func parseJSONFeed(body []byte) ([]feedItem, string, error) {
 	var f struct {
 		Title string `json:"title"`
 		Items []struct {
-			ID            any    `json:"id"`
-			URL           string `json:"url"`
-			Title         string `json:"title"`
-			ContentHTML   string `json:"content_html"`
-			ContentText   string `json:"content_text"`
-			Summary       string `json:"summary"`
-			DatePublished string `json:"date_published"`
+			ID            json.RawMessage `json:"id"`
+			URL           string          `json:"url"`
+			Title         string          `json:"title"`
+			ContentHTML   string          `json:"content_html"`
+			ContentText   string          `json:"content_text"`
+			Summary       string          `json:"summary"`
+			DatePublished string          `json:"date_published"`
 			Authors       []struct {
 				Name string `json:"name"`
 			} `json:"authors"`
@@ -153,7 +153,7 @@ func parseJSONFeed(body []byte) ([]feedItem, string, error) {
 	}
 	var out []feedItem
 	for _, it := range f.Items {
-		fi := feedItem{id: fmt.Sprint(firstNonNil(it.ID, "")), title: it.Title, link: it.URL, published: parseTimeAny(it.DatePublished)}
+		fi := feedItem{id: jsonFeedID(it.ID), title: it.Title, link: it.URL, published: parseTimeAny(it.DatePublished)}
 		switch {
 		case it.ContentText != "":
 			fi.text = it.ContentText
@@ -271,11 +271,25 @@ func hostOf(raw string) string {
 	return raw
 }
 
-func firstNonNil(v ...any) any {
-	for _, x := range v {
-		if x != nil {
-			return x
-		}
+// jsonFeedID reads a JSON Feed item id. The spec says it is a string, but
+// some feeds send a number: that keeps its literal spelling, so 1.5e3 stays
+// "1.5e3" and 12345678901234567 is not rounded into its neighbour's key.
+// Anything else (null, a bool, an object or an array) counts as no id, and
+// the item falls back to its link or title.
+func jsonFeedID(raw json.RawMessage) string {
+	v := bytes.TrimSpace(raw)
+	if len(v) == 0 {
+		return ""
 	}
-	return nil
+	switch c := v[0]; {
+	case c == '"':
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return ""
+		}
+		return strings.TrimSpace(s)
+	case c == '-' || ('0' <= c && c <= '9'):
+		return string(v)
+	}
+	return ""
 }

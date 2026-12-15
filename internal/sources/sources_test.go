@@ -239,6 +239,75 @@ func TestHTMLToText(t *testing.T) {
 	}
 }
 
+func TestHTMLToTextDropsRawAndForeignElements(t *testing.T) {
+	cases := map[string]string{
+		"<noscript><img src=x></noscript>shown":                "shown",
+		"<title><i>t</i></title>shown":                         "shown",
+		"<textarea><b>raw</b></textarea>shown":                 "shown",
+		"<xmp><p>raw</p></xmp>shown":                           "shown",
+		"<iframe><p>raw</p></iframe>shown":                     "shown",
+		"<noembed>x</noembed><noframes>y</noframes>shown":      "shown",
+		"<template><p>inert</p></template>shown":               "shown",
+		"<object><p>fallback</p></object>shown":                "shown",
+		"<svg><text>chart</text><svg>in</svg>still</svg>shown": "shown",
+		"<math><mi>x</mi></math>shown":                         "shown",
+		"<svg/>shown":                                          "shown",
+		"<noscript/><img src=x></noscript>shown":               "shown",
+		"<p>before</p><plaintext><p>rest</p></plaintext>after": "before",
+		"<PlainText>everything":                                "",
+		"<svg><title>t</title></svg><p>shown</p></svg>more":    "shown\nmore",
+		"<svg><p>block</p></svg><li>one":                       "- one",
+		"<template></object></template>shown":                  "shown",
+	}
+	for in, want := range cases {
+		if got := HTMLToText(in); got != want {
+			t.Errorf("HTMLToText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHTMLToTextIsPlainText(t *testing.T) {
+	// "<" is an ordinary character in the plain text, so text around a
+	// dropped tag can spell one. Callers show the result as text, never HTML.
+	cases := map[string]string{
+		"pay < $50k":              "pay < $50k",
+		"<<b>script>":             "<script>",
+		"&lt;b&gt;bold&lt;/b&gt;": "<b>bold</b>",
+		"<p>a</p><<i>/p>":         "a\n</p>",
+	}
+	for in, want := range cases {
+		if got := HTMLToText(in); got != want {
+			t.Errorf("HTMLToText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParseBoardLinkRefusesDotSegments(t *testing.T) {
+	for _, raw := range []string{
+		"https://jobs.lever.co/%2e%2e/%2e%2e",
+		"https://jobs.lever.co/acme/%2E%2E/apply",
+		"https://jobs.lever.co/acme/./apply",
+		"https://jobs.ashbyhq.com/../1",
+		"https://boards.greenhouse.io/%2e/jobs/1",
+		"https://boards.greenhouse.io/acme/jobs/..",
+		"https://jobs.smartrecruiters.com/../1-clerk",
+		"https://jobs.smartrecruiters.com/acme/..-clerk",
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bl, ok := parseBoardLink(u); ok || bl != (boardLink{}) {
+			t.Errorf("parseBoardLink(%s) = %+v %v, want refused", raw, bl, ok)
+		}
+	}
+	// Dots inside a segment are fine.
+	u, _ := url.Parse("https://jobs.lever.co/acme.co/..1")
+	if bl, ok := parseBoardLink(u); !ok || bl.board != "acme.co" || bl.job != "..1" {
+		t.Errorf("got %+v %v", bl, ok)
+	}
+}
+
 func TestRegistryInfosOrder(t *testing.T) {
 	r := NewRegistry(NewClient())
 	infos := r.Infos()
