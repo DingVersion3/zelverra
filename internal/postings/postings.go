@@ -1,0 +1,259 @@
+// Package postings stores normalized postings. A content hash spots
+// duplicates and edits; every version is kept, nothing is overwritten.
+package postings
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/sources"
+)
+
+// Version kinds, in posting_versions.kind.
+const (
+	VersionFirstSeen = "first_seen"
+	VersionEdited    = "edited"
+	VersionClosed    = "closed"
+	VersionReopened  = "reopened"
+)
+
+// Store reads and writes postings.
+type Store struct {
+	db  *sql.DB
+	q   *store.Queries
+	now func() time.Time
+}
+
+// New returns a store over db.
+func New(db *sql.DB) *Store {
+	return &Store{db: db, q: store.New(db), now: time.Now}
+}
+
+// IngestResult counts what one fetch changed.
+type IngestResult struct {
+	New     int // postings seen for the first time (duplicates not counted)
+	Changed int // postings whose content changed
+	Closed  int // postings that disappeared from a complete source
+	Reopen  int // closed postings that came back
+}
+
+// ContentHash identifies a posting's content: company, title, locations and
+// text, with case and whitespace ignored.
+func ContentHash(p sources.Posting) string {
+	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	locs := make([]string, len(p.Locations))
+	for i, l := range p.Locations {
+		locs[i] = norm(l)
+	}
+	sort.Strings(locs)
+	h := sha256.New()
+	for _, part := range []string{norm(p.Company), norm(p.Title), strings.Join(locs, "|"), norm(p.Description)} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Ingest stores one fetch's postings for sourceID in a single transaction.
+// When res.Complete is set, open postings from this source that are missing
+// from res are closed.
+func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) (IngestResult, error) {
+	var out IngestResult
+	err := s.inTx(ctx, func(q *store.Queries) error {
+		now := s.now()
+		seen := map[string]bool{}
+		for _, p := range res.Postings {
+			if p.Key == "" || seen[p.Key] {
+				continue
+			}
+			seen[p.Key] = true
+			change, err := upsert(ctx, q, sourceID, p, now)
+			if err != nil {
+				return err
+			}
+			switch change {
+			case changeNew:
+				out.New++
+			case changeEdited:
+				out.Changed++
+			case changeReopened:
+				out.Reopen++
+			}
+		}
+		if !res.Complete {
+			return nil
+		}
+		open, err := q.ListOpenPostingKeysForSource(ctx, sql.NullInt64{Int64: sourceID, Valid: true})
+		if err != nil {
+			return fmt.Errorf("list open postings for source %d: %w", sourceID, err)
+		}
+		for _, row := range open {
+			if seen[row.ExternalKey] {
+				continue
+			}
+			if err := closePosting(ctx, q, row.ID, now); err != nil {
+				return err
+			}
+			out.Closed++
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Upsert stores a single posting, such as a pasted link, and returns its id.
+func (s *Store) Upsert(ctx context.Context, sourceID int64, p sources.Posting) (int64, error) {
+	var id int64
+	err := s.inTx(ctx, func(q *store.Queries) error {
+		if _, err := upsert(ctx, q, sourceID, p, s.now()); err != nil {
+			return err
+		}
+		row, err := q.GetPostingByKey(ctx, p.Key)
+		if err != nil {
+			return fmt.Errorf("read stored posting: %w", err)
+		}
+		id = row.ID
+		return nil
+	})
+	return id, err
+}
+
+type change int
+
+const (
+	changeNone change = iota
+	changeNew
+	changeDuplicate
+	changeEdited
+	changeReopened
+)
+
+func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time) (change, error) {
+	hash := ContentHash(p)
+	locs, modes, err := encodeLists(p)
+	if err != nil {
+		return changeNone, err
+	}
+	src := sql.NullInt64{Int64: sourceID, Valid: sourceID != 0}
+	at := dbtime.Format(now)
+
+	existing, err := q.GetPostingByKey(ctx, p.Key)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		var dupOf sql.NullInt64
+		orig, err := q.FindPostingByHash(ctx, store.FindPostingByHashParams{ContentHash: hash, ExternalKey: p.Key})
+		if err == nil {
+			dupOf = sql.NullInt64{Int64: orig.ID, Valid: true}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return changeNone, fmt.Errorf("look up duplicate of %s: %w", p.Key, err)
+		}
+		row, err := q.CreatePosting(ctx, store.CreatePostingParams{
+			SourceID: src, ExternalKey: p.Key, Company: p.Company, Title: p.Title,
+			Locations: locs, WorkModes: modes, Salary: p.Salary, Url: p.URL, ApplyUrl: p.ApplyURL,
+			ContentHash: hash, DuplicateOf: dupOf, PostedAt: dbtime.Null(p.PostedAt),
+			FirstSeenAt: at, LastSeenAt: at,
+		})
+		if err != nil {
+			return changeNone, fmt.Errorf("store posting %s: %w", p.Key, err)
+		}
+		if err := addVersion(ctx, q, row.ID, VersionFirstSeen, hash, p.Title, p.Description, at); err != nil {
+			return changeNone, err
+		}
+		if dupOf.Valid {
+			return changeDuplicate, nil
+		}
+		return changeNew, nil
+	case err != nil:
+		return changeNone, fmt.Errorf("look up posting %s: %w", p.Key, err)
+	}
+
+	wasClosed := existing.ClosedAt.Valid
+	if existing.ContentHash != hash {
+		if err := q.UpdatePostingContent(ctx, store.UpdatePostingContentParams{
+			SourceID: src, Company: p.Company, Title: p.Title, Locations: locs, WorkModes: modes,
+			Salary: p.Salary, Url: p.URL, ApplyUrl: p.ApplyURL, ContentHash: hash,
+			PostedAt: dbtime.Null(p.PostedAt), LastSeenAt: at, ID: existing.ID,
+		}); err != nil {
+			return changeNone, fmt.Errorf("update posting %s: %w", p.Key, err)
+		}
+		kind, ch := VersionEdited, changeEdited
+		if wasClosed {
+			kind, ch = VersionReopened, changeReopened
+		}
+		return ch, addVersion(ctx, q, existing.ID, kind, hash, p.Title, p.Description, at)
+	}
+
+	if err := q.TouchPosting(ctx, store.TouchPostingParams{SourceID: src, LastSeenAt: at, ID: existing.ID}); err != nil {
+		return changeNone, fmt.Errorf("touch posting %s: %w", p.Key, err)
+	}
+	if wasClosed {
+		return changeReopened, addVersion(ctx, q, existing.ID, VersionReopened, hash, p.Title, p.Description, at)
+	}
+	return changeNone, nil
+}
+
+func closePosting(ctx context.Context, q *store.Queries, id int64, now time.Time) error {
+	at := dbtime.Format(now)
+	last, err := q.LatestPostingVersion(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read latest version of posting %d: %w", id, err)
+	}
+	if err := q.ClosePosting(ctx, store.ClosePostingParams{ClosedAt: sql.NullString{String: at, Valid: true}, ID: id}); err != nil {
+		return fmt.Errorf("close posting %d: %w", id, err)
+	}
+	return addVersion(ctx, q, id, VersionClosed, last.ContentHash, last.Title, last.Description, at)
+}
+
+func addVersion(ctx context.Context, q *store.Queries, postingID int64, kind, hash, title, desc, at string) error {
+	if err := q.CreatePostingVersion(ctx, store.CreatePostingVersionParams{
+		PostingID: postingID, Kind: kind, ContentHash: hash, Title: title, Description: desc, SeenAt: at,
+	}); err != nil {
+		return fmt.Errorf("record %s version of posting %d: %w", kind, postingID, err)
+	}
+	return nil
+}
+
+func encodeLists(p sources.Posting) (string, string, error) {
+	locs := p.Locations
+	if locs == nil {
+		locs = []string{}
+	}
+	modes := p.WorkModes
+	if modes == nil {
+		modes = []sources.WorkMode{}
+	}
+	l, err := json.Marshal(locs)
+	if err != nil {
+		return "", "", fmt.Errorf("encode locations: %w", err)
+	}
+	m, err := json.Marshal(modes)
+	if err != nil {
+		return "", "", fmt.Errorf("encode work modes: %w", err)
+	}
+	return string(l), string(m), nil
+}
+
+func (s *Store) inTx(ctx context.Context, fn func(q *store.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
