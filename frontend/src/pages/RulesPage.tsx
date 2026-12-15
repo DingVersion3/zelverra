@@ -58,11 +58,6 @@ export function RulesPage() {
     field: SettingsField;
     message: string;
   } | null>(null);
-  // The backend stores "every box ticked" the same as "none ticked" and
-  // returns an empty list. Remember when the user ticked them all so the
-  // boxes stay ticked rather than clearing under them.
-  const [allLevels, setAllLevels] = useState(false);
-  const [allModes, setAllModes] = useState(false);
 
   const load = useCallback(async () => {
     setLoadState("loading");
@@ -80,10 +75,9 @@ export function RulesPage() {
 
   const savedLevels = view?.settings.levels ?? [];
   const savedModes = view?.settings.workModes ?? [];
-  const shownLevels: SeniorityLevel[] =
-    allLevels && savedLevels.length === 0 ? SENIORITY_LEVELS : savedLevels;
-  const shownModes: WorkMode[] =
-    allModes && savedModes.length === 0 ? WORK_MODE_OPTIONS : savedModes;
+  // The backend stores the boxes exactly as ticked.
+  const shownLevels: SeniorityLevel[] = savedLevels;
+  const shownModes: WorkMode[] = savedModes;
 
   const saveSettings = async (
     field: SettingsField,
@@ -101,14 +95,6 @@ export function RulesPage() {
     try {
       const result = await RulesService.SetRuleSettings(next);
       setView(result);
-      setAllLevels(
-        (next.levels ?? []).length === SENIORITY_LEVELS.length &&
-          (result.settings.levels ?? []).length === 0,
-      );
-      setAllModes(
-        (next.workModes ?? []).length === WORK_MODE_OPTIONS.length &&
-          (result.settings.workModes ?? []).length === 0,
-      );
     } catch (err) {
       setSettingsError({ field, message: ruleError(err) });
     } finally {

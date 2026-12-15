@@ -244,6 +244,7 @@ export function RuleList({
                 </Button>
                 <ConfirmDialog
                   triggerLabel="Remove"
+                  triggerAriaLabel={`Remove ${rule.value}`}
                   title="Remove this rule?"
                   description={
                     <>

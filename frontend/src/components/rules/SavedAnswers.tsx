@@ -66,6 +66,7 @@ export function SavedAnswers({ view, onChanged }: SavedAnswersProps) {
               </span>
               <ConfirmDialog
                 triggerLabel="Remove"
+                triggerAriaLabel={`Remove ${rule.value}`}
                 title="Remove this saved answer?"
                 description={
                   <>
