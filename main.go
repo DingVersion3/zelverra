@@ -62,6 +62,13 @@ func main() {
 	registry := sources.NewRegistry(sources.NewClient())
 	postingStore := postings.New(conn)
 	checker := poller.New(conn, registry, postingStore, secretStore)
+	// Private feed tokens saved in plain text by an older version move
+	// into the credential store before anything reads the settings.
+	if n, err := checker.MovePrivateParts(ctx); err != nil {
+		log.Printf("move private feed tokens to the credential store: %v", err)
+	} else if n > 0 {
+		log.Printf("moved the private part of %d feed addresses to the credential store", n)
+	}
 
 	app := application.New(application.Options{
 		Name:        "Zelverra",
