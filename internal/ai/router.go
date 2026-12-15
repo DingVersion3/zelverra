@@ -186,6 +186,11 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 	consent := req.Personal && r.cloudConsent(ctx)
 
 	var reasons []string
+	// badOutput is the last reply a slot gave that was not usable. When
+	// any slot answered this way, the posting itself may be the problem,
+	// so Do returns that OutputError rather than ErrNoSlot: callers count
+	// it as a failed attempt instead of waiting for a model forever.
+	var badOutput error
 	for _, s := range slots {
 		if err := ctx.Err(); err != nil {
 			return Reply{}, fmt.Errorf("ask an AI model: %w", err)
@@ -222,7 +227,14 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			// Cancelled, not the slot's fault: record nothing.
 			return Reply{}, fmt.Errorf("ask %s: %w", name, cerr)
 		}
+		var oe *OutputError
+		if errors.As(err, &oe) {
+			badOutput = &OutputError{Err: errors.New(PlainError(err, key))}
+		}
 		reasons = append(reasons, name+": "+r.failed(ctx, s, gens[s.ID], err, key))
+	}
+	if badOutput != nil {
+		return Reply{}, fmt.Errorf("every AI model that answered gave an unusable reply (%s): %w", strings.Join(reasons, "; "), badOutput)
 	}
 	return Reply{}, fmt.Errorf("%w: %s", ErrNoSlot, strings.Join(reasons, "; "))
 }

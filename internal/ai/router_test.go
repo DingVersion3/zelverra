@@ -354,6 +354,14 @@ func TestRouterOutputRetriedOnce(t *testing.T) {
 	if err != nil || rep.SlotID != b || e.ai.count("flaky")-calls != 2 {
 		t.Errorf("Do with a validator = %+v, %v after %d calls", rep, err, e.ai.count("flaky")-calls)
 	}
+	// Every slot answers badly: the posting is likely the problem, so Do
+	// returns an OutputError (callers count a failed attempt), not
+	// ErrNoSlot (which would make extraction wait on it forever).
+	_, err = e.r.Do(context.Background(), Request{}, func(json.RawMessage) error { return errors.New("wrong answer") })
+	var oe *OutputError
+	if !errors.As(err, &oe) || errors.Is(err, ErrNoSlot) {
+		t.Errorf("all slots gave bad output: err = %v", err)
+	}
 }
 
 func TestRouterPersonal(t *testing.T) {
