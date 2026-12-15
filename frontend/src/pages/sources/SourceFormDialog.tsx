@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Lock } from "lucide-react";
 
 import {
   SourceService,
@@ -172,32 +172,45 @@ export function SourceFormDialog({
 
         {selectedType || editingType ? (
           <div className="space-y-4">
-            {((selectedType ?? editingType)?.configFields ?? []).map((field) => (
-              <div key={field.key} className="space-y-2">
-                <Label htmlFor={`field-${field.key}`}>
-                  {field.label}
-                  {field.required ? (
-                    <span className="text-destructive" aria-hidden="true">
-                      *
-                    </span>
+            {((selectedType ?? editingType)?.configFields ?? []).map((field) => {
+              const isPrivate = Boolean(editing?.privateParts?.includes(field.key));
+              return (
+                <div key={field.key} className="space-y-2">
+                  <Label htmlFor={`field-${field.key}`}>
+                    {field.label}
+                    {field.required ? (
+                      <span className="text-destructive" aria-hidden="true">
+                        *
+                      </span>
+                    ) : null}
+                  </Label>
+                  <Input
+                    id={`field-${field.key}`}
+                    value={values[field.key] ?? ""}
+                    placeholder={field.placeholder}
+                    onChange={(event) =>
+                      setValues((prev) => ({
+                        ...prev,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                  />
+                  {field.help ? (
+                    <p className="text-xs text-muted-foreground">{field.help}</p>
                   ) : null}
-                </Label>
-                <Input
-                  id={`field-${field.key}`}
-                  value={values[field.key] ?? ""}
-                  placeholder={field.placeholder}
-                  onChange={(event) =>
-                    setValues((prev) => ({
-                      ...prev,
-                      [field.key]: event.target.value,
-                    }))
-                  }
-                />
-                {field.help ? (
-                  <p className="text-xs text-muted-foreground">{field.help}</p>
-                ) : null}
-              </div>
-            ))}
+                  {isPrivate ? (
+                    <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        The private part of this address (after ?) is saved in
+                        your system's credential store. Keep the address as shown
+                        to keep it, or paste a full address to replace it.
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         ) : null}
 
