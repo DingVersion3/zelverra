@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const PostingsNew = "postings:new";
 
 /**
+ * Name of the custom event "sources:checked".
+ */
+export const SourcesChecked = "sources:checked";
+
+/**
  * Name of the custom event "sources:health".
  */
 export const SourcesHealth = "sources:health";

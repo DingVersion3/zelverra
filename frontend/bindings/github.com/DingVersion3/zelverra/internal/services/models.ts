@@ -208,6 +208,19 @@ export interface Source {
 }
 
 /**
+ * SourceCheckedEvent is the data of EventSourceChecked.
+ */
+export interface SourceCheckedEvent {
+    "sourceId": number;
+    "ok": boolean;
+
+    /**
+     * NewPostings is how many postings this check found for the first time.
+     */
+    "newPostings": number;
+}
+
+/**
  * SourceFailure is one failing source, for the failure banner.
  */
 export interface SourceFailure {

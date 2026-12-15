@@ -13,6 +13,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "postings:new": services$0.NewPostingsEvent;
+            "sources:checked": services$0.SourceCheckedEvent;
             "sources:health": services$0.SourceHealthEvent;
         }
     }

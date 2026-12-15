@@ -22,11 +22,15 @@ const (
 	EventSourceHealth = "sources:health"
 	// EventNewPostings fires after a check that found new postings.
 	EventNewPostings = "postings:new"
+	// EventSourceChecked fires after every check of a source, so screens
+	// showing it can refresh.
+	EventSourceChecked = "sources:checked"
 )
 
 func init() {
 	application.RegisterEvent[SourceHealthEvent](EventSourceHealth)
 	application.RegisterEvent[NewPostingsEvent](EventNewPostings)
+	application.RegisterEvent[SourceCheckedEvent](EventSourceChecked)
 }
 
 // SourceKind names a type of source.
@@ -122,6 +126,14 @@ type SourceHealthEvent struct {
 	Error    string `json:"error"`
 }
 
+// SourceCheckedEvent is the data of EventSourceChecked.
+type SourceCheckedEvent struct {
+	SourceID int64 `json:"sourceId"`
+	OK       bool  `json:"ok"`
+	// NewPostings is how many postings this check found for the first time.
+	NewPostings int `json:"newPostings"`
+}
+
 // NewPostingsEvent is the data of EventNewPostings.
 type NewPostingsEvent struct {
 	Count int `json:"count"`
@@ -143,6 +155,9 @@ func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, 
 		emit(EventSourceHealth, SourceHealthEvent{SourceID: h.SourceID, Name: h.Name, Failing: h.Failing, Error: h.Error})
 	}
 	p.OnNew = func(n int) { emit(EventNewPostings, NewPostingsEvent{Count: n}) }
+	p.OnChecked = func(o poller.Outcome) {
+		emit(EventSourceChecked, SourceCheckedEvent{SourceID: o.SourceID, OK: o.OK, NewPostings: o.New})
+	}
 	return &SourceService{q: store.New(db), registry: registry, poller: p, secrets: sec}
 }
 

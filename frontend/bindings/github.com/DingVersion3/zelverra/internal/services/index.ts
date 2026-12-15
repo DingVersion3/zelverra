@@ -32,6 +32,7 @@ export type {
     PostingSummary,
     PostingVersion,
     Source,
+    SourceCheckedEvent,
     SourceFailure,
     SourceField,
     SourceHealthEvent,

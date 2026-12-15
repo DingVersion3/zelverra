@@ -76,6 +76,7 @@ type env struct {
 	sec     *memSecrets
 	now     *time.Time
 	health  []HealthChange
+	checked []Outcome
 	sources int
 	newN    []int
 }
@@ -94,6 +95,7 @@ func setup(t *testing.T) *env {
 	e.p.now = func() time.Time { return *e.now }
 	e.p.OnHealth = func(h HealthChange) { e.health = append(e.health, h) }
 	e.p.OnNew = func(n int) { e.newN = append(e.newN, n) }
+	e.p.OnChecked = func(o Outcome) { e.checked = append(e.checked, o) }
 	return e
 }
 
@@ -140,6 +142,9 @@ func TestRunSourceSuccessSchedulesNextInterval(t *testing.T) {
 	}
 	if len(e.newN) != 1 || e.newN[0] != 2 {
 		t.Errorf("new postings reported = %v", e.newN)
+	}
+	if len(e.checked) != 1 || e.checked[0].SourceID != src.ID || !e.checked[0].OK {
+		t.Errorf("checked reports = %+v", e.checked)
 	}
 }
 

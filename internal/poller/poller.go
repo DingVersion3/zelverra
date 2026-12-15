@@ -71,6 +71,8 @@ type Poller struct {
 	OnHealth func(HealthChange)
 	// OnNew is called after a run that found new postings.
 	OnNew func(count int)
+	// OnChecked is called after every recorded run.
+	OnChecked func(Outcome)
 
 	mu      sync.Mutex
 	running map[int64]bool
@@ -255,6 +257,9 @@ func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 	}
 	if p.OnNew != nil && out.New > 0 {
 		p.OnNew(out.New)
+	}
+	if p.OnChecked != nil {
+		p.OnChecked(out)
 	}
 	return out, nil
 }
