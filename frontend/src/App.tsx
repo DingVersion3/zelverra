@@ -7,6 +7,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { allNavItems } from "@/lib/navigation";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
+import { PostingDetailPage } from "@/pages/PostingDetailPage";
+import { PostingsPage } from "@/pages/PostingsPage";
 import { SourcesPage } from "@/pages/SourcesPage";
 
 function AppShell() {
@@ -23,8 +25,14 @@ function AppShell() {
               <div className="flex-1 overflow-y-auto">
                 <Routes>
                   <Route path="/settings/sources" element={<SourcesPage />} />
+                  <Route path="/postings" element={<PostingsPage />} />
+                  <Route path="/postings/:id" element={<PostingDetailPage />} />
                   {allNavItems
-                    .filter((item) => item.path !== "/settings/sources")
+                    .filter(
+                      (item) =>
+                        item.path !== "/settings/sources" &&
+                        item.path !== "/postings",
+                    )
                     .map((item) => (
                       <Route
                         key={item.path}
