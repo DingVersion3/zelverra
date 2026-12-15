@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // openAI talks to any server that speaks the OpenAI chat completions API.
@@ -17,6 +18,11 @@ type openAI struct {
 	endpoint string // {BaseURL}/chat/completions
 	model    string
 	key      string
+	// local: the server runs on the user's own computer or network
+	// (IsLocal). It gets localTimeout instead of cloudTimeout, and is
+	// asked not to think first.
+	local   bool
+	timeout time.Duration
 }
 
 func newOpenAI(cfg SlotConfig, hc *http.Client) (*openAI, error) {
@@ -24,7 +30,11 @@ func newOpenAI(cfg SlotConfig, hc *http.Client) (*openAI, error) {
 	if err != nil {
 		return nil, &ConfigError{Err: err}
 	}
-	return &openAI{hc: hc, endpoint: base + "/chat/completions", model: strings.TrimSpace(cfg.Model), key: cfg.APIKey}, nil
+	p := &openAI{hc: hc, endpoint: base + "/chat/completions", model: strings.TrimSpace(cfg.Model), key: cfg.APIKey, timeout: cloudTimeout}
+	if IsLocal(AdapterOpenAI, base) {
+		p.local, p.timeout = true, localTimeout
+	}
+	return p, nil
 }
 
 // Output formats, from the strictest down. Servers support different
@@ -40,6 +50,7 @@ type openAIAttempt struct {
 	format        int
 	maxCompletion bool // send max_completion_tokens instead of max_tokens
 	noTemperature bool // the model accepts only its default temperature
+	noReasoning   bool // the server rejects reasoning_effort
 	tries         int
 }
 
@@ -55,6 +66,11 @@ type chatRequest struct {
 	MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64        `json:"temperature,omitempty"`
 	ResponseFormat      json.RawMessage `json:"response_format,omitempty"`
+	// ReasoningEffort "none" asks a thinking model (such as Qwen3 on
+	// Ollama) to answer straight away. Sent only to local servers:
+	// extraction copies facts out and gains little from thinking, which
+	// on a CPU takes minutes.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -101,6 +117,8 @@ func (p *openAI) adjust(a *openAIAttempt, body []byte) bool {
 		a.maxCompletion = true
 	case !a.noTemperature && strings.Contains(text, "temperature"):
 		a.noTemperature = true
+	case p.local && !a.noReasoning && strings.Contains(text, "reasoning"):
+		a.noReasoning = true
 	case a.format < formatNone:
 		a.format++
 	default:
@@ -118,6 +136,9 @@ func (p *openAI) send(ctx context.Context, req Request, a openAIAttempt) (int, h
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("encode the request: %w", err)
 	}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, nil, &ConfigError{Err: redactErr(err, p.key)}
@@ -130,18 +151,41 @@ func (p *openAI) send(ctx context.Context, req Request, a openAIAttempt) (int, h
 	}
 	resp, err := p.hc.Do(hreq)
 	if err != nil {
-		return 0, nil, nil, transportError(ctx, err, p.key)
+		return 0, nil, nil, p.sendError(parent, ctx, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, nil, transportError(ctx, err, p.key)
+		return 0, nil, nil, p.sendError(parent, ctx, err)
 	}
 	return resp.StatusCode, resp.Header, data, nil
 }
 
+// sendError classifies a failed send. Running out of this request's own
+// time says so in plain words; the caller's cancellation passes through.
+func (p *openAI) sendError(parent, ctx context.Context, err error) error {
+	if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &UnavailableError{Err: fmt.Errorf("the model gave no answer within %s", plainDuration(p.timeout))}
+	}
+	return transportError(parent, err, p.key)
+}
+
+// plainDuration writes a whole number of minutes or seconds.
+func plainDuration(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		if d == time.Minute {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%d seconds", int(d/time.Second))
+}
+
 func (p *openAI) request(req Request, a openAIAttempt) (chatRequest, error) {
 	out := chatRequest{Model: p.model}
+	if p.local && !a.noReasoning {
+		out.ReasoningEffort = "none"
+	}
 	if req.System != "" {
 		out.Messages = append(out.Messages, chatMessage{Role: "system", Content: req.System})
 	}

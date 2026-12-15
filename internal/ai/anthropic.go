@@ -38,7 +38,7 @@ func newAnthropic(cfg SlotConfig, hc *http.Client, extra ...option.RequestOption
 		option.WithMaxRetries(0),
 		// The shared client already bounds each request; this also stops
 		// the SDK refusing a large MaxTokens without streaming.
-		option.WithRequestTimeout(requestTimeout),
+		option.WithRequestTimeout(cloudTimeout),
 	}
 	opts = append(opts, extra...)
 	return &anthropicProvider{

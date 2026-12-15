@@ -17,9 +17,12 @@ import (
 const UserAgent = "Zelverra/0.1 (+https://github.com/DingVersion3/zelverra)"
 
 const (
-	// requestTimeout bounds one whole request. Models on the user's own
-	// computer can take a minute or more to answer.
-	requestTimeout = 120 * time.Second
+	// cloudTimeout bounds one whole request to a cloud model.
+	cloudTimeout = 120 * time.Second
+	// localTimeout bounds one whole request to a model on the user's own
+	// computer or network (IsLocal). Run on a CPU, a small model can take
+	// several minutes on one long posting; it costs nothing to wait.
+	localTimeout = 10 * time.Minute
 	// connectTimeout bounds dialling and the TLS handshake.
 	connectTimeout = 10 * time.Second
 	// maxReplyBytes caps a reply body. A structured answer is a few KiB.
@@ -32,8 +35,8 @@ const (
 var errReplyTooLarge = fmt.Errorf("the reply is larger than %d MiB", maxReplyBytes>>20)
 
 // NewHTTPClient returns the client every adapter shares:
-//   - 10 seconds to connect and finish the TLS handshake, 120 seconds for
-//     the whole request;
+//   - 10 seconds to connect and finish the TLS handshake (each adapter
+//     bounds the whole request: see cloudTimeout and localTimeout);
 //   - https only, except plain http to this computer (as CheckBaseURL
 //     allows), checked on every request including each redirect;
 //   - at most 3 redirects, never to another host and never from https to
@@ -56,7 +59,6 @@ func newHTTPClient(roots *x509.CertPool) *http.Client {
 	tr.MaxResponseHeaderBytes = 64 << 10
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
 	return &http.Client{
-		Timeout:       requestTimeout,
 		Transport:     guardTransport{base: tr},
 		CheckRedirect: checkRedirect,
 	}
