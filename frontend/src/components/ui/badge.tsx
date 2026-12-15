@@ -13,7 +13,9 @@ const badgeVariants = cva(
         destructive: "border-transparent bg-destructive/10 text-destructive-text",
         outline: "text-foreground",
         success: "border-transparent bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-        muted: "border-transparent bg-muted text-muted-foreground",
+        // zinc-600 on the light muted fill clears WCAG AA (muted-foreground
+        // there is 4.39:1); dark keeps muted-foreground, which passes.
+        muted: "border-transparent bg-muted text-zinc-600 dark:text-muted-foreground",
       },
     },
     defaultVariants: {
