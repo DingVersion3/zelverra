@@ -16,6 +16,8 @@ CREATE TABLE provider_slots (
     checked_at     TEXT,
     -- Set when the slot hit a limit or failed: the router skips it until then.
     cooldown_until TEXT,
+    -- 1 when the provider refused the key: out of rotation until edited.
+    key_refused    INTEGER NOT NULL DEFAULT 0,
     last_error     TEXT    NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX provider_slots_rank ON provider_slots (rank);
