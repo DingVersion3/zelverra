@@ -1,0 +1,639 @@
+// Command bigcompanies rebuilds internal/rules/bigcompanies.txt, the
+// big-company list that ships with Zelverra, from Wikidata (CC0).
+//
+// The selection rule: businesses in the United States (country, or country
+// of headquarters, is the US) that are not also a government agency,
+// nonprofit or school, not dissolved, with a most recent revenue in US
+// dollars of at least US$5 billion; the top 500 by that revenue, leaving out
+// a subsidiary when its parent organization is also on the list. Each line
+// holds the company's English label and its English aliases, minus aliases
+// that would match unrelated employers (see keepAlias). The header written
+// into the file states the rule too; keep the two in step.
+//
+// Run it from the repository root:
+//
+//	go run ./tools/bigcompanies
+//
+// It sends a handful of requests to the Wikidata Query Service and retries
+// politely. It is a maintenance tool; the app never imports it.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/rules"
+)
+
+const (
+	endpoint  = "https://query.wikidata.org/sparql"
+	userAgent = "ZelverraBigCompanyList/1.0 (https://github.com/DingVersion3/zelverra)"
+	// listSize is how many companies the list holds.
+	listSize = 500
+	// minRevenue is the smallest most-recent revenue, in US dollars, a
+	// company needs. Wikidata has too few US companies with revenue figures
+	// to fill listSize at the scale of the largest companies, so this floor
+	// keeps the list to companies of that scale.
+	minRevenue = 5e9
+	// batchSize is how many companies one query about named items covers.
+	batchSize = 300
+	sep       = "\u001f" // separates values inside GROUP_CONCAT
+)
+
+// businessKinds are the classes whose instances (through subclasses) count
+// as businesses: business and enterprise.
+var businessKinds = []string{"Q4830453", "Q6881511"}
+
+// excludedKinds are classes that are not businesses even when Wikidata also
+// files them under one: government agencies, nonprofit organizations and
+// educational institutions.
+var excludedKinds = []string{"Q327333", "Q163740", "Q2385804"}
+
+// extraAliases are other names Wikidata lacks as English aliases that are
+// too well known to leave out. Keys are Wikidata item IDs. Keep this short.
+var extraAliases = map[string][]string{
+	"Q20800404": {"Google"},   // Alphabet Inc.
+	"Q380":      {"Facebook"}, // Meta Platforms
+	"Q624375":   {"CVS"},      // CVS Health
+}
+
+// sameCompany maps an item to the item it duplicates, where Wikidata
+// records one company twice with the same revenue. Keep this short.
+var sameCompany = map[string]string{
+	"Q80978":   "Q21404084", // Hewlett-Packard, before its 2015 split, is HP Inc.
+	"Q5376999": "Q5377000",  // Energy Transfer Equity took the name Energy Transfer in 2018
+}
+
+// knownShort are short all-capital names that are how people name the
+// company, not just stock tickers. Any other alias of five capital letters
+// or fewer is treated as a ticker and dropped.
+var knownShort = map[string]bool{}
+
+func init() {
+	for _, s := range strings.Fields(`ABB ADM ADP AECOM AEP AIG AMD AT&T AWS
+		BD BMS BNSF BNY CBRE CDW CSX CVS EMCOR FIS GE GM HCA HCSC HPE IBM IQVIA
+		ITW J&J JLL KBR KFC MSD P&G PG&E PNC PPG PSEG RTX SAIC SLB UNFI UPS USAA
+		WM XPO`) {
+		knownShort[s] = true
+	}
+}
+
+// commonWords are English words that are not, on their own, a name that
+// picks out one company. A single-word alias that normalizes to one of them
+// is dropped; a company's main label is kept even so ("Target").
+var commonWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`
+		access active advance advanced alliance allied american americas apex
+		apple applied arrow atlas bank best blue bridge capital cardinal care
+		central century champion charter choice citizens city classic coast
+		commerce community connect consolidated constellation continental core
+		corporate
+		dollar dominion eagle eastern edge element emerson energy enterprise
+		equity essential evergreen express federal fidelity financial first
+		focus food foods freedom frontier fusion general global gold golden
+		great group guardian harbor health heritage holding home horizon
+		ideal imperial independent industries insurance integrity international
+		keystone kingston liberty life lincoln magnolia main market mcdonald
+		media meridian metro
+		midwest mobile mutual national nationwide network new north northern
+		northwest oak ocean omni pacific parker partners peak penn pinnacle pioneer
+		power premier prime principal progressive prospect providence prudential
+		public quest regal regency rejoice reliance republic resources royal
+		security select service services shell sierra signature sirius socal
+		solutions southern southwest sovereign spectrum standard star state
+		sterling suffolk summit sun superior supply systems target
+		technologies technology travelers trust union united unity universal
+		valley vanguard vertex victory vision warner western williams world`) {
+		commonWords[w] = true
+	}
+}
+
+// badAliases are normalized aliases Wikidata gives that are everyday
+// phrases, or the name of a different company. Keep this short.
+var badAliases = map[string]bool{
+	"big red":            true, // Caterpillar
+	"first service":      true, // Fiserv
+	"keep looking ahead": true, // KLA
+	"nineteen hundred":   true, // Whirlpool
+	"palo alto software": true, // a different company from Palo Alto Networks
+	"sound of music":     true, // Best Buy's first name
+}
+
+var (
+	tickerLike = regexp.MustCompile(`^[A-Z]{1,5}$`)
+	webAddress = regexp.MustCompile(`^[a-z0-9.-]+\.[a-z]{2,}$`)
+)
+
+func main() {
+	out := flag.String("o", "internal/rules/bigcompanies.txt", "file to write")
+	flag.Parse()
+	log.SetFlags(0)
+	if err := run(*out); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// company is one candidate and what Wikidata says about it.
+type company struct {
+	id        string
+	revenue   float64
+	year      string // year of the revenue figure, or ""
+	label     string
+	aliases   []string
+	business  bool
+	excluded  bool // also a government agency, nonprofit or school
+	dissolved bool
+	parents   []string
+}
+
+func run(outPath string) error {
+	cands, err := fetchCandidates()
+	if err != nil {
+		return err
+	}
+	log.Printf("%d US items with a US-dollar revenue figure of US$%.0f billion or more", len(cands), minRevenue/1e9)
+	ids := make([]string, 0, len(cands))
+	for id := range cands {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for i := 0; i < len(ids); i += batchSize {
+		batch := ids[i:min(i+batchSize, len(ids))]
+		if err := fetchRevenues(batch, cands); err != nil {
+			return err
+		}
+		if err := fetchDetails(batch, cands); err != nil {
+			return err
+		}
+	}
+
+	var eligible []*company
+	var left []string
+	for _, c := range cands {
+		why := ""
+		switch {
+		case c.revenue < minRevenue:
+			why = fmt.Sprintf("latest revenue US$%.1f billion (%s)", c.revenue/1e9, c.year)
+		case !c.business:
+			why = "not a business"
+		case c.excluded:
+			why = "government agency, nonprofit or school"
+		case c.dissolved:
+			why = "dissolved"
+		case c.label == "":
+			why = "no English label"
+		default:
+			eligible = append(eligible, c)
+			continue
+		}
+		left = append(left, fmt.Sprintf("left out %s (%s): %s", c.label, c.id, why))
+	}
+	sort.Strings(left)
+	for _, l := range left {
+		log.Print(l)
+	}
+	sort.Slice(eligible, func(i, j int) bool {
+		if eligible[i].revenue != eligible[j].revenue {
+			return eligible[i].revenue > eligible[j].revenue
+		}
+		return eligible[i].id < eligible[j].id
+	})
+
+	eligible = mergeDuplicates(eligible)
+	selected, subsidiaries := selectTop(eligible)
+	for _, s := range subsidiaries {
+		log.Printf("left out %s (%s): subsidiary of a listed company", s.label, s.id)
+	}
+
+	lines := buildLines(selected)
+	text := header(len(lines)) + strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
+	}
+	log.Printf("wrote %d companies to %s", len(lines), outPath)
+	return nil
+}
+
+// mergeDuplicates folds each company listed in sameCompany into the one it
+// duplicates; its names become that company's aliases.
+func mergeDuplicates(eligible []*company) []*company {
+	byID := map[string]*company{}
+	for _, c := range eligible {
+		byID[c.id] = c
+	}
+	out := eligible[:0]
+	for _, c := range eligible {
+		if into := byID[sameCompany[c.id]]; into != nil {
+			log.Printf("merged %s (%s) into %s (%s)", c.label, c.id, into.label, into.id)
+			into.aliases = append(append(into.aliases, c.label), c.aliases...)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// selectTop takes the first listSize companies, leaving out any whose parent
+// organization is also selected, and fills the gaps from further down. It
+// returns the selection and the subsidiaries it left out.
+func selectTop(eligible []*company) (selected, left []*company) {
+	excluded := map[string]bool{}
+	for {
+		selected = selected[:0]
+		in := map[string]bool{}
+		for _, c := range eligible {
+			if len(selected) == listSize {
+				break
+			}
+			if !excluded[c.id] {
+				selected = append(selected, c)
+				in[c.id] = true
+			}
+		}
+		changed := false
+		for _, c := range selected { // highest revenue first
+			for _, p := range c.parents {
+				if p != c.id && in[p] && !excluded[p] {
+					excluded[c.id] = true
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	for _, c := range eligible {
+		if excluded[c.id] {
+			left = append(left, c)
+		}
+	}
+	return selected, left
+}
+
+// buildLines turns the selection into list lines, biggest first. Labels are
+// reserved before any alias, so an alias never takes another company's name.
+func buildLines(selected []*company) []string {
+	used := map[string]string{} // normalized name -> label of its line
+	var keep []*company
+	for _, c := range selected {
+		n := rules.NormalizeCompany(c.label)
+		if n == "" {
+			log.Printf("dropped %s (%s): label normalizes to nothing", c.label, c.id)
+			continue
+		}
+		if prev, dup := used[n]; dup {
+			log.Printf("dropped %s (%s): same name as %s", c.label, c.id, prev)
+			continue
+		}
+		used[n] = c.label
+		keep = append(keep, c)
+	}
+	lines := make([]string, 0, len(keep))
+	for _, c := range keep {
+		names := []string{c.label}
+		labelHasDigit := strings.ContainsAny(c.label, "0123456789")
+		labelASCII := isASCII(c.label)
+		for _, a := range append(c.aliases, extraAliases[c.id]...) {
+			n := rules.NormalizeCompany(a)
+			if _, dup := used[n]; dup || !keepAlias(a, n, labelHasDigit, labelASCII) {
+				continue
+			}
+			used[n] = c.label
+			names = append(names, a)
+		}
+		line := strings.Join(names, " | ")
+		comment := fmt.Sprintf("  # %s, US$%.1f billion", c.id, c.revenue/1e9)
+		if c.year != "" {
+			comment += " (" + c.year + ")"
+		}
+		lines = append(lines, line+comment)
+	}
+	return lines
+}
+
+// keepAlias reports whether an alias, normalized as n, is specific enough
+// to match on: not too short, not a description, not a code or a bare
+// ticker, not a common word.
+func keepAlias(alias, n string, labelHasDigit, labelASCII bool) bool {
+	if len([]rune(n)) < 3 {
+		return false
+	}
+	// "(Atlanta, GA)" or "(United States)" describes, it does not name.
+	if strings.ContainsAny(alias, "()") {
+		return false
+	}
+	// "microsoft.com" is a web address; "Amazon.com" is a name.
+	if webAddress.MatchString(alias) {
+		return false
+	}
+	// The label's language is English; an alias in another script or with
+	// accents the label lacks is a name in another language.
+	if labelASCII && !isASCII(alias) {
+		return false
+	}
+	// digits in an alias of a name without any are codes, not names.
+	if !labelHasDigit && strings.ContainsAny(alias, "0123456789") {
+		return false
+	}
+	if knownShort[alias] {
+		return true
+	}
+	if tickerLike.MatchString(strings.NewReplacer(".", "", "&", "").Replace(alias)) {
+		return false
+	}
+	return !commonWords[n] && !badAliases[n]
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// clean makes a name safe for the list format, where "|" separates names
+// and "#" starts a comment.
+func clean(s string) string {
+	s = strings.NewReplacer("|", " ", "#", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func header(n int) string {
+	return fmt.Sprintf(`# Zelverra big-company list
+#
+# The largest businesses in the United States by revenue: %d companies,
+# built from Wikidata (data from Wikidata, CC0). It is not taken from any
+# published ranking.
+#
+# Selection rule: Wikidata items whose country, or whose headquarters'
+# country, is the United States; that are an instance of a kind of business
+# or enterprise, and not of a government agency, nonprofit organization or
+# educational institution; that have no dissolution date; and whose most
+# recent revenue stated in US dollars is at least US$%.0f billion. They are
+# ranked by that revenue and the top %d kept; a subsidiary is left out when
+# its parent organization is also on the list. Wikidata's coverage is
+# uneven: a large company with no recent US-dollar revenue there is missing.
+#
+# Queried from the Wikidata Query Service on %s.
+# Refresh from the repository root with: go run ./tools/bigcompanies
+# Do not edit by hand; change tools/bigcompanies/main.go and rerun it.
+#
+# Format: one company per line, biggest first. Other names for the same
+# company go on the same line, separated by " | "; the comment after a line
+# gives its Wikidata item and revenue. Names are compared after
+# NormalizeCompany, so "Walmart Inc." and "WALMART" both match "Walmart".
+# Matching is exact, never by substring. Aliases that are tickers, codes,
+# web addresses, descriptions, names in another language, shorter than three
+# characters, or common words or phrases are left out.
+
+`, n, minRevenue/1e9, listSize, time.Now().UTC().Format("2006-01-02"))
+}
+
+// usFilter matches items in the United States: by country or by the
+// country of their headquarters.
+const usFilter = `{ ?c wdt:P17 wd:Q30 } UNION { ?c wdt:P159/wdt:P17 wd:Q30 }`
+
+// fetchCandidates returns every US item with a US-dollar revenue statement
+// of at least minRevenue. Any company whose latest revenue reaches the floor
+// is among them.
+func fetchCandidates() (map[string]*company, error) {
+	q := `SELECT DISTINCT ?c WHERE {
+  ` + usFilter + `
+  ?c p:P2139/psv:P2139 [ wikibase:quantityAmount ?a ; wikibase:quantityUnit wd:Q4917 ] .
+  FILTER(?a >= ` + strconv.FormatFloat(minRevenue, 'f', 0, 64) + `)
+}`
+	rows, err := query(q)
+	if err != nil {
+		return nil, fmt.Errorf("candidates: %w", err)
+	}
+	out := map[string]*company{}
+	for _, r := range rows {
+		id := entityID(r["c"])
+		out[id] = &company{id: id}
+	}
+	return out, nil
+}
+
+// fetchRevenues sets each company in a batch to its most recent US-dollar
+// revenue: the latest point in time wins, so an old, larger figure never
+// stands in for a newer one.
+func fetchRevenues(ids []string, cands map[string]*company) error {
+	q := `SELECT ?c ?amt ?time ?rank WHERE {
+  VALUES ?c { ` + values(ids) + ` }
+  ?c p:P2139 ?st .
+  ?st wikibase:rank ?rank ; psv:P2139 [ wikibase:quantityAmount ?amt ; wikibase:quantityUnit wd:Q4917 ] .
+  OPTIONAL { ?st pq:P585 ?time }
+}`
+	rows, err := query(q)
+	if err != nil {
+		return fmt.Errorf("revenues: %w", err)
+	}
+	type best struct {
+		time      string
+		preferred bool
+		amt       float64
+	}
+	bests := map[string]best{}
+	for _, r := range rows {
+		if strings.HasSuffix(r["rank"], "DeprecatedRank") {
+			continue
+		}
+		id := entityID(r["c"])
+		amt, err := strconv.ParseFloat(r["amt"], 64)
+		if err != nil {
+			return fmt.Errorf("revenue of %s: %w", id, err)
+		}
+		b := best{time: r["time"], preferred: strings.HasSuffix(r["rank"], "PreferredRank"), amt: amt}
+		cur, ok := bests[id]
+		if !ok || later(b.time, b.preferred, b.amt, cur.time, cur.preferred, cur.amt) {
+			bests[id] = b
+		}
+	}
+	for id, b := range bests {
+		c := cands[id]
+		if c == nil {
+			continue
+		}
+		c.revenue = b.amt
+		if t := strings.TrimPrefix(b.time, "+"); len(t) >= 4 {
+			c.year = t[:4]
+		}
+	}
+	return nil
+}
+
+func values(ids []string) string { return "wd:" + strings.Join(ids, " wd:") }
+
+// later reports whether revenue statement a should win over b: the more
+// recent point in time first (a statement with none is the oldest), then
+// preferred rank, then the larger amount.
+func later(at string, ap bool, aa float64, bt string, bp bool, ba float64) bool {
+	if at != bt {
+		return at > bt // ISO 8601 times compare as strings; "" sorts first
+	}
+	if ap != bp {
+		return ap
+	}
+	return aa > ba
+}
+
+// fetchDetails fills in labels, aliases, kind, dissolution and parents
+// for a batch of items. Names come in English, or failing that in "mul",
+// the label Wikidata uses for a name that is the same in every language.
+func fetchDetails(ids []string, cands map[string]*company) error {
+	q := `SELECT ?c (SAMPLE(?en) AS ?enLabel) (SAMPLE(?mul) AS ?mulLabel)
+  (GROUP_CONCAT(DISTINCT ?a; separator="\u001F") AS ?aliases)
+  (GROUP_CONCAT(DISTINCT STR(?p); separator=" ") AS ?parents)
+  (SAMPLE(?d) AS ?dissolved) (SAMPLE(?b) AS ?business) (SAMPLE(?x) AS ?excluded) WHERE {
+  VALUES ?c { ` + values(ids) + ` }
+  OPTIONAL { ?c rdfs:label ?en FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?c rdfs:label ?mul FILTER(LANG(?mul) = "mul") }
+  OPTIONAL {
+    { ?c skos:altLabel ?a } UNION { ?c wdt:P1813 ?a }
+    FILTER(LANG(?a) = "en" || LANG(?a) = "mul")
+  }
+  OPTIONAL {
+    ?c p:P749 ?ps . ?ps ps:P749 ?p ; wikibase:rank ?pr .
+    FILTER(?pr != wikibase:DeprecatedRank)
+    FILTER NOT EXISTS { ?ps pq:P582 [] } # a past parent has an end time
+  }
+  OPTIONAL { ?c wdt:P576 ?d }
+  BIND(EXISTS { VALUES ?kind { ` + values(businessKinds) + ` } ?c wdt:P31/wdt:P279* ?kind } AS ?b)
+  BIND(EXISTS { VALUES ?kind { ` + values(excludedKinds) + ` } ?c wdt:P31/wdt:P279* ?kind } AS ?x)
+} GROUP BY ?c`
+	rows, err := query(q)
+	if err != nil {
+		return fmt.Errorf("details: %w", err)
+	}
+	for _, r := range rows {
+		c := cands[entityID(r["c"])]
+		if c == nil {
+			continue
+		}
+		c.label = clean(r["enLabel"])
+		if c.label == "" {
+			c.label = clean(r["mulLabel"])
+		}
+		for _, a := range strings.Split(r["aliases"], sep) {
+			if a = clean(a); a != "" {
+				c.aliases = append(c.aliases, a)
+			}
+		}
+		sort.Strings(c.aliases) // GROUP_CONCAT order is not stable
+		for _, p := range strings.Fields(r["parents"]) {
+			c.parents = append(c.parents, entityID(p))
+		}
+		c.dissolved = r["dissolved"] != ""
+		c.business = r["business"] == "true"
+		c.excluded = r["excluded"] == "true"
+	}
+	return nil
+}
+
+func entityID(uri string) string { return uri[strings.LastIndexByte(uri, '/')+1:] }
+
+// query runs a SPARQL query and returns each result row as variable ->
+// value. It tries up to three times, backing off between tries.
+func query(q string) ([]map[string]string, error) {
+	var lastErr error
+	for try := 0; try < 3; try++ {
+		if try > 0 {
+			wait := time.Duration(10*try*try) * time.Second
+			if re, ok := lastErr.(retryAfter); ok && re.wait > wait {
+				wait = re.wait
+			}
+			log.Printf("retrying in %s after: %v", wait, lastErr)
+			time.Sleep(wait)
+		}
+		rows, err := queryOnce(q)
+		if err == nil {
+			return rows, nil
+		}
+		lastErr = err
+		var perm permanent
+		if errors.As(err, &perm) {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+type permanent struct{ error }
+
+type retryAfter struct {
+	error
+	wait time.Duration
+}
+
+var client = &http.Client{Timeout: 90 * time.Second}
+
+func queryOnce(q string) ([]map[string]string, error) {
+	form := url.Values{"query": {q}, "format": {"json"}}
+	req, err := http.NewRequest(http.MethodGet, endpoint+"?"+form.Encode(), nil)
+	if err != nil {
+		return nil, permanent{fmt.Errorf("build request: %w", err)}
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/sparql-results+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("query: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		msg := strings.Join(strings.Fields(string(body)), " ")
+		if i := strings.Index(msg, "Exception"); i >= 0 {
+			msg = msg[max(0, i-60):] // the service echoes the query first
+		}
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		err := fmt.Errorf("query: HTTP %d: %s", resp.StatusCode, msg)
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+			return nil, retryAfter{err, time.Duration(secs) * time.Second}
+		case resp.StatusCode >= 500:
+			return nil, err
+		default:
+			return nil, permanent{err}
+		}
+	}
+	var res struct {
+		Results struct {
+			Bindings []map[string]struct {
+				Value string `json:"value"`
+			} `json:"bindings"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, fmt.Errorf("decode results: %w", err)
+	}
+	rows := make([]map[string]string, len(res.Results.Bindings))
+	for i, b := range res.Results.Bindings {
+		rows[i] = make(map[string]string, len(b))
+		for k, v := range b {
+			rows[i][k] = v.Value
+		}
+	}
+	return rows, nil
+}

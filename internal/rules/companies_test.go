@@ -120,11 +120,12 @@ func TestNormalizeCompanyEveryRune(t *testing.T) {
 func TestIsBig(t *testing.T) {
 	big := []string{
 		"Walmart", "Walmart Inc.", "WALMART", "Wal-Mart Stores, Inc.",
+		"Amazon", "Amazon.com, Inc.", "Apple Inc.", "Apple",
 		"Google LLC", "Google", "Alphabet Inc.", "Meta Platforms, Inc.", "Facebook",
-		"Nestlé S.A.", "L'Oréal", "Robert Bosch GmbH", "Bosch",
+		"UnitedHealth Group", "CVS Health", "CVS", "The Kroger Co.", "Costco Wholesale",
 		"Johnson & Johnson", "Johnson and Johnson", "AT&T Inc.", "The Home Depot",
 		"Procter & Gamble Co.", "P&G", "J.P. Morgan", "JPMorgan Chase & Co.",
-		"Deere & Company", "Target Corporation", "Amazon.com, Inc.",
+		"Deere & Company", "Target Corporation", "IBM", "United Parcel Service", "UPS",
 	}
 	for _, name := range big {
 		if !IsBig(NormalizeCompany(name)) {
@@ -150,8 +151,11 @@ func TestBigListIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse embedded list: %v", err)
 	}
-	if l.size < 500 {
-		t.Errorf("list has %d companies, want at least 500", l.size)
+	// Wikidata has US-dollar revenue for about 370 US businesses above the
+	// list's US$5 billion floor; a refresh that falls far short of that
+	// means the query or the data broke.
+	if l.size < 300 || l.size > 500 {
+		t.Errorf("list has %d companies, want 300 to 500", l.size)
 	}
 	if BigListSize() != l.size {
 		t.Errorf("BigListSize() = %d, want %d", BigListSize(), l.size)
