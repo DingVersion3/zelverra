@@ -7,8 +7,10 @@ import {
   FactField,
   type Ambiguity,
   type PostingFacts,
+  SeniorityLevel,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { formatDate, workModeLabel } from "@/lib/postings";
+import { levelLabel } from "@/lib/rules";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -85,7 +87,11 @@ function FactRow({
         <dt className="pt-0.5 text-sm text-muted-foreground">{label}</dt>
         <dd className="text-right text-sm text-foreground">{value}</dd>
       </div>
-      <AmbiguityNotes items={ambiguities} />
+      {ambiguities.length > 0 ? (
+        <dd>
+          <AmbiguityNotes items={ambiguities} />
+        </dd>
+      ) : null}
     </div>
   );
 }
@@ -185,7 +191,7 @@ export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
       <dl className="space-y-0">
         <FactRow
           label={FACT_LABELS[FactField.FactSeniority] ?? "Seniority"}
-          value={facts.seniority || "—"}
+          value={facts.seniority ? levelLabel(facts.seniority as SeniorityLevel) : "—"}
           ambiguities={byField.get(FactField.FactSeniority) ?? []}
         />
         <FactRow
@@ -233,7 +239,9 @@ export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
               <dt className="pt-0.5 text-sm text-muted-foreground">Other</dt>
               <dd className="text-right text-sm text-muted-foreground">—</dd>
             </div>
-            <AmbiguityNotes items={other} />
+            <dd>
+              <AmbiguityNotes items={other} />
+            </dd>
           </div>
         ) : null}
       </dl>
