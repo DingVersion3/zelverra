@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { allNavItems } from "@/lib/navigation";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
+import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
@@ -18,6 +19,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/sources": SourcesPage,
   "/settings/rules": RulesPage,
   "/settings/companies": CompaniesPage,
+  "/settings/ai-providers": AiProvidersPage,
   "/postings": PostingsPage,
 };
 
