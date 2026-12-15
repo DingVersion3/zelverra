@@ -200,10 +200,10 @@ func (s *RouterService) slotChanged(id int64) {
 		log.Printf("router: %v", err)
 		return
 	}
-	s.emit(EventSlotChanged, SlotChangedEvent{Slot: sl})
 	if sl.Status == SlotAvailable && s.SlotReady != nil {
 		s.SlotReady()
 	}
+	s.emit(EventSlotChanged, SlotChangedEvent{Slot: sl})
 }
 
 // GetRouter returns the ranked slots and the router's state.
