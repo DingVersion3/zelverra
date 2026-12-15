@@ -1,7 +1,104 @@
 # Zelverra large-nonprofit list
 #
-# Large US nonprofit employers, kept apart from the big-company list so the
-# user can switch them on or off on their own. Placeholder until
-# tools/bigcompanies builds it from Wikidata.
+# The largest nonprofit employers in the United States: 62 employers,
+# built from Wikidata (data from Wikidata, CC0). It is not taken from any
+# published ranking. It is kept apart from the big-company list so the user
+# can switch large nonprofits on or off on their own; no name is on both.
+#
+# Selection rule: Wikidata items headquartered in the United States (by
+# country when no headquarters are given) and nowhere else, or else also
+# founded there; that are an instance of a kind of nonprofit organization
+# (charities, foundations and non-governmental organizations among them),
+# or of a hospital network or health system that is not also filed as a
+# business; that are not also a government agency, part of one, or an
+# educational institution (a hospital or health system Wikidata also files
+# as a school still counts); and that have no dissolution date. An item
+# that is both a nonprofit and a business is a nonprofit, and is on this
+# list only. An employer qualifies if its most recent revenue stated in US
+# dollars is at least US$5 billion, or if its most recent number of
+# employees is at least 20,000. Those that qualify by revenue come first,
+# largest revenue first, then those that qualify by employees, most
+# employees first; the top 300 are kept. A subsidiary is left out when an organization above it
+# in its chain of parent organizations is on this list or the big-company
+# list. Wikidata's coverage is uneven: a large nonprofit with neither
+# figure there is missing. Short tables in the script drop items that are
+# not US nonprofit employers (donor-advised funds, endowments, trade
+# associations, universities' governing bodies), put the names of an
+# employer Wikidata records more than once (a health system and its tax
+# filers) on one line, and add, at the end, large US nonprofit employers
+# the rule misses; their names still come from Wikidata.
+#
+# Queried from the Wikidata Query Service on 2026-12-15.
+# Refresh from the repository root with: go run ./tools/bigcompanies
+# Do not edit by hand; change tools/bigcompanies/main.go and rerun it.
+#
+# Format: one employer per line, biggest first. Other names for the same
+# employer go on the same line, separated by " | "; the comment after a
+# line gives its Wikidata item and the figure that qualified it. Names are
+# compared after NormalizeCompany, so "Mayo Clinic" and "MAYO CLINIC" match.
+# Matching is exact, never by substring. Aliases that are tickers, codes,
+# web addresses, descriptions, names in another language, shorter than
+# three characters, or common words or phrases are left out.
 
-Mayo Clinic
+University of Pittsburgh Medical Center  # Q7896131, US$30.3 billion (2025)
+Mass General Brigham Incorporated And Affiliates Group Return | Mass General Brigham | Partners HealthCare  # Q130896297, US$24.9 billion (2025)
+Battelle Memorial Institute | Battelle  # Q810911, US$13.5 billion (2025)
+Healthfirst Phsp Inc  # Q130894919, US$12.2 billion (2024)
+Thrivent Financial for Lutherans | Aid Association for Lutherans | Lutheran Brotherhood  # Q7798301, US$11.8 billion (2024)
+Bon Secours Mercy Health | BSM Health  # Q99578113, US$11.5 billion (2024)
+Corewell Health  # Q123561060, US$11.5 billion (2024)
+BJC Health System | BJC HealthCare  # Q130894873, US$11.3 billion (2024)
+Northwestern Medicine | Northwestern Memorial HealthCare  # Q50036890, US$11.2 billion (2025)
+AARP | American Association of Retired Persons  # Q463410, US$11.0 billion (2024)
+Banner Health  # Q4856918, US$10.8 billion (2024)
+NewYork–Presbyterian Hospital | Columbia Presbyterian hospital | New York-Presbyterian Hospital  # Q975653, US$10.7 billion (2024)
+IHC Health Services Inc | Intermountain Health | Intermountain | Intermountain Health Care | Intermountain Healthcare  # Q130894838, US$10.7 billion (2024)
+Nyu Langone Hospitals  # Q130894871, US$10.5 billion (2025)
+Cleveland Clinic | Cleveland Clinic Cardiac Oncology Center | Cleveland Clinic Foundation  # Q4117596, US$9.8 billion (2018)
+Providence Health & Services | Providence Health & Services Oregon | Providence St. Joseph Health | Providence  # Q7252430, US$9.7 billion (2024)
+Hackensack Meridian Health  # Q85765437, US$8.8 billion (2024)
+Stanford Health Care 227 | Stanford Health Care  # Q130894811, US$8.7 billion (2025)
+Vanderbilt University Medical Center  # Q7914455, US$8.7 billion (2025)
+Memorial Hermann Healthcare System | Hermann Health System | Memorial Hermann | Memorial Hermann Health System  # Q6815444, US$8.6 billion (2025)
+Caresource Ohio Inc | CareSource | CareSource Management Group | Dayton Area Health Plan  # Q130894911, US$8.6 billion (2024)
+Memorial Sloan Kettering Cancer Center | Memorial Hospital | Memorial Sloan Kettering Hospital | New York Cancer Hospital | Sloan Kettering | Sloan Kettering Hospital  # Q1808012, US$8.5 billion (2024)
+Northside Hospital Atlanta | Northside Hospital  # Q7059745, US$8.4 billion (2025)
+Adventist Health System Sunbelt Inc  # Q131346500, US$8.3 billion (2024)
+Mayo Clinic  # Q1130172, US$7.9 billion (2024)
+Advocate Health And Hospitals Corporation | Advocate Health  # Q130894875, US$7.8 billion (2024)
+RWJBarnabas Health | RWJ Barnabus Health | RWJBarnabus | Robert Wood Johnson Barnabus Health  # Q62083907, US$7.8 billion (2024)
+Aurora Health Care Inc  # Q130894890, US$7.4 billion (2024)
+Orlando Health  # Q7103097, US$7.3 billion (2025)
+Ucare Minnesota  # Q130894924, US$7.1 billion (2025)
+Healthfirst Health Plan Inc  # Q130894916, US$7.0 billion (2024)
+Novant Health Inc  # Q131345722, US$6.5 billion (2024)
+Sentara Health Plans  # Q131346450, US$6.5 billion (2024)
+Inova Health Care Services  # Q131345549, US$6.4 billion (2024)
+Delta Dental Of California  # Q130894914, US$6.3 billion (2024)
+Duke University Health System Inc  # Q131345545, US$6.2 billion (2025)
+Sanford Health | Sanford  # Q7417625, US$6.1 billion (2024)
+GEHA | Government Employees Health Association  # Q5513139, US$6.1 billion (2024)
+Indiana University Health Inc  # Q131345608, US$6.1 billion (2024)
+Highmark Health  # Q130894836, US$6.1 billion (2024)
+Ochsner Clinic Foundation  # Q131346542, US$6.0 billion (2024)
+University Hospitals Health System Inc  # Q131345494, US$5.9 billion (2024)
+Priority Health  # Q131346435, US$5.9 billion (2024)
+Allina Health System | Allina Health | Allina  # Q131345653, US$5.9 billion (2024)
+Montefiore Medical Center | Montefiore Hospital | Montefiore Hospital Medical Center  # Q6905066, US$5.9 billion (2024)
+Cedars-Sinai Medical Center | Cedar-Sinai Medical Center | Cedars of Lebanon Hospital  # Q1052562, US$5.9 billion (2025)
+Boston Medical Center Health Plan Inc  # Q131346255, US$5.8 billion (2025)
+Ohiohealth Corporation Grant Riverside Doctors Dublin Met | OhioHealth  # Q131345911, US$5.7 billion (2025)
+Sutter Bay Hospitals | Sutter Health  # Q131345493, US$5.6 billion (2024)
+Fairview Health Services  # Q131345647, US$5.3 billion (2024)
+Henry Ford Health | Henry Ford Health System  # Q5721418, US$5.3 billion (2024)
+Sutter Valley Hospitals  # Q131345731, US$5.1 billion (2024)
+Scripps Health | Scripps  # Q7439200, US$5.1 billion (2025)
+Selecthealth Inc  # Q131346449, US$5.1 billion (2024)
+MultiCare Health System  # Q6934523, US$5.0 billion (2024)
+Feeding America  # Q2006911, US$5.0 billion (2025)
+Baylor Scott & White Health | BSWHealth | Baylor Health Care System Foundation  # Q41568258, 47,000 employees (2025)
+Ascension | Ascension Health  # Q96372437, added by hand: Wikidata has no revenue or employee figure for it
+Catholic Charities USA | National Conference of Catholic Charities  # Q5053104, added by hand: Wikidata files it only as an organization, not as a nonprofit
+CommonSpirit Health | Dignity Health | Catholic Healthcare West  # Q85753582, added by hand: Wikidata's revenue for it is its parent's tax filing alone, under US$5 billion
+Kaiser Permanente | Kaiser | Kaiser Permanente Medical Center | Kaiser Foundation Hospitals | Kaiser Foundation Health Plan Of The Mid Atlantic States Inc | Kaiser Foundation Health Plan | Kaiser Foundation Health Plan Of The Northwest  # Q1721601, added by hand: Wikidata has no figure for it, only for its member organizations, whose names are on this line
+World Vision United States | World Vision | World Vision Inc US Headquarters | World Vision USA  # Q2593851, added by hand: the US member of World Vision; Wikidata has revenue under US$5 billion and no employee figure

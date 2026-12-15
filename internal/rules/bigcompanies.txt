@@ -1,6 +1,6 @@
 # Zelverra big-company list
 #
-# The largest businesses in the United States: 416 companies, built from
+# The largest businesses in the United States: 415 companies, built from
 # Wikidata (data from Wikidata, CC0). It is not taken from any published
 # ranking.
 #
@@ -8,20 +8,23 @@
 # country when no headquarters are given) and nowhere else, or else also
 # founded there; that are an instance of a kind of business or enterprise,
 # and not of a government agency, nonprofit organization or educational
-# institution; and that have no dissolution date. A company qualifies if
-# its most recent revenue stated in US dollars is at least US$5 billion.
+# institution; and that have no dissolution date. Nonprofits, even those
+# Wikidata also files as businesses, are on the separate large-nonprofit
+# list (nonprofits.txt) instead. A company qualifies if its most recent
+# revenue stated in US dollars is at least US$5 billion.
 # A company with no US-dollar revenue in Wikidata at all qualifies instead
 # if its most recent number of employees is at least 20,000. Companies that
 # qualify by revenue come first, largest revenue first, then those that
 # qualify by employees, most employees first; the top 500 are kept. A
 # subsidiary is left out when a company above it in its chain of parent
-# organizations is also on the list. Wikidata's coverage is uneven: a large
-# company with neither figure there is missing. A short table in the
-# script overrides a few items by hand: it drops companies whose Wikidata
-# figures are clearly wrong and keeps US companies the headquarters test
-# misses. Another adds, at the end, large US employers that Wikidata has no
-# revenue or employee figure for, or files as nonprofits; their names
-# still come from Wikidata.
+# organizations is on this list or the nonprofit list. Wikidata's coverage
+# is uneven: a large company with neither figure there is missing. A short
+# table in the script overrides a few items by hand: it drops companies
+# whose Wikidata figures are clearly wrong, keeps US companies the
+# headquarters test misses, and counts as businesses a few companies
+# Wikidata also files as nonprofits. Another adds, at the end, large US
+# employers that Wikidata has no revenue or employee figure for; their
+# names still come from Wikidata.
 #
 # Queried from the Wikidata Query Service on 2026-12-15.
 # Refresh from the repository root with: go run ./tools/bigcompanies
@@ -64,6 +67,7 @@ Kroger | Kroger Grocery and Baking  # Q153417, US$147.6 billion (2026)
 Cargill  # Q1036056, US$144.7 billion (2018)
 Centene Corporation  # Q5059102, US$144.5 billion (2022)
 Verizon | Bell Atlantic | Verizon Communications  # Q467752, US$134.8 billion (2024)
+Micron Technology | Micron  # Q1197548, US$133.2 billion (2026)
 Walgreens Boots Alliance | Walgreens | Walgreens Boots  # Q18712620, US$132.7 billion (2022)
 Comcast  # Q1113804, US$123.7 billion (2024)
 AT&T | American Telephone and Telegraph Company  # Q35476, US$122.3 billion (2024)
@@ -171,7 +175,6 @@ Mondelez International | Mondelez | National Dairy Products  # Q12857502, US$31.
 Danaher Corporation  # Q1159256, US$31.5 billion (2022)
 Medtronic plc | Medtronic - MITG  # Q642189, US$31.2 billion (2022)
 CBRE Group  # Q1023013, US$30.8 billion (2022)
-Micron Technology | Micron  # Q1197548, US$30.8 billion (2022)
 Gilead Sciences | Gilead  # Q663596, US$29.4 billion (2025)
 PACCAR  # Q1477661, US$28.8 billion (2022)
 Duke Energy  # Q1264404, US$28.7 billion (2022)
@@ -190,6 +193,7 @@ EOG Resources | Enron Oil and Gas  # Q1275577, US$25.7 billion (2022)
 Live Nation Entertainment | Live Nation  # Q1061903, US$25.2 billion (2025)
 DXC Technology | DXC Technology Services LLC | dxc  # Q28782856, US$25.0 billion (2017)
 Massachusetts Mutual Life Insurance Company | MassMutual  # Q4385833, US$25.0 billion (2010)
+OpenAI | Open AI | OpenAI Foundation  # Q21708200, US$25.0 billion (2026)
 Union Pacific Corporation | Union Pacific and North-Western Line  # Q20183163, US$24.9 billion (2022)
 Baker Hughes  # Q804353, US$24.6 billion (2013)
 Macy's, Inc. | Federated Department Stores, Inc  # Q5479360, US$24.4 billion (2022)
@@ -378,7 +382,6 @@ Voya Financial | ING, U.S.  # Q5972276, US$5.9 billion (2022)
 Bain & Company  # Q764850, US$5.8 billion (2021)
 Avon Products Inc. | Avon  # Q791285, US$5.7 billion (2016)
 Fifth Third Bank | Fifth Third Union Trust Co.  # Q1411810, US$5.6 billion (2022)
-Olive Garden  # Q3045312, US$5.6 billion (2026)
 Equinix  # Q851641, US$5.6 billion (2019)
 Xylem Inc.  # Q3146975, US$5.5 billion (2022)
 Skyworks Solutions  # Q7538146, US$5.5 billion (2022)
@@ -443,7 +446,6 @@ Arrow Electronics  # Q2059537, added by hand: Wikidata has no revenue or employe
 Darden Restaurants  # Q742196, added by hand: Wikidata has no revenue or employee figure for it
 GE Vernova  # Q118957699, added by hand: Wikidata has no revenue or employee figure for it
 Jabil | Jabil Circuit  # Q2171646, added by hand: Wikidata has no revenue or employee figure for it
-Kaiser Permanente | Kaiser | Kaiser Permanente Medical Center  # Q1721601, added by hand: a nonprofit, but one of the largest US employers
 Molina Healthcare  # Q6896175, added by hand: Wikidata has no revenue or employee figure for it
 Pacific Gas and Electric Company | P.G.&E. Company  # Q1815011, added by hand: Wikidata has no recent revenue or employee figure
 Performance Food Group  # Q2070689, added by hand: Wikidata has no revenue or employee figure for it
