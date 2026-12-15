@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,6 +216,8 @@ func TestRouterServiceAddAndView(t *testing.T) {
 	ctx := context.Background()
 	e := newRouterEnv(t, &fakeChecker{})
 	e.svc.Waiting = func(context.Context) (int, error) { return 7, nil }
+	var ready atomic.Int32
+	e.svc.SlotReady = func() { ready.Add(1) }
 
 	v, err := e.svc.GetRouter(ctx)
 	if err != nil || len(v.Slots) != 0 || v.ActiveSlotID != nil || v.CheckSetSize != 16 || v.PassMark != 0.8 || v.Waiting != 7 {
@@ -235,6 +238,9 @@ func TestRouterServiceAddAndView(t *testing.T) {
 	passed := e.waitFor(t, local.ID, CheckPassed)
 	if passed.Check.Score == nil || *passed.Check.Score != 1 || passed.Check.CheckedAt == "" || passed.Status != SlotAvailable {
 		t.Errorf("checked slot = %+v", passed)
+	}
+	if ready.Load() == 0 {
+		t.Error("passing the check set did not call SlotReady")
 	}
 
 	claude := e.addPassed(t, claudeInput)

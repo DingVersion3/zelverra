@@ -91,6 +91,7 @@ func main() {
 	// A slot is used only once it passes the built-in check set.
 	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, evals.CheckSetChecker{})
 	routerService.Waiting = extractor.Waiting
+	routerService.SlotReady = extractor.Wake
 
 	app := application.New(application.Options{
 		Name:        "Zelverra",
