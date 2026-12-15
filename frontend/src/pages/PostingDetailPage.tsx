@@ -28,6 +28,7 @@ import { cleanError } from "@/lib/errors";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ErrorState } from "@/components/ErrorState";
 import { StatusChip } from "@/components/StatusChip";
+import { HiddenByRulesNotice } from "@/components/postings/HiddenByRulesNotice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -115,6 +116,8 @@ export function PostingDetailPage() {
   const summary = detail?.summary;
   const canShortlist = summary?.canShortlist ?? false;
   const factsPending = detail?.facts.state === ExtractionState.ExtractionPending;
+  const hiddenByRules =
+    summary?.status === PostingStatus.StatusFilteredOut && Boolean(summary.filterReason);
   const hasApplyPage =
     Boolean(detail?.applyUrl) && detail?.applyUrl !== summary?.url;
 
@@ -170,6 +173,9 @@ export function PostingDetailPage() {
                 <span>Found {formatDate(summary?.foundAt ?? "") || "—"}</span>
               </div>
             </div>
+            {hiddenByRules && summary ? (
+              <HiddenByRulesNotice tier={summary.tier} reason={summary.filterReason} />
+            ) : null}
           </header>
 
           <div className="flex flex-wrap items-center gap-3">
