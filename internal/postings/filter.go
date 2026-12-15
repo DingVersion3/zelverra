@@ -51,31 +51,37 @@ func statusAfter(status string, v rules.Verdict) string {
 // Refilter runs the user's rules over every stored posting, after a rule
 // or company choice changed, and returns the new counts.
 func (s *Store) Refilter(ctx context.Context) (FilterCounts, error) {
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		set, err := rules.Load(ctx, q)
-		if err != nil {
-			return err
-		}
-		// In batches, so memory stays bounded however many postings (each
-		// with up to 256 KiB of text) are stored.
-		for after := int64(0); ; {
+	// In batches, each its own transaction: memory stays bounded however
+	// many postings (each with up to 256 KiB of text) are stored, and other
+	// work gets the database between batches instead of waiting seconds.
+	// Each batch reads the rules afresh. A rule that changes mid-way starts
+	// its own Refilter, and ingest applies the current rules, so every
+	// posting ends with the newest rules' verdict.
+	for after := int64(0); ; {
+		done := false
+		err := s.inTx(ctx, func(q *store.Queries) error {
+			set, err := rules.Load(ctx, q)
+			if err != nil {
+				return err
+			}
 			rows, err := q.ListPostingsToFilter(ctx, store.ListPostingsToFilterParams{AfterID: after, MaxRows: refilterBatch})
 			if err != nil {
 				return fmt.Errorf("read postings to filter: %w", err)
 			}
 			if len(rows) == 0 {
+				done = true
 				return nil
 			}
 			after = rows[len(rows)-1].ID
-			if err := refilterRows(ctx, q, set, rows); err != nil {
-				return err
-			}
+			return refilterRows(ctx, q, set, rows)
+		})
+		if err != nil {
+			return FilterCounts{}, err
 		}
-	})
-	if err != nil {
-		return FilterCounts{}, err
+		if done {
+			return s.Counts(ctx)
+		}
 	}
-	return s.Counts(ctx)
 }
 
 // refilterBatch is how many postings Refilter reads at a time.

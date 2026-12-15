@@ -10,10 +10,13 @@ func TestCapField(t *testing.T) {
 	if got := capField("  Acme  ", 10); got != "Acme" {
 		t.Errorf("capField trims: got %q", got)
 	}
-	// A cut never splits a character.
+	// The limit counts characters, as the Companies screen does.
 	got := capField(strings.Repeat("é", 300), maxCompany)
-	if len(got) > maxCompany || !utf8.ValidString(got) {
-		t.Errorf("capField = %d bytes, valid %v", len(got), utf8.ValidString(got))
+	if utf8.RuneCountInString(got) != maxCompany || !utf8.ValidString(got) {
+		t.Errorf("capField = %d characters, valid %v", utf8.RuneCountInString(got), utf8.ValidString(got))
+	}
+	if got := capField(strings.Repeat("é", maxCompany), maxCompany); utf8.RuneCountInString(got) != maxCompany {
+		t.Errorf("a name at the limit lost characters: %d", utf8.RuneCountInString(got))
 	}
 }
 

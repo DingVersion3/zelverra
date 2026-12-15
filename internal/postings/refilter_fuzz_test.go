@@ -72,8 +72,8 @@ func FuzzRefilter(f *testing.F) {
 		if _, err := s.Ingest(ctx, 0, sources.Result{Postings: []sources.Posting{p}}); err != nil {
 			t.Fatalf("ingest: %v", err)
 		}
-		want := rules.Evaluate(rules.Posting{Company: strings.TrimSpace(company), Title: strings.TrimSpace(title),
-			Description: capText(desc), Locations: p.Locations, WorkModes: p.WorkModes}, set)
+		want := rules.Evaluate(rules.Posting{Company: capField(company, maxCompany), Title: capField(title, maxTitle),
+			Description: capText(desc), Locations: capLocations(p.Locations), WorkModes: p.WorkModes}, set)
 		row := onlyRow(t, s)
 		if got := verdictOf(row); got != want || row.Status != statusAfter(statusFound, want) {
 			t.Fatalf("ingest stored %+v (status %q), Evaluate says %+v", got, row.Status, want)
@@ -109,7 +109,7 @@ func FuzzRefilter(f *testing.F) {
 
 func onlyRow(t *testing.T, s *Store) store.ListPostingsToFilterRow {
 	t.Helper()
-	rows, err := s.q.ListPostingsToFilter(context.Background())
+	rows, err := s.q.ListPostingsToFilter(context.Background(), store.ListPostingsToFilterParams{MaxRows: 10})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("stored rows = %d, err %v", len(rows), err)
 	}

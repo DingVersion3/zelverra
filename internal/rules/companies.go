@@ -53,10 +53,7 @@ func NormalizeCompany(name string) string {
 		}
 	}
 	if !ascii {
-		// NFKD splits accents off their letters and turns compatibility
-		// forms (ligatures, full-width letters) into plain ones. It skips
-		// text after invalid UTF-8, so that becomes a space first.
-		name = norm.NFKD.String(strings.ToValidUTF8(name, " "))
+		name = decompose(strings.ToValidUTF8(name, " "))
 	}
 	var b strings.Builder
 	b.Grow(len(name) + 8)
@@ -94,6 +91,37 @@ func NormalizeCompany(name string) string {
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+// decompose splits accents off their letters and turns compatibility forms
+// (ligatures, full-width letters) into plain ones, with NFKD. A letter or
+// digit whose decomposition holds no letter or digit (U+037A, a spacing
+// mark, is a space and a combining mark) stays as it is, so a name made of
+// such letters never normalizes to nothing.
+func decompose(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			b.WriteRune(r)
+			continue
+		}
+		d := norm.NFKD.String(string(r))
+		if !holdsLetterOrDigit(d) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			d = string(r)
+		}
+		b.WriteString(d)
+	}
+	return b.String()
+}
+
+func holdsLetterOrDigit(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // joinSingles joins each run of two or more one-character words into one

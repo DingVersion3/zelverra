@@ -257,9 +257,10 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 // the version history without limit.
 const maxDescription = 256 << 10
 
-// Limits on the short fields of a posting. Real values are far shorter; a
-// source sending more is broken or hostile, and the rules read these fields
-// on every check.
+// Limits, in characters, on the short fields of a posting. Real values are
+// far shorter; a source sending more is broken or hostile, and the rules
+// read these fields on every check. The company limit matches the longest
+// name the Companies screen accepts, so a saved name can always match.
 const (
 	maxTitle     = 500
 	maxCompany   = 200
@@ -267,21 +268,24 @@ const (
 	maxLocations = 50
 )
 
-// capField trims s and cuts it to at most max bytes on a character boundary.
+// capField trims s and cuts it to at most max characters.
 func capField(s string, max int) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= max {
-		return s
+		return s // max bytes is at most max characters
 	}
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	n := 0
+	for i := range s {
+		if n == max {
+			return strings.TrimSpace(s[:i])
+		}
+		n++
 	}
-	return strings.TrimSpace(s[:cut])
+	return s
 }
 
 // capLocations keeps at most maxLocations non-empty locations, each cut to
-// maxLocation bytes.
+// maxLocation characters.
 func capLocations(locs []string) []string {
 	if locs == nil {
 		return nil
