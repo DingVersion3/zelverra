@@ -1,0 +1,80 @@
+package ai
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"strings"
+)
+
+// CheckBaseURL validates and tidies an OpenAI-compatible base URL. It must
+// be https, except plain http to this computer (localhost, 127.0.0.1, ::1):
+// Ollama speaks only plain http, and that traffic never leaves the machine.
+// It returns the URL without a trailing slash.
+func CheckBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("enter the provider's base URL")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("%q is not a web address", raw)
+	}
+	if u.User != nil {
+		return "", errors.New("put the API key in its own field, not in the address")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("the base URL can't have a ? or # part")
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !isLoopback(u.Hostname()) {
+			return "", errors.New("use https: plain http is allowed only for a model on this computer (localhost)")
+		}
+	default:
+		return "", errors.New("the base URL must start with https://")
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u.String(), nil
+}
+
+// IsLocal reports whether a slot's traffic stays on this computer or the
+// user's own network: a loopback or private address, or a name that only
+// resolves inside a home network. Anthropic slots are never local.
+func IsLocal(adapter Adapter, baseURL string) bool {
+	if adapter != AdapterOpenAI {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if isLoopback(host) {
+		return true
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a.Unmap())
+	}
+	for _, suffix := range []string{".local", ".lan", ".home.arpa", ".internal", ".ts.net"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// cgnat is 100.64.0.0/10, which Tailscale uses for devices on the user's
+// own network.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

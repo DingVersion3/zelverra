@@ -40,6 +40,18 @@ type Posting struct {
 	FilterDetail string
 }
 
+type PostingFact struct {
+	ContentHash   string
+	SchemaVersion int64
+	State         string
+	Facts         string
+	Error         string
+	Attempts      int64
+	SlotID        sql.NullInt64
+	Model         string
+	ExtractedAt   string
+}
+
 type PostingVersion struct {
 	ID          int64
 	PostingID   int64
@@ -48,6 +60,21 @@ type PostingVersion struct {
 	Title       string
 	Description string
 	SeenAt      string
+}
+
+type ProviderSlot struct {
+	ID            int64
+	Rank          int64
+	Adapter       string
+	BaseUrl       string
+	Model         string
+	CreatedAt     string
+	CheckState    string
+	CheckScore    sql.NullFloat64
+	CheckedAt     sql.NullString
+	CooldownUntil sql.NullString
+	KeyRefused    int64
+	LastError     string
 }
 
 type Rule struct {

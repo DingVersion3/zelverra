@@ -9,9 +9,19 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "postings:facts".
+ */
+export const PostingsFacts = "postings:facts";
+
+/**
  * Name of the custom event "postings:new".
  */
 export const PostingsNew = "postings:new";
+
+/**
+ * Name of the custom event "router:slot".
+ */
+export const RouterSlot = "router:slot";
 
 /**
  * Name of the custom event "sources:checked".

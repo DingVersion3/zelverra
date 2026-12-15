@@ -67,10 +67,69 @@ const (
 type ExtractionState string
 
 const (
-	// ExtractionPending: not read yet. Facts are empty. AI extraction
-	// arrives in phase 3.
+	// ExtractionPending: waiting for an AI model to read it. Facts are empty.
 	ExtractionPending ExtractionState = "pending"
+	// ExtractionDone: the facts below were read from the current text.
+	ExtractionDone ExtractionState = "done"
+	// ExtractionFailed: every try failed; Error says why. Facts are empty.
+	ExtractionFailed ExtractionState = "failed"
+	// ExtractionSkipped: the user's rules filtered the posting out before
+	// any AI call, so it was not read. Facts are empty.
+	ExtractionSkipped ExtractionState = "skipped"
+	// ExtractionNoModel: no AI model is set up or none passed the check
+	// set, so nothing can read it yet. Facts are empty.
+	ExtractionNoModel ExtractionState = "no_model"
 )
+
+// Seniority is a seniority level read from a posting: intern, entry, mid,
+// senior, lead or director. Empty when the posting doesn't say.
+type Seniority string
+
+// SalaryPeriod is what a salary figure is paid per.
+type SalaryPeriod string
+
+const (
+	SalaryHour  SalaryPeriod = "hour"
+	SalaryDay   SalaryPeriod = "day"
+	SalaryWeek  SalaryPeriod = "week"
+	SalaryMonth SalaryPeriod = "month"
+	SalaryYear  SalaryPeriod = "year"
+)
+
+// SalaryFacts is the pay a posting states. Min and Max are equal for a
+// single figure; either may be missing ("up to $30 an hour").
+type SalaryFacts struct {
+	Min      *float64     `json:"min"`
+	Max      *float64     `json:"max"`
+	Currency string       `json:"currency"` // ISO 4217, such as USD
+	Period   SalaryPeriod `json:"period"`
+	// Text is the pay written out for display, such as "$25–$30 an hour".
+	Text string `json:"text"`
+}
+
+// FactField names a fact an ambiguity is about.
+type FactField string
+
+const (
+	FactSeniority FactField = "seniority"
+	FactYears     FactField = "years_required"
+	FactStack     FactField = "stack"
+	FactWorkModes FactField = "work_modes"
+	FactLocations FactField = "locations"
+	FactSalary    FactField = "salary"
+	FactOther     FactField = "other"
+)
+
+// Ambiguity is something the model found unclear instead of guessing. In
+// phase 5 each becomes a question in the review queue.
+type Ambiguity struct {
+	Field FactField `json:"field"`
+	// Phrase is the exact words from the posting, such as "backend-leaning
+	// generalist".
+	Phrase string `json:"phrase"`
+	// Question asks the user what it means for them, in plain words.
+	Question string `json:"question"`
+}
 
 // PostingQuery selects and orders the postings list. Empty filters mean no
 // filter, except that filtered-out postings are hidden unless Statuses asks
@@ -128,15 +187,25 @@ type PostingPage struct {
 	FilteredOut int `json:"filteredOut"`
 }
 
-// PostingFacts are the facts AI extraction reads from a posting.
+// PostingFacts are the facts AI extraction reads from a posting's current
+// text. Every list is empty, never null, and every fact is empty unless
+// State is done.
 type PostingFacts struct {
-	State         ExtractionState `json:"state"`
-	Seniority     string          `json:"seniority"`
-	YearsRequired *int            `json:"yearsRequired"`
-	Stack         []string        `json:"stack"`
-	WorkModes     []WorkMode      `json:"workModes"`
-	Locations     []string        `json:"locations"`
-	Salary        string          `json:"salary"`
+	State ExtractionState `json:"state"`
+	// Error says why extraction failed, in plain words; empty otherwise.
+	Error     string    `json:"error"`
+	Seniority Seniority `json:"seniority"`
+	// YearsRequired is the fewest years of experience the posting asks for.
+	YearsRequired *int `json:"yearsRequired"`
+	// Stack is the tools, skills, licenses and certifications it asks for.
+	Stack       []string     `json:"stack"`
+	WorkModes   []WorkMode   `json:"workModes"`
+	Locations   []string     `json:"locations"`
+	Salary      *SalaryFacts `json:"salary"`
+	Ambiguities []Ambiguity  `json:"ambiguities"`
+	// Model is the model that read it, and ExtractedAt when (RFC 3339).
+	Model       string `json:"model"`
+	ExtractedAt string `json:"extractedAt"`
 }
 
 // PostingVersion is one event in a posting's history, with the text as it
@@ -242,7 +311,7 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	d := PostingDetail{
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
-		Facts:    PostingFacts{State: ExtractionPending, Stack: []string{}, WorkModes: []WorkMode{}, Locations: []string{}},
+		Facts:    stubFacts(id),
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {
@@ -254,6 +323,12 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 		})
 	}
 	return d, nil
+}
+
+// ReadPostingAgain asks AI extraction to read a posting again, for one
+// whose extraction failed. It returns the posting with its facts pending.
+func (s *PostingService) ReadPostingAgain(ctx context.Context, id int64) (PostingDetail, error) {
+	return s.GetPosting(ctx, id)
 }
 
 // AddPostingLink tracks a posting the user found anywhere. Links on
@@ -371,4 +446,40 @@ func summary(r postings.Row) PostingSummary {
 		out.PostedAt = rfc3339(r.PostedAt.String)
 	}
 	return out
+}
+
+// emptyFacts returns facts in the given state with every list empty.
+func emptyFacts(state ExtractionState) PostingFacts {
+	return PostingFacts{State: state, Stack: []string{}, WorkModes: []WorkMode{}, Locations: []string{}, Ambiguities: []Ambiguity{}}
+}
+
+// stubFacts is stub data until extraction lands in phase 3: it cycles
+// postings through done (with an ambiguity), pending, failed, skipped and
+// no_model so every state can be built and seen.
+func stubFacts(id int64) PostingFacts {
+	switch id % 5 {
+	case 0:
+		years, lo, hi := 2, 24.0, 31.5
+		f := emptyFacts(ExtractionDone)
+		f.Seniority = "entry"
+		f.YearsRequired = &years
+		f.Stack = []string{"Customer service", "Point-of-sale systems", "Forklift certification"}
+		f.WorkModes = []WorkMode{WorkModeOnsite}
+		f.Locations = []string{"Springfield, IL"}
+		f.Salary = &SalaryFacts{Min: &lo, Max: &hi, Currency: "USD", Period: SalaryHour, Text: "$24–$31.50 an hour"}
+		f.Ambiguities = []Ambiguity{{Field: FactWorkModes, Phrase: "occasional travel between our two stores", Question: "Is a job with some travel between stores fine for you?"}}
+		f.Model = "qwen3:4b"
+		f.ExtractedAt = "2026-12-15T10:00:00Z"
+		return f
+	case 1:
+		return emptyFacts(ExtractionPending)
+	case 2:
+		f := emptyFacts(ExtractionFailed)
+		f.Error = "Every AI model failed to read this posting: the model's reply was not valid."
+		return f
+	case 3:
+		return emptyFacts(ExtractionSkipped)
+	default:
+		return emptyFacts(ExtractionNoModel)
+	}
 }

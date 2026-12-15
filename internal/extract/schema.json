@@ -1,0 +1,142 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "seniority",
+    "years_required",
+    "stack",
+    "work_modes",
+    "locations",
+    "salary",
+    "ambiguities"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "The job title, without location or pay."
+    },
+    "seniority": {
+      "type": "string",
+      "enum": [
+        "intern",
+        "entry",
+        "mid",
+        "senior",
+        "lead",
+        "director",
+        "unknown"
+      ]
+    },
+    "years_required": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 50,
+      "description": "Fewest years of experience required; null if none stated."
+    },
+    "stack": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Tools, technologies, skills, licenses and certifications asked for."
+    },
+    "work_modes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "remote",
+          "hybrid",
+          "onsite"
+        ]
+      }
+    },
+    "locations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "salary": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "currency",
+            "period"
+          ],
+          "properties": {
+            "min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "currency": {
+              "type": "string"
+            },
+            "period": {
+              "type": "string",
+              "enum": [
+                "hour",
+                "day",
+                "week",
+                "month",
+                "year"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ambiguities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "phrase",
+          "question"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "seniority",
+              "years_required",
+              "stack",
+              "work_modes",
+              "locations",
+              "salary",
+              "other"
+            ]
+          },
+          "phrase": {
+            "type": "string",
+            "description": "Copied exactly from the posting."
+          },
+          "question": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
