@@ -1,0 +1,42 @@
+{
+  "id": "check-14",
+  "occupation": "office-clerks",
+  "source_url": "https://example.com/jobs/check-14",
+  "input": {
+    "title": "Office Clerk",
+    "company": "Fernhollow Property Group",
+    "location": "Harrisburg, PA",
+    "text": "Office Clerk - Fernhollow Property Group\n\nFernhollow Property Group manages apartment communities and small commercial buildings in central Pennsylvania. We are looking for an organized Office Clerk to keep our main office in Harrisburg running smoothly.\n\nDuties include:\n1. Answering phones and greeting visitors and residents\n2. Data entry of leases, work orders and rent payments\n3. Filing, scanning and keeping records up to date\n4. Preparing deposits and posting payments in QuickBooks\n5. Ordering office supplies and sorting mail\n6. Helping property managers with letters and spreadsheets\n\nRequirements:\n- High school diploma or GED\n- 2 years of office or administrative experience preferred\n- Working knowledge of Microsoft Word and Microsoft Excel\n- Accurate data entry (45+ words per minute)\n- QuickBooks experience a plus\n\nThis is a full-time, on-site role, Monday to Friday 8:30am - 5:00pm, with occasional travel between our three offices.\n\nSalary: $40,000 per year, with health insurance, paid holidays, and two weeks of vacation.\n"
+  },
+  "labels": {
+    "title": "Office Clerk",
+    "seniority": "unknown",
+    "years_required": 2,
+    "stack": [
+      "Microsoft Word",
+      "Microsoft Excel",
+      "Data entry",
+      "QuickBooks"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Harrisburg, PA"
+    ],
+    "salary": {
+      "min": 40000,
+      "max": 40000,
+      "currency": "USD",
+      "period": "year"
+    },
+    "ambiguities": [
+      {
+        "field": "locations",
+        "phrase": "occasional travel between our three offices",
+        "question": "Where are the other two offices, and how often would you travel there?"
+      }
+    ]
+  },
+  "ci": false
+}

@@ -1,0 +1,36 @@
+{
+  "id": "check-04",
+  "occupation": "fast-food-counter-workers",
+  "source_url": "https://example.com/jobs/check-04",
+  "input": {
+    "title": "Crew Member - Now Hiring All Shifts!! Mesa/Tempe/Chandler",
+    "company": "Toastwick Burger Co.",
+    "location": "Mesa, AZ",
+    "text": "NOW HIRING CREW MEMBERS!!! All shifts, all three East Valley locations: Mesa, Tempe and Chandler.\n\nToastwick Burger Co. serves smash burgers, hand-cut fries and real milkshakes, made fresh every day. We're hiring friendly Crew Members for the counter, drive-thru and grill.\n\nAs a Crew Member you will:\n- Greet guests and take orders at the counter and drive-thru\n- Prepare food following our recipes and safety standards\n- Keep the dining room, kitchen and restrooms clean\n- Handle cash and card payments accurately\n\nWhat we're looking for:\n- No experience needed - this is an entry-level job and we train you on everything\n- Must be 16 or older\n- Must get an Arizona food handler card within 30 days of hire (we reimburse the cost)\n- Available to close at least two nights a week\n\nStarting at $14.00/hr, with raises at 90 days. Free shift meal, flexible scheduling for students, and a clear path to Shift Lead.\n\nApply in person at any of our restaurants or online today!\n"
+  },
+  "labels": {
+    "title": "Crew Member",
+    "seniority": "entry",
+    "years_required": null,
+    "stack": [
+      "Food handler card",
+      "Cash handling"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Mesa, AZ",
+      "Tempe, AZ",
+      "Chandler, AZ"
+    ],
+    "salary": {
+      "min": 14,
+      "max": null,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": []
+  },
+  "ci": false
+}

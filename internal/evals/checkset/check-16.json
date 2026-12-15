@@ -1,0 +1,38 @@
+{
+  "id": "check-16",
+  "occupation": "software-engineers",
+  "source_url": "https://example.com/jobs/check-16",
+  "input": {
+    "title": "Software Developer (Intermediate) - Python/React",
+    "company": "Vellumoth Software",
+    "location": "Toronto, ON, Canada",
+    "text": "Vellumoth Software - Software Developer (Intermediate)\nToronto, Ontario, Canada - Hybrid\n\nVellumoth makes inventory and ordering tools for independent bookstores. We're a team of 30 and growing, and we're hiring a mid-level Software Developer for our Orders team.\n\nWhat you'll do:\n- Build features across our Django backend and React + TypeScript frontend\n- Write tests and review your teammates' code\n- Work with product and design to turn customer feedback into improvements\n- Help keep our PostgreSQL database fast and healthy\n\nWhat you'll need:\n- 3+ years of professional development experience\n- Strong Python and Django\n- Experience with React and TypeScript\n- Comfortable with PostgreSQL and Git\n- Eligible to work in Canada\n\nOur hybrid setup: we're in our King Street office Tuesday through Thursday and work from home on Mondays and Fridays.\n\nCompensation: CAD $95,000 - $120,000 per year, plus health and dental benefits, an RRSP match, and a yearly learning budget.\n"
+  },
+  "labels": {
+    "title": "Software Developer (Intermediate)",
+    "seniority": "mid",
+    "years_required": 3,
+    "stack": [
+      "Python",
+      "Django",
+      "React",
+      "TypeScript",
+      "PostgreSQL",
+      "Git"
+    ],
+    "work_modes": [
+      "hybrid"
+    ],
+    "locations": [
+      "Toronto, ON, Canada"
+    ],
+    "salary": {
+      "min": 95000,
+      "max": 120000,
+      "currency": "CAD",
+      "period": "year"
+    },
+    "ambiguities": []
+  },
+  "ci": false
+}

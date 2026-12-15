@@ -1,0 +1,32 @@
+{
+  "id": "check-12",
+  "occupation": "stockers-order-fillers",
+  "source_url": "https://example.com/jobs/check-12",
+  "input": {
+    "title": "Overnight Stocker",
+    "company": "Thistledown Market",
+    "location": "Burlington, VT",
+    "text": "Thistledown Market - Overnight Stocker\n\nThistledown Market is a community-owned food co-op in Burlington. Our overnight crew makes sure the shelves are full and the store looks great when we open at 7am.\n\nWhat you'll do\n- Unload delivery trucks and break down pallets with a pallet jack\n- Stock shelves, coolers and freezers, rotating product so the oldest sells first\n- Build displays and check for damaged or expired products\n- Keep the backroom organized and the aisles clear\n\nAbout you\n- Reliable and able to work independently through the night\n- Able to lift up to 40 pounds and be on your feet for an 8-hour shift\n- Comfortable using a pallet jack (we'll train you)\n\nHours: Sunday through Thursday nights, 10pm to 6:30am. Hours may vary with truck deliveries.\n\nCo-op staff get a 20% discount, a free co-op membership, paid time off and a health care plan. Thistledown Market welcomes applicants of every background.\n"
+  },
+  "labels": {
+    "title": "Overnight Stocker",
+    "seniority": "unknown",
+    "years_required": null,
+    "stack": [
+      "Pallet jack"
+    ],
+    "work_modes": [],
+    "locations": [
+      "Burlington, VT"
+    ],
+    "salary": null,
+    "ambiguities": [
+      {
+        "field": "other",
+        "phrase": "Hours may vary with truck deliveries",
+        "question": "How much variation in start and end times can you accept?"
+      }
+    ]
+  },
+  "ci": false
+}

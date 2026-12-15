@@ -1,0 +1,41 @@
+{
+  "id": "check-15",
+  "occupation": "software-engineers",
+  "source_url": "https://example.com/jobs/check-15",
+  "input": {
+    "title": "Senior Software Engineer, Backend (Go) - Remote US",
+    "company": "Driftlark Labs",
+    "location": "Remote, US",
+    "text": "Driftlark Labs builds scheduling software for independent veterinary clinics. Our backend is a set of Go services on Kubernetes in AWS, backed by PostgreSQL.\n\nWe're hiring a Senior Software Engineer to join our five-person platform team.\n\nWhat you'll work on\n- Design, build and operate Go services that handle millions of appointments a month\n- Improve our PostgreSQL schema and query performance\n- Own features end to end, from design doc to production\n- Take part in an on-call rotation, about one week in six\n- Mentor other engineers through code review and pairing\n\nWhat we're looking for\n- 5+ years of professional software engineering experience\n- Strong experience with Go in production\n- Solid SQL and PostgreSQL skills\n- Experience running services on Kubernetes and AWS\n- Nice to have: Terraform, gRPC\n\nLocation: remote anywhere in the US, or hybrid from our Denver, CO office if you prefer.\n\nSalary range: $150,000 - $185,000 USD per year, plus equity, health benefits, a $1,500 home office budget, and 4 weeks of vacation.\n"
+  },
+  "labels": {
+    "title": "Senior Software Engineer, Backend (Go)",
+    "seniority": "senior",
+    "years_required": 5,
+    "stack": [
+      "Go",
+      "PostgreSQL",
+      "SQL",
+      "Kubernetes",
+      "AWS",
+      "Terraform",
+      "gRPC"
+    ],
+    "work_modes": [
+      "remote",
+      "hybrid"
+    ],
+    "locations": [
+      "US",
+      "Denver, CO"
+    ],
+    "salary": {
+      "min": 150000,
+      "max": 185000,
+      "currency": "USD",
+      "period": "year"
+    },
+    "ambiguities": []
+  },
+  "ci": false
+}
