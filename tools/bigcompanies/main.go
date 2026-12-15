@@ -102,10 +102,13 @@ var careKinds = []string{"Q1774587", "Q11000047"}
 // too well known to leave out. Keys are Wikidata item IDs. They are checked
 // by hand, so keepAlias does not filter them. Keep this short.
 var extraAliases = map[string][]string{
-	"Q20800404": {"Google"},     // Alphabet Inc.
-	"Q380":      {"Facebook"},   // Meta Platforms
-	"Q624375":   {"CVS"},        // CVS Health
-	"Q7252430":  {"Providence"}, // Providence Health & Services, now named Providence
+	"Q20800404": {"Google"},            // Alphabet Inc.
+	"Q380":      {"Facebook"},          // Meta Platforms
+	"Q624375":   {"CVS"},               // CVS Health
+	"Q7252430":  {"Providence"},        // Providence Health & Services, now named Providence
+	"Q7393031":  {"SSM Health"},        // SSM Health Care, now named SSM Health
+	"Q30287856": {"UCHealth"},          // University of Colorado Health
+	"Q7751188":  {"Houston Methodist"}, // Houston Methodist Hospital stands for the system
 	"Q7301358": { // Anywhere Real Estate: its brands
 		"Century 21", "Century 21 Real Estate", "Coldwell Banker",
 		"Sotheby's International Realty", "Corcoran",
@@ -141,8 +144,15 @@ var sameCompany = map[string]string{
 	"Q4835761":   "Q130894873", // BJC HealthCare
 	"Q4732681":   "Q131345653", // Allina Health
 	"Q5038835":   "Q130894911", // CareSource
-	"Q97292145":  "Q130894875", // Advocate Health
-	"Q7650154":   "Q131345493", // Sutter Health: Sutter Bay Hospitals is its largest filer
+	// Systems made of several filers or merged systems, folded onto the
+	// system's own item.
+	"Q130894875": "Q97292145", // Advocate Health And Hospitals Corporation is Advocate Health
+	"Q130894890": "Q97292145", // Aurora Health Care is part of Advocate Health
+	"Q5044932":   "Q97292145", // Atrium Health is part of Advocate Health
+	"Q131345493": "Q7650154",  // Sutter Bay Hospitals is part of Sutter Health
+	"Q131345731": "Q7650154",  // Sutter Valley Hospitals is part of Sutter Health
+	"Q131346494": "Q20011297", // Yale New Haven Health Services Corporation is Yale New Haven Health
+	"Q140420653": "Q7751188",  // Houston Methodist, the system, has no country in Wikidata
 }
 
 // exclude leaves items out whatever Wikidata says, because a figure that
@@ -209,6 +219,27 @@ var addNonprofit = map[string]string{
 	"Q85753582": "Wikidata's revenue for it is its parent's tax filing alone, under US$5 billion",                 // CommonSpirit Health
 	"Q5053104":  "Wikidata files it only as an organization, not as a nonprofit",                                  // Catholic Charities USA
 	"Q2593851":  "the US member of World Vision; Wikidata has revenue under US$5 billion and no employee figure",  // World Vision United States
+	// Large health systems Wikidata has no qualifying figure for: none at
+	// all, or only a parent company's tax filing under US$5 billion.
+	"Q7842827":   "a health system of over 100,000 staff; Wikidata has no figure for it",                                              // Trinity Health
+	"Q7056650":   "New York's largest private employer; Wikidata's revenue is one tax filing, under US$5 billion",                     // Northwell Health
+	"Q3509447":   "a nonprofit health system Wikidata files only as a business, with no figure",                                       // AdventHealth
+	"Q5165549":   "a hospital network of over 40,000 staff; Wikidata has no figure for it",                                            // Mount Sinai Health System
+	"Q97292145":  "formed from Advocate Aurora Health and Atrium Health, whose names are on this line; Wikidata has no figure for it", // Advocate Health
+	"Q7650154":   "its hospitals' tax filers are on this line; Wikidata has no figure for the system",                                 // Sutter Health
+	"Q7393031":   "a health system of about 40,000 staff; Wikidata has no figure for it",                                              // SSM Health
+	"Q5011309":   "a health system of about 45,000 staff; Wikidata has no figure for it",                                              // CHRISTUS Health
+	"Q19896177":  "a health system of about 50,000 staff; Wikidata has no figure for it",                                              // Mercy
+	"Q6804943":   "a health system of over 30,000 staff; Wikidata has no figure for it",                                               // MedStar Health
+	"Q7707724":   "a health system of over 25,000 staff; Wikidata files it only as a business, with no figure",                        // Texas Health Resources
+	"Q7751188":   "a health system of over 30,000 staff; Wikidata has no figure for it, and the system's own item no country",         // Houston Methodist Hospital
+	"Q20011297":  "a health system of over 30,000 staff; Wikidata has no figure for it",                                               // Yale New Haven Health
+	"Q30287856":  "a health system of over 30,000 staff; Wikidata has no figure for it",                                               // UCHealth
+	"Q5530225":   "a health system of over 30,000 staff; Wikidata has no figure for it",                                               // Geisinger
+	"Q7128363":   "a health system of over 30,000 staff; Wikidata has no figure for it",                                               // Prisma Health
+	"Q50363516":  "a health system of over 40,000 staff; Wikidata has no figure for it",                                               // Johns Hopkins Medicine
+	"Q110282557": "a health system of over 40,000 staff; Wikidata has no figure for it",                                               // Hartford HealthCare
+	"Q17078774":  "a health system of about 30,000 staff; Wikidata has no figure for it",                                              // UnityPoint Health
 }
 
 // include counts items as US companies when isUS drops them for a second
@@ -642,7 +673,7 @@ func buildLines(lists ...[]*company) [][]string {
 	out := make([][]string, len(lists))
 	for i, l := range keep {
 		for _, c := range l {
-			names := []string{c.label}
+			names := []string{plainName(c.label)}
 			labelHasDigit := strings.ContainsAny(c.label, "0123456789")
 			labelASCII := isASCII(c.label)
 			extra := len(c.aliases) // aliases from here on are hand-checked
@@ -652,9 +683,9 @@ func buildLines(lists ...[]*company) [][]string {
 					continue
 				}
 				used[n] = c.label
-				names = append(names, a)
+				names = append(names, plainName(a))
 			}
-			line := strings.Join(names, " | ")
+			line := strings.Join(dropNumbered(names), " | ")
 			comment := fmt.Sprintf("  # %s, US$%.1f billion%s", c.id, c.revenue.amount/1e9, c.revenue.when())
 			switch {
 			case c.added != "":
@@ -668,6 +699,40 @@ func buildLines(lists ...[]*company) [][]string {
 	return out
 }
 
+// legalTail matches an "Inc."-style legal form at the end of a name.
+var legalTail = regexp.MustCompile(`(?i)^(.*[^\s,])[\s,]+(inc\.?|incorporated|llc|l\.l\.c\.)$`)
+
+// plainName drops an "Inc."-style legal form from the end of a name, as
+// "Novant Health Inc" or "Caterpillar Inc." shows it; the name normalizes
+// the same either way, so this changes only how the list reads.
+func plainName(name string) string {
+	m := legalTail.FindStringSubmatch(name)
+	if m == nil || rules.NormalizeCompany(m[1]) != rules.NormalizeCompany(name) {
+		return name
+	}
+	return m[1]
+}
+
+// dropNumbered leaves out names that are another name on the same line with
+// a number after it, as items for tax filers are named ("Stanford Health
+// Care 227" beside "Stanford Health Care"). Nobody calls an employer that.
+func dropNumbered(names []string) []string {
+	norm := map[string]bool{}
+	for _, a := range names {
+		norm[rules.NormalizeCompany(a)] = true
+	}
+	out := names[:0:0]
+	for _, a := range names {
+		words := strings.Fields(rules.NormalizeCompany(a))
+		if last := len(words) - 1; last > 0 && strings.Trim(words[last], "0123456789") == "" &&
+			norm[strings.Join(words[:last], " ")] {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // keepAlias reports whether an alias, normalized as n, is specific enough
 // to match on: not too short, not a description, not a code or a bare
 // ticker, not a common word.
@@ -675,8 +740,9 @@ func keepAlias(alias, n string, labelHasDigit, labelASCII bool) bool {
 	if len([]rune(n)) < 3 {
 		return false
 	}
-	// "(Atlanta, GA)" or "(United States)" describes, it does not name.
-	if strings.ContainsAny(alias, "()") {
+	// "(Atlanta, GA)", "(United States)" or "US Headquarters" describes,
+	// it does not name.
+	if strings.ContainsAny(alias, "()") || strings.Contains(n, "headquarters") {
 		return false
 	}
 	// "microsoft.com" is a web address; "Amazon.com" is a name.
@@ -766,6 +832,8 @@ func header(n int) string {
 # match "Walmart". Matching is exact, never by substring. Aliases that are
 # tickers, codes, web addresses, descriptions, names in another language,
 # shorter than three characters, or common words or phrases are left out.
+# A closing "Inc." or "LLC" is left off, and a name that is another on its
+# line with a number after it (a tax filer's name) is left out.
 
 `, n, minRevenue/1e9, thousands(minEmployees), listSize, time.Now().UTC().Format("2006-01-02"))
 }
@@ -811,7 +879,9 @@ func nonprofitHeader(n int) string {
 # compared after NormalizeCompany, so "Mayo Clinic" and "MAYO CLINIC" match.
 # Matching is exact, never by substring. Aliases that are tickers, codes,
 # web addresses, descriptions, names in another language, shorter than
-# three characters, or common words or phrases are left out.
+# three characters, or common words or phrases are left out. A closing
+# "Inc." or "LLC" is left off, and a name that is another on its line with
+# a number after it (a tax filer's name) is left out.
 
 `, n, minRevenue/1e9, thousands(minEmployees), nonprofitListSize, time.Now().UTC().Format("2006-01-02"))
 }

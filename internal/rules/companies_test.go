@@ -274,6 +274,8 @@ func TestIsNonprofit(t *testing.T) {
 		"CommonSpirit Health", "Dignity Health", "Mayo Clinic", "Catholic Charities USA",
 		"Providence", "Providence St. Joseph Health", "Baylor Scott & White Health",
 		"World Vision United States", "Cleveland Clinic", "Mass General Brigham",
+		"Trinity Health", "Northwell Health", "AdventHealth", "Mount Sinai Health System",
+		"Atrium Health", "Advocate Health", "Sutter Health", "Stanford Health Care",
 	} {
 		n := NormalizeCompany(name)
 		if !IsNonprofit(n) || IsBig(n) {
@@ -289,6 +291,7 @@ func TestIsNonprofit(t *testing.T) {
 	for _, name := range []string{
 		"World Vision International", "Gates Foundation Trust", "Harvard University",
 		"Veterans Health Administration", "Catholic Charities of Acme County",
+		"Stanford Health Care 227", // a tax filer's name, left out
 	} {
 		if IsNonprofit(NormalizeCompany(name)) {
 			t.Errorf("IsNonprofit(%q) = true, want false", name)
