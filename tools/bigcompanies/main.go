@@ -96,7 +96,7 @@ var sameCompany = map[string]string{
 // this short, with a reason for each.
 var exclude = map[string]string{
 	"Q1759032":  "R. J. Reynolds Tobacco: 400,000 employees, undated",
-	"Q1066777":  "Charleys Cheesesteaks: franchise: the count includes franchise workers",
+	"Q1066777":  "Charleys Cheesesteaks: 213,000 employees, undated and unsourced; about 700 shops can't employ that many",
 	"Q56324202": "Hemisphere Media Group: 208,064 employees, undated",
 	"Q67684488": "Kabad: 58,400 employees, undated",
 }
