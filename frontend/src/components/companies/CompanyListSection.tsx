@@ -89,6 +89,7 @@ export function CompanyListSection({
               </span>
               <ConfirmDialog
                 triggerLabel="Remove"
+                triggerAriaLabel={`Remove ${company.name}`}
                 title={removeTitle(company)}
                 description={removeDescription(company)}
                 confirmLabel="Remove"
