@@ -87,6 +87,16 @@ type UnavailableError struct{ Err error }
 func (e *UnavailableError) Error() string { return "the provider is unavailable: " + e.Err.Error() }
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
+// ConfigError: the provider rejected the slot's settings (a 400 or 404: an
+// unknown model or a wrong address). The router cools the slot down for a
+// day; editing the slot ends that.
+type ConfigError struct{ Err error }
+
+func (e *ConfigError) Error() string {
+	return "the provider rejected the settings (check the model name and address): " + e.Err.Error()
+}
+func (e *ConfigError) Unwrap() error { return e.Err }
+
 // OutputError: the reply was not usable JSON for the schema. The router
 // retries once on the same slot, then moves on.
 type OutputError struct{ Err error }
