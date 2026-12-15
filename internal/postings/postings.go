@@ -139,6 +139,9 @@ const (
 )
 
 func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time) (change, error) {
+	if p.Partial {
+		return sighting(ctx, q, sourceID, p.Key, now)
+	}
 	hash := ContentHash(p)
 	locs, modes, err := encodeLists(p)
 	if err != nil {
@@ -200,6 +203,44 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		return changeReopened, addVersion(ctx, q, existing.ID, VersionReopened, hash, p.Title, p.Description, at)
 	}
 	return changeNone, nil
+}
+
+// sighting records that a stored posting is still listed, keeping its
+// content. A partial posting that is not stored yet is ignored.
+func sighting(ctx context.Context, q *store.Queries, sourceID int64, key string, now time.Time) (change, error) {
+	existing, err := q.GetPostingByKey(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return changeNone, nil
+	}
+	if err != nil {
+		return changeNone, fmt.Errorf("look up posting %s: %w", key, err)
+	}
+	at := dbtime.Format(now)
+	src := sql.NullInt64{Int64: sourceID, Valid: sourceID != 0}
+	if err := q.TouchPosting(ctx, store.TouchPostingParams{SourceID: src, LastSeenAt: at, ID: existing.ID}); err != nil {
+		return changeNone, fmt.Errorf("touch posting %s: %w", key, err)
+	}
+	if !existing.ClosedAt.Valid {
+		return changeNone, nil
+	}
+	last, err := q.LatestPostingVersion(ctx, existing.ID)
+	if err != nil {
+		return changeNone, fmt.Errorf("read latest version of posting %d: %w", existing.ID, err)
+	}
+	return changeReopened, addVersion(ctx, q, existing.ID, VersionReopened, last.ContentHash, last.Title, last.Description, at)
+}
+
+// Known returns a lookup of stored postings by key, for adapters that fetch
+// details only for postings they have not seen.
+func (s *Store) Known(ctx context.Context) sources.Known {
+	return func(key string) (string, bool) {
+		row, err := s.q.GetPostingByKey(ctx, key)
+		if err != nil {
+			// Unknown, or unreadable: either way the adapter fetches details.
+			return "", false
+		}
+		return row.Title, true
+	}
 }
 
 func closePosting(ctx context.Context, q *store.Queries, id int64, now time.Time) error {

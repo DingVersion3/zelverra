@@ -34,12 +34,12 @@ type Emitter func(name string, data any)
 type SourceKind string
 
 const (
-	SourceKindGreenhouse SourceKind = "greenhouse"
-	SourceKindLever      SourceKind = "lever"
-	SourceKindAshby      SourceKind = "ashby"
-	SourceKindAdzuna     SourceKind = "adzuna"
-	SourceKindUSAJobs    SourceKind = "usajobs"
-	SourceKindFeed       SourceKind = "feed"
+	SourceKindGreenhouse      SourceKind = "greenhouse"
+	SourceKindLever           SourceKind = "lever"
+	SourceKindAshby           SourceKind = "ashby"
+	SourceKindSmartRecruiters SourceKind = "smartrecruiters"
+	SourceKindUSAJobs         SourceKind = "usajobs"
+	SourceKindFeed            SourceKind = "feed"
 )
 
 // SourceLayer groups source types on the Sources screen.

@@ -19,12 +19,12 @@ import (
 type Kind string
 
 const (
-	KindGreenhouse Kind = "greenhouse"
-	KindLever      Kind = "lever"
-	KindAshby      Kind = "ashby"
-	KindAdzuna     Kind = "adzuna"
-	KindUSAJobs    Kind = "usajobs"
-	KindFeed       Kind = "feed"
+	KindGreenhouse      Kind = "greenhouse"
+	KindLever           Kind = "lever"
+	KindAshby           Kind = "ashby"
+	KindSmartRecruiters Kind = "smartrecruiters"
+	KindUSAJobs         Kind = "usajobs"
+	KindFeed            Kind = "feed"
 	// KindLink is the manual-link source: postings the user pasted. It is
 	// never polled.
 	KindLink Kind = "link"
@@ -66,6 +66,10 @@ type Posting struct {
 	Description string
 	// PostedAt is when the source says it was published; zero if unknown.
 	PostedAt time.Time
+	// Partial means the adapter saw this posting in a list but did not
+	// fetch its details, because it is already stored with the same title.
+	// The store keeps the content it has and only records the sighting.
+	Partial bool
 }
 
 // Result is what one fetch returned.
@@ -75,6 +79,20 @@ type Result struct {
 	// board), so a posting missing from it has closed. Searches and feeds
 	// are never complete.
 	Complete bool
+	// More is true when the source has postings left to read that the
+	// adapter skipped to stay polite; the poller checks again soon.
+	More bool
+}
+
+// Known reports the stored title of a posting by key, and whether it is
+// stored at all.
+type Known func(key string) (title string, ok bool)
+
+// Incremental is an adapter that needs one request per posting for details.
+// The poller calls FetchIncremental instead of Fetch, so the adapter fetches
+// details only for postings that are new or whose title changed.
+type Incremental interface {
+	FetchIncremental(ctx context.Context, cfg Config, creds Credentials, known Known) (Result, error)
 }
 
 // Config is an adapter's settings, as entered on the Sources screen.
@@ -136,7 +154,7 @@ func NewRegistry(c *Client) *Registry {
 		&Greenhouse{c: c},
 		&Lever{c: c},
 		&Ashby{c: c},
-		&Adzuna{c: c},
+		&SmartRecruiters{c: c},
 		&USAJobs{c: c},
 		NewFeed(c),
 	)

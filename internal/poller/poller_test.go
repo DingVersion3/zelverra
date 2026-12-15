@@ -319,3 +319,51 @@ func TestPruneKeepsFiftyRuns(t *testing.T) {
 		t.Errorf("kept %d runs, want 50", n)
 	}
 }
+
+func TestMoreToReadChecksAgainSoon(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	src := e.addSource(t, true)
+	e.fake.result = sources.Result{Postings: []sources.Posting{posting("1")}, More: true}
+	if out, err := e.p.RunSource(ctx, src.ID); err != nil || !out.OK {
+		t.Fatalf("outcome %+v err %v", out, err)
+	}
+	row, _ := e.q.GetSource(ctx, src.ID)
+	if want := dbtime.Format(e.now.Add(MoreDelay)); row.NextRunAt.String != want {
+		t.Errorf("next run %s, want %s", row.NextRunAt.String, want)
+	}
+}
+
+// incAdapter is an incremental fake: it records what Known says.
+type incAdapter struct {
+	fakeAdapter
+	sawKnown map[string]bool
+}
+
+func (a *incAdapter) FetchIncremental(ctx context.Context, cfg sources.Config, creds sources.Credentials, known sources.Known) (sources.Result, error) {
+	a.sawKnown = map[string]bool{}
+	for _, k := range []string{"1", "2"} {
+		_, ok := known(k)
+		a.sawKnown[k] = ok
+	}
+	return a.fakeAdapter.Fetch(ctx, cfg, creds)
+}
+
+func TestIncrementalAdapterGetsKnownLookup(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	inc := &incAdapter{}
+	e.p = New(e.conn, sources.NewRegistryWith(inc), postings.New(e.conn), e.sec)
+	e.p.now = func() time.Time { return *e.now }
+	src := e.addSource(t, true)
+	inc.result = sources.Result{Postings: []sources.Posting{posting("1")}}
+	if _, err := e.p.RunSource(ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.p.RunSource(ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if inc.calls != 2 || !inc.sawKnown["1"] || inc.sawKnown["2"] {
+		t.Errorf("calls %d, known %v", inc.calls, inc.sawKnown)
+	}
+}

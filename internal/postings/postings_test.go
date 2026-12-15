@@ -139,7 +139,7 @@ func TestIngestLifecycle(t *testing.T) {
 func TestIncompleteResultsNeverClose(t *testing.T) {
 	s, conn, _ := setup(t)
 	ctx := context.Background()
-	src := addSource(t, conn, "adzuna", `{}`)
+	src := addSource(t, conn, "usajobs", `{}`)
 	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{job("az:1", "Cashier", "Ring up.")}}); err != nil {
 		t.Fatal(err)
 	}
@@ -315,5 +315,59 @@ func TestContentHash(t *testing.T) {
 	b.Title = "Senior Clerk"
 	if ContentHash(a) == ContentHash(b) {
 		t.Error("a title change should change the hash")
+	}
+}
+
+func TestPartialSightingKeepsContent(t *testing.T) {
+	s, conn, now := setup(t)
+	ctx := context.Background()
+	src := addSource(t, conn, "smartrecruiters", `{"board":"acme"}`)
+	full := job("sr:acme:1", "Stock Clerk", "Keep shelves full.")
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{full}, Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	title, ok := s.Known(ctx)("sr:acme:1")
+	if !ok || title != "Stock Clerk" {
+		t.Fatalf("Known = %q %v", title, ok)
+	}
+	if _, ok := s.Known(ctx)("sr:acme:nope"); ok {
+		t.Error("an unstored key must not be known")
+	}
+
+	// Seen again without details: no edit, still open, content kept.
+	*now = now.Add(time.Hour)
+	partial := sources.Posting{Key: "sr:acme:1", Partial: true}
+	got, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{partial}, Complete: true})
+	if err != nil || got != (IngestResult{}) {
+		t.Fatalf("partial ingest = %+v err %v", got, err)
+	}
+	row, _ := s.q.GetPostingByKey(ctx, "sr:acme:1")
+	if row.Title != "Stock Clerk" || row.ClosedAt.Valid || row.LastSeenAt != "2026-12-01T13:00:00.000Z" {
+		t.Errorf("row = %+v", row)
+	}
+
+	// Closed, then seen again partially: reopened with its old text.
+	if _, err := s.Ingest(ctx, src, sources.Result{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{partial}, Complete: true})
+	if err != nil || got.Reopen != 1 {
+		t.Fatalf("reopen = %+v err %v", got, err)
+	}
+	if v := versions(t, s, "sr:acme:1"); !equal(v, []string{VersionFirstSeen, VersionClosed, VersionReopened}) {
+		t.Errorf("versions = %v", v)
+	}
+	vs, _ := s.Versions(ctx, row.ID)
+	if vs[0].Description != "Keep shelves full." {
+		t.Errorf("reopened version text = %q", vs[0].Description)
+	}
+
+	// A partial posting that was never stored is ignored, not created blank.
+	got, err = s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{{Key: "sr:acme:2", Partial: true}}})
+	if err != nil || got.New != 0 {
+		t.Errorf("unknown partial = %+v err %v", got, err)
+	}
+	if _, err := s.q.GetPostingByKey(ctx, "sr:acme:2"); err == nil {
+		t.Error("unknown partial posting was stored")
 	}
 }
