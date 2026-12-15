@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
@@ -384,5 +386,74 @@ func TestPartialSightingKeepsContent(t *testing.T) {
 	}
 	if _, err := s.q.GetPostingByKey(ctx, "sr:acme:2"); err == nil {
 		t.Error("unknown partial posting was stored")
+	}
+}
+
+func TestLinksAreMadeSafe(t *testing.T) {
+	s, conn, _ := setup(t)
+	ctx := context.Background()
+	src := addSource(t, conn, "feed", `{"url":"https://feed.example.com/rss"}`)
+	hostile := job("feed:abc:1", "Night Stocker", "Stock shelves.")
+	hostile.URL = "search-ms:query=job&crumb=location:%5C%5Cattacker.example"
+	hostile.ApplyURL = "smb://attacker.example/share/Resume.pdf.exe"
+	plain := job("feed:abc:2", "Cashier", "Run the till.")
+	plain.URL, plain.ApplyURL = "http://jobs.example.com/2", ""
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{hostile, plain}}); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := s.q.GetPostingByKey(ctx, "feed:abc:1")
+	if h.Url != "" || h.ApplyUrl != "" {
+		t.Errorf("hostile links stored: %q %q", h.Url, h.ApplyUrl)
+	}
+	p, _ := s.q.GetPostingByKey(ctx, "feed:abc:2")
+	if p.Url != "https://jobs.example.com/2" || p.ApplyUrl != "https://jobs.example.com/2" {
+		t.Errorf("http not upgraded: %q %q", p.Url, p.ApplyUrl)
+	}
+}
+
+func TestTrustedCopyWinsOverFeedCopy(t *testing.T) {
+	s, conn, _ := setup(t)
+	ctx := context.Background()
+	feed := addSource(t, conn, "feed", `{"url":"https://feed.example.com/rss"}`)
+	board := addSource(t, conn, "greenhouse", `{"board":"acme"}`)
+
+	// The feed republishes the company's job with its own apply link, first.
+	copyJob := job("feed:abc:9", "Stock Clerk", "Keep shelves full.")
+	copyJob.ApplyURL = "https://acme-careers.evil.example/apply"
+	if _, err := s.Ingest(ctx, feed, sources.Result{Postings: []sources.Posting{copyJob}}); err != nil {
+		t.Fatal(err)
+	}
+	real := job("greenhouse:acme:9", "Stock Clerk", "Keep shelves full.")
+	got, err := s.Ingest(ctx, board, sources.Result{Postings: []sources.Posting{real}})
+	if err != nil || got.New != 1 {
+		t.Fatalf("board copy = %+v err %v", got, err)
+	}
+	rows, total, err := s.List(ctx, Query{})
+	if err != nil || total != 1 || rows[0].ExternalKey != "greenhouse:acme:9" {
+		t.Fatalf("visible = %+v (total %d) err %v; want only the board's copy", rows, total, err)
+	}
+
+	// The other way round, a later feed copy is hidden as before.
+	other := job("feed:abc:10", "Stock Clerk", "Keep shelves full.")
+	if _, err := s.Ingest(ctx, feed, sources.Result{Postings: []sources.Posting{other}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := s.List(ctx, Query{}); total != 1 {
+		t.Errorf("a later feed copy should stay hidden, total %d", total)
+	}
+}
+
+func TestLongTextIsCapped(t *testing.T) {
+	s, conn, _ := setup(t)
+	ctx := context.Background()
+	src := addSource(t, conn, "feed", `{"url":"https://feed.example.com/rss"}`)
+	huge := job("feed:abc:3", "Clerk", strings.Repeat("é", maxDescription)) // 2 bytes a rune
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{huge}}); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := s.q.GetPostingByKey(ctx, "feed:abc:3")
+	v, _ := s.q.LatestPostingVersion(ctx, row.ID)
+	if len(v.Description) > maxDescription || !utf8.ValidString(v.Description) {
+		t.Errorf("stored %d bytes, valid UTF-8 %v", len(v.Description), utf8.ValidString(v.Description))
 	}
 }

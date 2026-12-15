@@ -54,13 +54,33 @@ func parseBoardLink(u *url.URL) (boardLink, bool) {
 }
 
 // NormalizeLink checks a pasted link and returns it without its fragment.
+// http:// links are upgraded to https://, like a browser's HTTPS-only mode.
 func NormalizeLink(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return nil, fmt.Errorf("%w: enter a full link starting with https://", ErrInvalidConfig)
 	}
+	u.Scheme = "https"
 	u.Fragment = ""
 	return u, nil
+}
+
+// SafeLink returns raw as an https link that is safe to open in the user's
+// browser, or "" if it is not a web link. Links come from third-party sources:
+// a hostile feed could send search-ms:, smb:, file: or other schemes that
+// make the operating system open an attacker's share or run a program. Plain
+// http links are upgraded to https, so the app never opens an insecure page.
+func SafeLink(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https", "http":
+		u.Scheme = "https"
+		return u.String()
+	}
+	return ""
 }
 
 // LinkKey is the identity of a pasted link that is not on a known board.

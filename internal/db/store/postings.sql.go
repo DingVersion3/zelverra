@@ -297,6 +297,22 @@ func (q *Queries) ListPostingVersions(ctx context.Context, postingID int64) ([]P
 	return items, nil
 }
 
+const makeDuplicateOf = `-- name: MakeDuplicateOf :exec
+UPDATE postings SET duplicate_of = ?1
+WHERE id = ?2 OR duplicate_of = ?2
+`
+
+type MakeDuplicateOfParams struct {
+	OriginalID sql.NullInt64
+	CopyID     int64
+}
+
+// Hides a posting, and any copies of it, behind a more trusted copy.
+func (q *Queries) MakeDuplicateOf(ctx context.Context, arg MakeDuplicateOfParams) error {
+	_, err := q.db.ExecContext(ctx, makeDuplicateOf, arg.OriginalID, arg.CopyID)
+	return err
+}
+
 const setPostingStatus = `-- name: SetPostingStatus :exec
 UPDATE postings SET status = ? WHERE id = ?
 `

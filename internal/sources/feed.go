@@ -41,8 +41,12 @@ func (f *Feed) Info() Info {
 func (f *Feed) Validate(cfg Config) (Config, string, error) {
 	cfg = cleanConfig(cfg)
 	u, err := url.Parse(cfg["url"])
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return nil, "", invalid("enter the feed's full URL, starting with https://")
+	}
+	if u.Scheme != "https" {
+		// Content fetched over plain http can be altered on the way.
+		return nil, "", invalid("Zelverra only reads feeds over https: use the feed's https:// address")
 	}
 	out := Config{"url": u.String()}
 	name := u.Host
