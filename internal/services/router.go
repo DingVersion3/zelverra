@@ -417,10 +417,12 @@ func (s *RouterService) CheckSlot(ctx context.Context, id int64) (Slot, error) {
 // or the app is quitting. restart: a run already going is for old settings,
 // so it is cancelled and replaced; otherwise it is left to finish.
 func (s *RouterService) startCheck(ctx context.Context, id int64, restart bool) (Slot, error) {
+	// Read the slot before unlocking: runCheck needs mu to store its
+	// result, so the caller always sees the run as started, never a
+	// result it hasn't been told about yet.
 	s.mu.Lock()
-	err := s.startCheckLocked(ctx, id, restart)
-	s.mu.Unlock()
-	if err != nil {
+	defer s.mu.Unlock()
+	if err := s.startCheckLocked(ctx, id, restart); err != nil {
 		return Slot{}, err
 	}
 	return s.slot(ctx, id)
