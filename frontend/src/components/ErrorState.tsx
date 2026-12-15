@@ -28,7 +28,7 @@ export function ErrorState({
         className,
       )}
     >
-      <div className="flex size-11 items-center justify-center rounded-md bg-destructive/10 text-destructive">
+      <div className="flex size-11 items-center justify-center rounded-md bg-destructive/10 text-destructive-text">
         <TriangleAlert className="size-5" aria-hidden="true" />
       </div>
       <p className="text-sm font-medium text-foreground">{title}</p>
