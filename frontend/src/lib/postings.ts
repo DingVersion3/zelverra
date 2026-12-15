@@ -35,6 +35,7 @@ export const WORK_MODES: WorkMode[] = [
 export const TIERS: CompanyTier[] = [
   CompanyTier.TierOne,
   CompanyTier.TierBig,
+  CompanyTier.TierNonprofit,
   CompanyTier.TierMidsizeSmall,
   CompanyTier.TierBlocked,
 ];
@@ -61,6 +62,7 @@ const WORK_MODE_LABELS: Partial<Record<WorkMode, string>> = {
 const TIER_LABELS: Partial<Record<CompanyTier, string>> = {
   [CompanyTier.TierOne]: "Tier 1",
   [CompanyTier.TierBig]: "Big",
+  [CompanyTier.TierNonprofit]: "Nonprofit",
   [CompanyTier.TierMidsizeSmall]: "Mid-size and small",
   [CompanyTier.TierBlocked]: "Blocked",
 };

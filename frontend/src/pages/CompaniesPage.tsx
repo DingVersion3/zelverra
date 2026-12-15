@@ -72,7 +72,13 @@ export function CompaniesPage() {
   const tier1InputRef = useRef<HTMLInputElement>(null);
   const blockedInputRef = useRef<HTMLInputElement>(null);
   const bigSwitchRef = useRef<HTMLButtonElement>(null);
+  const nonprofitSwitchRef = useRef<HTMLButtonElement>(null);
   const smallSwitchRef = useRef<HTMLButtonElement>(null);
+  const switchRefs = {
+    big: bigSwitchRef,
+    nonprofit: nonprofitSwitchRef,
+    small: smallSwitchRef,
+  } as const;
   // Where focus goes once a save finishes, if the control that had it was
   // disabled or removed.
   const focusAfterSave = useRef<{ target: HTMLElement | null; always: boolean } | null>(
@@ -125,15 +131,14 @@ export function CompaniesPage() {
     if (!view || saving) return;
     setSwitchError(null);
     focusAfterSave.current = {
-      target: key === "big" ? bigSwitchRef.current : smallSwitchRef.current,
+      target: switchRefs[key].current,
       always: false,
     };
     try {
       await run(key, () =>
         CompanyService.SetCompanySwitches({
           bigCompaniesOn: key === "big" ? on : view.switches.bigCompaniesOn,
-          // Kept as is until the Large nonprofits switch lands (#32).
-          nonprofitsOn: view.switches.nonprofitsOn,
+          nonprofitsOn: key === "nonprofit" ? on : view.switches.nonprofitsOn,
           midsizeSmallOn: key === "small" ? on : view.switches.midsizeSmallOn,
         }),
       );
@@ -218,11 +223,17 @@ export function CompaniesPage() {
           <CompanySizeSwitches
             switches={view.switches}
             bigListSize={view.bigListSize}
+            nonprofitListSize={view.nonprofitListSize}
             busy={busy}
-            saving={saving === "big" || saving === "small" ? saving : null}
+            saving={
+              saving === "big" || saving === "nonprofit" || saving === "small"
+                ? saving
+                : null
+            }
             error={switchError}
             onChange={(key, on) => void handleSwitch(key, on)}
             bigRef={bigSwitchRef}
+            nonprofitRef={nonprofitSwitchRef}
             smallRef={smallSwitchRef}
           />
 
