@@ -126,14 +126,20 @@ func TestShortlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !p.CanShortlist {
+		t.Error("a found posting can be shortlisted")
+	}
 	p, err = e.postings.Shortlist(ctx, p.ID)
-	if err != nil || p.Status != StatusShortlisted {
+	if err != nil || p.Status != StatusShortlisted || p.CanShortlist {
 		t.Fatalf("shortlist = %+v %v", p, err)
 	}
 	if p, err = e.postings.Shortlist(ctx, p.ID); err != nil || p.Status != StatusShortlisted {
 		t.Errorf("shortlisting twice should be a no-op: %+v %v", p, err)
 	}
 	e.postings.store.SetStatus(ctx, p.ID, string(StatusApplied))
+	if d, _ := e.postings.GetPosting(ctx, p.ID); d.Summary.CanShortlist {
+		t.Error("an applied posting cannot be shortlisted")
+	}
 	if _, err := e.postings.Shortlist(ctx, p.ID); err == nil || !strings.Contains(err.Error(), "already applied") {
 		t.Errorf("err = %v", err)
 	}

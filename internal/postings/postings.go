@@ -142,6 +142,7 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 	if p.Partial {
 		return sighting(ctx, q, sourceID, p.Key, now)
 	}
+	p.Title, p.Company = strings.TrimSpace(p.Title), strings.TrimSpace(p.Company)
 	hash := ContentHash(p)
 	locs, modes, err := encodeLists(p)
 	if err != nil {

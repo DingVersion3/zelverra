@@ -161,6 +161,12 @@ export interface PostingSummary {
     "closed": boolean;
     "sourceName": string;
     "url": string;
+
+    /**
+     * CanShortlist is true when Shortlist would move this posting to
+     * shortlisted, so the screen offers the action only then.
+     */
+    "canShortlist": boolean;
 }
 
 /**

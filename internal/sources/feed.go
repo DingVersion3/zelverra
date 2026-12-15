@@ -69,7 +69,20 @@ func (f *Feed) Fetch(ctx context.Context, cfg Config, _ Credentials) (Result, er
 		if id == "" || it.title == "" {
 			continue
 		}
-		company := firstNonEmpty(cfg["company"], it.author, feedTitle, hostOf(cfg["url"]))
+		title := strings.TrimSpace(HTMLToText(it.title))
+		company := firstNonEmpty(cfg["company"], it.author)
+		if company == "" {
+			// Feeds that list many companies, like We Work Remotely, put the
+			// company first: "Acme: Night Stocker".
+			if co, rest, ok := strings.Cut(title, ": "); ok && len(co) <= 60 && rest != "" {
+				company, title = strings.TrimSpace(co), strings.TrimSpace(rest)
+			}
+		}
+		if company == "" {
+			// "Springfield Jobs: openings near you" -> "Springfield Jobs"
+			name, _, _ := strings.Cut(feedTitle, ":")
+			company = firstNonEmpty(name, hostOf(cfg["url"]))
+		}
 		desc := it.text
 		if it.html {
 			desc = HTMLToText(desc)
@@ -77,7 +90,7 @@ func (f *Feed) Fetch(ctx context.Context, cfg Config, _ Credentials) (Result, er
 		res.Postings = append(res.Postings, Posting{
 			Key:         fmt.Sprintf("%s:%s:%s", KindFeed, ns, id),
 			Company:     company,
-			Title:       strings.TrimSpace(HTMLToText(it.title)),
+			Title:       title,
 			WorkModes:   inferWorkModes(it.title),
 			URL:         it.link,
 			ApplyURL:    it.link,
