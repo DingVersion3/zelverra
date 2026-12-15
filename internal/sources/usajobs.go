@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -157,8 +156,7 @@ func (u *USAJobs) posting(it usajobsItem) Posting {
 	salary := ""
 	if len(d.PositionRemuneration) > 0 {
 		r := d.PositionRemuneration[0]
-		lo, _ := strconv.ParseFloat(r.MinimumRange, 64)
-		hi, _ := strconv.ParseFloat(r.MaximumRange, 64)
+		lo, hi := parseAmount(r.MinimumRange), parseAmount(r.MaximumRange)
 		if hi > 0 {
 			salary = formatRange("USD", lo, hi, r.RateIntervalCode)
 		}

@@ -86,6 +86,9 @@ func main() {
 		MinWidth:  1024,
 		MinHeight: 700,
 		URL:       "/",
+		// The webview's own menu offers "Open link in new window", which
+		// would load untrusted job pages inside the app.
+		DefaultContextMenuDisabled: true,
 	})
 
 	// Check sources in the background until the app quits.

@@ -71,9 +71,12 @@ func (s *Store) List(ctx context.Context, q Query) ([]Row, int, error) {
 			args = append(args, v)
 		}
 	}
-	if s := strings.TrimSpace(q.Search); s != "" {
+	// SQLite's LIKE stops reading a pattern at a NUL, so drop them.
+	if s := strings.TrimSpace(strings.ReplaceAll(q.Search, "\x00", "")); s != "" {
 		like := "%" + escapeLike(strings.ToLower(s)) + "%"
-		where = append(where, `(lower(p.title) LIKE ? ESCAPE '\' OR lower(p.company) LIKE ? ESCAPE '\')`)
+		// zelverra_lower folds all of Unicode the way strings.ToLower does;
+		// SQLite's own lower() only folds ASCII.
+		where = append(where, `(zelverra_lower(p.title) LIKE ? ESCAPE '\' OR zelverra_lower(p.company) LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
 	}
 	cond := strings.Join(where, " AND ")

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
@@ -47,13 +48,25 @@ type IngestResult struct {
 	Reopen  int // closed postings that came back
 }
 
+// normText lower-cases s and collapses whitespace. A NUL counts as
+// whitespace, so text can never contain the NUL that ContentHash puts
+// between fields.
+func normText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(s), "\x00", " ")), " ")
+}
+
+// locEscaper escapes the "|" that ContentHash puts between locations, so
+// ["a|b", "c"] and ["a", "b|c"] hash differently. Ordinary locations are
+// unchanged, so their hashes are too.
+var locEscaper = strings.NewReplacer(`\`, `\\`, "|", `\|`)
+
 // ContentHash identifies a posting's content: company, title, locations and
 // text, with case and whitespace ignored.
 func ContentHash(p sources.Posting) string {
-	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	norm := normText
 	locs := make([]string, len(p.Locations))
 	for i, l := range p.Locations {
-		locs[i] = norm(l)
+		locs[i] = locEscaper.Replace(norm(l))
 	}
 	sort.Strings(locs)
 	h := sha256.New()
@@ -143,6 +156,12 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		return sighting(ctx, q, sourceID, p.Key, now)
 	}
 	p.Title, p.Company = strings.TrimSpace(p.Title), strings.TrimSpace(p.Company)
+	// Links come from third parties: only https links reach the screen.
+	p.URL, p.ApplyURL = sources.SafeLink(p.URL), sources.SafeLink(p.ApplyURL)
+	if p.ApplyURL == "" {
+		p.ApplyURL = p.URL
+	}
+	p.Description = capText(p.Description)
 	hash := ContentHash(p)
 	locs, modes, err := encodeLists(p)
 	if err != nil {
@@ -155,10 +174,16 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		var dupOf sql.NullInt64
+		var demote int64 // a less trusted copy to hide behind this one
 		orig, err := q.FindPostingByHash(ctx, store.FindPostingByHashParams{ContentHash: hash, ExternalKey: p.Key})
-		if err == nil {
+		switch {
+		case err == nil && trust(p.Key) > trust(orig.ExternalKey):
+			// A feed must not be able to hide the company's own posting
+			// behind a copy with its own apply link: the trusted copy wins.
+			demote = orig.ID
+		case err == nil:
 			dupOf = sql.NullInt64{Int64: orig.ID, Valid: true}
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		case !errors.Is(err, sql.ErrNoRows):
 			return changeNone, fmt.Errorf("look up duplicate of %s: %w", p.Key, err)
 		}
 		row, err := q.CreatePosting(ctx, store.CreatePostingParams{
@@ -172,6 +197,11 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		}
 		if err := addVersion(ctx, q, row.ID, VersionFirstSeen, hash, p.Title, p.Description, at); err != nil {
 			return changeNone, err
+		}
+		if demote != 0 {
+			if err := q.MakeDuplicateOf(ctx, store.MakeDuplicateOfParams{OriginalID: sql.NullInt64{Int64: row.ID, Valid: true}, CopyID: demote}); err != nil {
+				return changeNone, fmt.Errorf("hide less trusted copy of %s: %w", p.Key, err)
+			}
 		}
 		if dupOf.Valid {
 			return changeDuplicate, nil
@@ -204,6 +234,36 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		return changeReopened, addVersion(ctx, q, existing.ID, VersionReopened, hash, p.Title, p.Description, at)
 	}
 	return changeNone, nil
+}
+
+// maxDescription caps stored posting text. Real postings are well under
+// this; a source that sends megabytes on every check would otherwise grow
+// the version history without limit.
+const maxDescription = 256 << 10
+
+func capText(s string) string {
+	if len(s) <= maxDescription {
+		return s
+	}
+	cut := maxDescription
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// trust ranks where a posting came from, to decide which of two identical
+// copies is shown: the company's own board (or a link the user pasted), then
+// the government's job site, then feeds.
+func trust(key string) int {
+	kind, _, _ := strings.Cut(key, ":")
+	switch sources.Kind(kind) {
+	case sources.KindGreenhouse, sources.KindLever, sources.KindAshby, sources.KindSmartRecruiters, sources.KindLink:
+		return 3
+	case sources.KindUSAJobs:
+		return 2
+	}
+	return 1
 }
 
 // sighting records that a stored posting is still listed, keeping its

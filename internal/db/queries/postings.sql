@@ -46,3 +46,8 @@ SELECT * FROM posting_versions WHERE posting_id = ? ORDER BY id DESC LIMIT 1;
 
 -- name: ListPostingVersions :many
 SELECT * FROM posting_versions WHERE posting_id = ? ORDER BY id DESC;
+
+-- name: MakeDuplicateOf :exec
+-- Hides a posting, and any copies of it, behind a more trusted copy.
+UPDATE postings SET duplicate_of = sqlc.arg(original_id)
+WHERE id = sqlc.arg(copy_id) OR duplicate_of = sqlc.arg(copy_id);

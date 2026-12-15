@@ -14,14 +14,37 @@ var blockTags = map[string]bool{
 	"hr": true, "pre": true,
 }
 
+// skipTags hold no readable text: scripts, styles, the document title,
+// fallback content (noscript, noembed, noframes, iframe, object), inert
+// templates, form fields and foreign SVG or MathML markup. The tokenizer reads
+// most of them as one raw text token, tags and all, so copying that text out
+// would turn "<noscript><img src=x></noscript>" into "<img src=x>".
+var skipTags = map[string]bool{
+	"script": true, "style": true, "title": true, "noscript": true,
+	"iframe": true, "noembed": true, "noframes": true, "template": true,
+	"textarea": true, "xmp": true, "object": true, "svg": true, "math": true,
+}
+
+// foreignTags are SVG and MathML roots: unlike HTML elements, "<svg/>" is
+// really empty, so a self-closing one starts nothing to skip.
+var foreignTags = map[string]bool{"svg": true, "math": true}
+
 // HTMLToText turns posting HTML into readable plain text: paragraphs and list
-// items on their own lines, scripts and styles dropped, whitespace tidied.
+// items on their own lines, the contents of skipTags dropped, whitespace
+// tidied.
+//
+// The result is plain text, not HTML, and must never be rendered as HTML. "<"
+// is an ordinary character in it ("pay < $50k"), and entities and text around
+// dropped tags can spell markup: "&lt;b&gt;" and "<<b>script>" both give text
+// that looks like a tag.
 func HTMLToText(s string) string {
 	z := html.NewTokenizer(strings.NewReader(s))
 	var b strings.Builder
-	skip := 0 // inside <script> or <style>
+	open := map[string]int{} // open skipTags elements, by tag
+	skip := 0                // total of open
 	for {
-		switch z.Next() {
+		tt := z.Next()
+		switch tt {
 		case html.ErrorToken:
 			return tidy(b.String())
 		case html.TextToken:
@@ -32,8 +55,18 @@ func HTMLToText(s string) string {
 			name, _ := z.TagName()
 			tag := string(name)
 			switch {
-			case tag == "script" || tag == "style":
-				skip++
+			case tag == "plaintext":
+				// <plaintext> has no end tag: everything after it is its
+				// raw content.
+				return tidy(b.String())
+			case skipTags[tag]:
+				// The tokenizer reads a self-closing raw-text tag such as
+				// "<script/>" as a start tag too, so count it.
+				if tt == html.StartTagToken || !foreignTags[tag] {
+					open[tag]++
+					skip++
+				}
+			case skip > 0:
 			case tag == "li":
 				b.WriteString("\n- ")
 			case blockTags[tag]:
@@ -43,10 +76,12 @@ func HTMLToText(s string) string {
 			name, _ := z.TagName()
 			tag := string(name)
 			switch {
-			case tag == "script" || tag == "style":
-				if skip > 0 {
+			case skipTags[tag]:
+				if open[tag] > 0 {
+					open[tag]--
 					skip--
 				}
+			case skip > 0:
 			case tag == "li":
 				// The next <li> starts its own line; a newline here would
 				// put a blank line between items.
