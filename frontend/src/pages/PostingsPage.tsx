@@ -519,7 +519,7 @@ export function PostingsPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead
-                  className="w-[26%]"
+                  className="w-[23%] xl:w-[26%]"
                   aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}
                 >
                   <SortHeaderButton
@@ -530,7 +530,7 @@ export function PostingsPage() {
                   />
                 </TableHead>
                 <TableHead
-                  className="w-[12%]"
+                  className="w-[15%] xl:w-[13%]"
                   aria-sort={ariaSortFor(state, PostingSort.SortByCompany)}
                 >
                   <SortHeaderButton
@@ -540,10 +540,14 @@ export function PostingsPage() {
                     onSort={handleSort}
                   />
                 </TableHead>
-                <TableHead className="w-[12%]">Location &amp; mode</TableHead>
-                <TableHead className="w-[5%]">Salary</TableHead>
+                <TableHead className="w-[15%] whitespace-normal xl:w-[13%]">
+                  Location &amp; mode
+                </TableHead>
+                <TableHead className="hidden xl:table-cell xl:w-[7%]">
+                  Salary
+                </TableHead>
                 <TableHead
-                  className="w-[13%]"
+                  className="w-[16%] xl:w-[12%]"
                   aria-sort={
                     state.sort === PostingSort.SortByFound ||
                     state.sort === PostingSort.SortByPosted
@@ -556,7 +560,7 @@ export function PostingsPage() {
                   <DateSortHeader state={state} onSort={handleSort} />
                 </TableHead>
                 <TableHead
-                  className="w-[32%]"
+                  className="w-[31%] xl:w-[29%]"
                   aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}
                 >
                   <SortHeaderButton
@@ -585,13 +589,13 @@ export function PostingsPage() {
                       {posting.title}
                     </Link>
                   </TableCell>
-                  <TableCell className="truncate text-foreground">
+                  <TableCell className="whitespace-normal break-words text-foreground">
                     {posting.company}
                   </TableCell>
                   <TableCell className="truncate text-muted-foreground">
                     {locationLine(posting.locations, posting.workModes)}
                   </TableCell>
-                  <TableCell className="truncate text-muted-foreground tabular-nums">
+                  <TableCell className="hidden xl:table-cell truncate text-muted-foreground tabular-nums">
                     {posting.salary || "—"}
                   </TableCell>
                   <TableCell className="truncate text-muted-foreground tabular-nums">
