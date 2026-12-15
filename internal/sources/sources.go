@@ -134,6 +134,11 @@ type Registry struct {
 func NewRegistry(c *Client) *Registry {
 	return NewRegistryWith(
 		&Greenhouse{c: c},
+		&Lever{c: c},
+		&Ashby{c: c},
+		&Adzuna{c: c},
+		&USAJobs{c: c},
+		NewFeed(c),
 	)
 }
 
