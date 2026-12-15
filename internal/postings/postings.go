@@ -17,6 +17,7 @@ import (
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/rules"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
@@ -84,13 +85,17 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 	var out IngestResult
 	err := s.inTx(ctx, func(q *store.Queries) error {
 		now := s.now()
+		set, err := rules.Load(ctx, q)
+		if err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for _, p := range res.Postings {
 			if p.Key == "" || seen[p.Key] {
 				continue
 			}
 			seen[p.Key] = true
-			change, err := upsert(ctx, q, sourceID, p, now)
+			change, err := upsert(ctx, q, sourceID, p, now, set)
 			if err != nil {
 				return err
 			}
@@ -128,7 +133,11 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 func (s *Store) Upsert(ctx context.Context, sourceID int64, p sources.Posting) (int64, error) {
 	var id int64
 	err := s.inTx(ctx, func(q *store.Queries) error {
-		if _, err := upsert(ctx, q, sourceID, p, s.now()); err != nil {
+		set, err := rules.Load(ctx, q)
+		if err != nil {
+			return err
+		}
+		if _, err := upsert(ctx, q, sourceID, p, s.now(), set); err != nil {
 			return err
 		}
 		row, err := q.GetPostingByKey(ctx, p.Key)
@@ -151,7 +160,7 @@ const (
 	changeReopened
 )
 
-func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time) (change, error) {
+func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Posting, now time.Time, set rules.Set) (change, error) {
 	if p.Partial {
 		return sighting(ctx, q, sourceID, p.Key, now)
 	}
@@ -198,6 +207,9 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		if err := addVersion(ctx, q, row.ID, VersionFirstSeen, hash, p.Title, p.Description, at); err != nil {
 			return changeNone, err
 		}
+		if err := applyRules(ctx, q, row.ID, row.Status, p, set); err != nil {
+			return changeNone, err
+		}
 		if demote != 0 {
 			if err := q.MakeDuplicateOf(ctx, store.MakeDuplicateOfParams{OriginalID: sql.NullInt64{Int64: row.ID, Valid: true}, CopyID: demote}); err != nil {
 				return changeNone, fmt.Errorf("hide less trusted copy of %s: %w", p.Key, err)
@@ -223,6 +235,9 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		kind, ch := VersionEdited, changeEdited
 		if wasClosed {
 			kind, ch = VersionReopened, changeReopened
+		}
+		if err := applyRules(ctx, q, existing.ID, existing.Status, p, set); err != nil {
+			return changeNone, err
 		}
 		return ch, addVersion(ctx, q, existing.ID, kind, hash, p.Title, p.Description, at)
 	}

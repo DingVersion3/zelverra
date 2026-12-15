@@ -70,6 +70,8 @@ func main() {
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
 			application.NewService(services.NewPostingService(conn, postingStore, registry)),
+			application.NewService(services.NewRulesService(conn, postingStore)),
+			application.NewService(services.NewCompanyService(conn, postingStore)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
