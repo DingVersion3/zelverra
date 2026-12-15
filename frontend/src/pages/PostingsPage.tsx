@@ -19,6 +19,7 @@ import { Events } from "@wailsio/runtime";
 import {
   PostingService,
   SourceService,
+  CompanyTier,
   PostingSort,
   PostingStatus,
   WorkMode,
@@ -28,11 +29,13 @@ import { PostingsNew } from "../../bindings/events";
 import {
   PAGE_SIZE,
   POSTING_STATUSES,
+  TIERS,
   WORK_MODES,
   listStateFromParams,
   locationLine,
   paramsFromListState,
   statusLabel,
+  tierLabel,
   toQuery,
   workModeLabel,
   type ListState,
@@ -44,6 +47,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
+import { HiddenByRulesLine } from "@/components/postings/HiddenByRulesLine";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -69,6 +73,10 @@ type LoadState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready" };
+
+// Table gutters tighten below the xl breakpoint so every column, the full
+// relative date included, fits beside the sidebar at 1024 px.
+const CELL_X = "px-2 xl:px-3";
 
 const sortButtonClass =
   "inline-flex items-center gap-1 rounded-md font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -205,7 +213,7 @@ function PostingsTableSkeleton() {
       className="rounded-lg border border-border"
     >
       <div className="flex items-center gap-4 border-b border-border px-3 py-2.5">
-        {[40, 20, 25, 15, 15].map((width, index) => (
+        {[30, 15, 15, 10, 15, 15].map((width, index) => (
           <div
             key={index}
             className="h-4 animate-pulse rounded-md bg-muted"
@@ -218,9 +226,10 @@ function PostingsTableSkeleton() {
           key={index}
           className="flex items-center gap-4 border-b border-border px-3 py-3 last:border-0"
         >
-          <div className="h-4 w-2/5 animate-pulse rounded-md bg-muted" />
-          <div className="h-4 w-1/5 animate-pulse rounded-md bg-muted" />
-          <div className="h-4 w-1/5 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/3 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/6 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/6 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/12 animate-pulse rounded-md bg-muted" />
           <div className="h-4 w-1/6 animate-pulse rounded-md bg-muted" />
           <div className="h-6 w-20 animate-pulse rounded-md bg-muted" />
         </div>
@@ -241,7 +250,8 @@ export function PostingsPage() {
   const [result, setResult] = useState<{
     postings: PostingSummary[];
     total: number;
-  }>({ postings: [], total: 0 });
+    filteredOut: number;
+  }>({ postings: [], total: 0, filteredOut: 0 });
 
   const query = useMemo(() => toQuery(state), [state]);
 
@@ -276,7 +286,11 @@ export function PostingsPage() {
       if (!silent) setLoadState({ status: "loading" });
       try {
         const page = await PostingService.ListPostings(query);
-        setResult({ postings: page.postings ?? [], total: page.total });
+        setResult({
+          postings: page.postings ?? [],
+          total: page.total,
+          filteredOut: page.filteredOut,
+        });
         setLoadState({ status: "ready" });
       } catch {
         if (silent) {
@@ -354,6 +368,17 @@ export function PostingsPage() {
     applyState({ statuses, page: 1 });
   const setWorkModes = (workModes: WorkMode[]) =>
     applyState({ workModes, page: 1 });
+  const setTiers = (tiers: CompanyTier[]) => applyState({ tiers, page: 1 });
+  const showFilteredOut = () =>
+    applyState((current) =>
+      current.statuses.includes(PostingStatus.StatusFilteredOut)
+        ? current
+        : {
+            ...current,
+            statuses: [...current.statuses, PostingStatus.StatusFilteredOut],
+            page: 1,
+          },
+    );
   const setIncludeClosed = (includeClosed: boolean) =>
     applyState({ includeClosed, page: 1 });
   const setPage = (page: number) => applyState({ page });
@@ -364,6 +389,7 @@ export function PostingsPage() {
       ...current,
       statuses: [],
       workModes: [],
+      tiers: [],
       search: "",
       includeClosed: false,
       page: 1,
@@ -402,13 +428,32 @@ export function PostingsPage() {
     value: mode,
     label: workModeLabel(mode),
   }));
+  // Blocked companies only appear among filtered-out postings, so the Blocked
+  // option is offered only once those are shown (or while it is selected).
+  const showingFilteredOut = state.statuses.includes(PostingStatus.StatusFilteredOut);
+  const tierOptions = TIERS.filter(
+    (tier) =>
+      tier !== CompanyTier.TierBlocked ||
+      showingFilteredOut ||
+      state.tiers.includes(tier),
+  ).map((tier) => ({ value: tier, label: tierLabel(tier) }));
 
   const totalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
   const firstRow = result.total === 0 ? 0 : (state.page - 1) * PAGE_SIZE + 1;
   const lastRow = Math.min(state.page * PAGE_SIZE, result.total);
 
   const hasActiveFilters =
-    state.statuses.length > 0 || state.workModes.length > 0 || state.search !== "";
+    state.statuses.length > 0 ||
+    state.workModes.length > 0 ||
+    state.tiers.length > 0 ||
+    state.search !== "";
+
+  // The rules' hidden count comes from the backend; offer to show the hidden
+  // postings unless the status filter already includes them.
+  const showHiddenLine =
+    loadState.status === "ready" &&
+    result.filteredOut > 0 &&
+    !showingFilteredOut;
 
   return (
     <div className="p-6 md:p-8">
@@ -461,6 +506,12 @@ export function PostingsPage() {
           selected={state.workModes}
           onChange={setWorkModes}
         />
+        <FilterMenu
+          label="Tier"
+          options={tierOptions}
+          selected={state.tiers}
+          onChange={setTiers}
+        />
 
         <div className="flex items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm">
           <Switch
@@ -471,6 +522,10 @@ export function PostingsPage() {
           <span>Show closed</span>
         </div>
       </div>
+
+      {showHiddenLine ? (
+        <HiddenByRulesLine count={result.filteredOut} onShow={showFilteredOut} />
+      ) : null}
 
       {loadState.status === "loading" ? (
         <PostingsTableSkeleton />
@@ -501,6 +556,16 @@ export function PostingsPage() {
               </Button>
             }
           />
+        ) : result.filteredOut > 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="Your rules hide every posting so far."
+            action={
+              <Button variant="outline" onClick={() => navigate("/settings/rules")}>
+                Edit rules
+              </Button>
+            }
+          />
         ) : (
           <EmptyState
             icon={FileText}
@@ -519,7 +584,7 @@ export function PostingsPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead
-                  className="w-[22%] xl:w-[26%]"
+                  className={`${CELL_X} w-[20%] xl:w-[23%]`}
                   aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}
                 >
                   <SortHeaderButton
@@ -530,7 +595,7 @@ export function PostingsPage() {
                   />
                 </TableHead>
                 <TableHead
-                  className="w-[15%] xl:w-[13%]"
+                  className={`${CELL_X} w-[13%] xl:w-[12%]`}
                   aria-sort={ariaSortFor(state, PostingSort.SortByCompany)}
                 >
                   <SortHeaderButton
@@ -540,14 +605,15 @@ export function PostingsPage() {
                     onSort={handleSort}
                   />
                 </TableHead>
-                <TableHead className="w-[15%] whitespace-normal xl:w-[13%]">
+                <TableHead className={`${CELL_X} w-[13%] whitespace-normal xl:w-[12%]`}>
                   Location &amp; mode
                 </TableHead>
-                <TableHead className="hidden xl:table-cell xl:w-[7%]">
+                <TableHead className={`${CELL_X} w-[11%] xl:w-[9%]`}>Tier</TableHead>
+                <TableHead className={`${CELL_X} hidden xl:table-cell xl:w-[8%]`}>
                   Salary
                 </TableHead>
                 <TableHead
-                  className="w-[19%] xl:w-[14%]"
+                  className={`${CELL_X} w-[18%] xl:w-[14%]`}
                   aria-sort={
                     state.sort === PostingSort.SortByFound ||
                     state.sort === PostingSort.SortByPosted
@@ -560,7 +626,7 @@ export function PostingsPage() {
                   <DateSortHeader state={state} onSort={handleSort} />
                 </TableHead>
                 <TableHead
-                  className="w-[29%] xl:w-[27%]"
+                  className={`${CELL_X} w-[25%] xl:w-[22%]`}
                   aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}
                 >
                   <SortHeaderButton
@@ -579,7 +645,7 @@ export function PostingsPage() {
                   onClick={() => openPosting(posting.id)}
                   className="cursor-pointer"
                 >
-                  <TableCell className="whitespace-normal p-3">
+                  <TableCell className={`${CELL_X} whitespace-normal`}>
                     <Link
                       to={`/postings/${posting.id}`}
                       state={{ from: listUrl }}
@@ -588,25 +654,39 @@ export function PostingsPage() {
                     >
                       {posting.title}
                     </Link>
+                    {posting.status === PostingStatus.StatusFilteredOut &&
+                    posting.filterReason ? (
+                      <p className="mt-0.5 break-words text-xs text-muted-foreground">
+                        {posting.filterReason}
+                      </p>
+                    ) : null}
                   </TableCell>
-                  <TableCell className="whitespace-normal break-words text-foreground">
+                  <TableCell className={`${CELL_X} whitespace-normal break-words text-foreground`}>
                     {posting.company}
                   </TableCell>
-                  <TableCell className="truncate text-muted-foreground">
-                    {locationLine(posting.locations, posting.workModes)}
+                  <TableCell className={`${CELL_X} whitespace-normal text-muted-foreground`}>
+                    <span
+                      className="line-clamp-2 break-words"
+                      title={locationLine(posting.locations, posting.workModes)}
+                    >
+                      {locationLine(posting.locations, posting.workModes)}
+                    </span>
                   </TableCell>
-                  <TableCell className="hidden xl:table-cell truncate text-muted-foreground tabular-nums">
+                  <TableCell className={`${CELL_X} whitespace-normal break-words text-muted-foreground`}>
+                    {posting.tier ? tierLabel(posting.tier) : "—"}
+                  </TableCell>
+                  <TableCell className={`${CELL_X} hidden xl:table-cell truncate text-muted-foreground tabular-nums`}>
                     {posting.salary || "—"}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
+                  <TableCell className={`${CELL_X} whitespace-nowrap text-muted-foreground tabular-nums`}>
                     {relativeTime(
                       state.sort === PostingSort.SortByPosted
                         ? posting.postedAt
                         : posting.foundAt,
                     ) ?? "—"}
                   </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
+                  <TableCell className={CELL_X}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <StatusChip status={posting.status} />
                       {posting.canShortlist ? (
                         <Button
