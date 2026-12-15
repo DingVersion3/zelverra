@@ -39,16 +39,16 @@ var UserKinds = []Kind{KindTitleInclude, KindTitleExclude, KindKeywordInclude, K
 type Level string
 
 const (
-	LevelIntern  Level = "intern"
-	LevelEntry   Level = "entry"   // entry-level, junior, graduate
-	LevelMid     Level = "mid"     // mid-level, II
-	LevelSenior  Level = "senior"  // senior, III
-	LevelLead    Level = "lead"    // lead, staff, principal
-	LevelManager Level = "manager" // manager, director, head of, VP
+	LevelIntern   Level = "intern"
+	LevelEntry    Level = "entry"    // entry-level, junior, graduate
+	LevelMid      Level = "mid"      // mid-level, II
+	LevelSenior   Level = "senior"   // senior, III
+	LevelLead     Level = "lead"     // lead, staff, principal
+	LevelDirector Level = "director" // director, head of, VP, chief (not plain "manager": Product Manager is a role)
 )
 
 // Levels lists every level, most junior first.
-var Levels = []Level{LevelIntern, LevelEntry, LevelMid, LevelSenior, LevelLead, LevelManager}
+var Levels = []Level{LevelIntern, LevelEntry, LevelMid, LevelSenior, LevelLead, LevelDirector}
 
 // Tier is a company's tier for a posting.
 type Tier string

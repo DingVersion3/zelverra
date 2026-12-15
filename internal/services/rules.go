@@ -44,12 +44,12 @@ const (
 type SeniorityLevel string
 
 const (
-	LevelIntern  SeniorityLevel = "intern"
-	LevelEntry   SeniorityLevel = "entry"   // entry-level, junior, graduate
-	LevelMid     SeniorityLevel = "mid"     // mid-level, II
-	LevelSenior  SeniorityLevel = "senior"  // senior, III
-	LevelLead    SeniorityLevel = "lead"    // lead, staff, principal
-	LevelManager SeniorityLevel = "manager" // manager, director, head of, VP
+	LevelIntern   SeniorityLevel = "intern"
+	LevelEntry    SeniorityLevel = "entry"    // entry-level, junior, graduate
+	LevelMid      SeniorityLevel = "mid"      // mid-level, II
+	LevelSenior   SeniorityLevel = "senior"   // senior, III
+	LevelLead     SeniorityLevel = "lead"     // lead, staff, principal
+	LevelDirector SeniorityLevel = "director" // director, head of, VP, chief
 )
 
 // CompanyTier is a posting's company tier.
@@ -352,5 +352,5 @@ func filterReason(code, detail, company string) string {
 
 var levelWords = map[rules.Level]string{
 	rules.LevelIntern: "intern", rules.LevelEntry: "entry level", rules.LevelMid: "mid level",
-	rules.LevelSenior: "senior", rules.LevelLead: "lead or staff", rules.LevelManager: "manager or above",
+	rules.LevelSenior: "senior", rules.LevelLead: "lead or staff", rules.LevelDirector: "director or above",
 }

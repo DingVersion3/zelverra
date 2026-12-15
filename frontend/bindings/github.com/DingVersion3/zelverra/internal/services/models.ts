@@ -463,9 +463,9 @@ export enum SeniorityLevel {
     LevelLead = "lead",
 
     /**
-     * manager, director, head of, VP
+     * director, head of, VP, chief
      */
-    LevelManager = "manager",
+    LevelDirector = "director",
 };
 
 /**
