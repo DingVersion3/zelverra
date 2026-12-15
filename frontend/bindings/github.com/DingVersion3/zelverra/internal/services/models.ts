@@ -282,7 +282,7 @@ export enum SourceKind {
     SourceKindGreenhouse = "greenhouse",
     SourceKindLever = "lever",
     SourceKindAshby = "ashby",
-    SourceKindAdzuna = "adzuna",
+    SourceKindSmartRecruiters = "smartrecruiters",
     SourceKindUSAJobs = "usajobs",
     SourceKindFeed = "feed",
 };

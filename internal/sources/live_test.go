@@ -5,8 +5,7 @@
 //
 //	go test -tags live -run Live -v ./internal/sources/
 //
-// Adzuna and USAJOBS need keys, read from the environment and skipped when
-// unset: ZELVERRA_ADZUNA_APP_ID, ZELVERRA_ADZUNA_APP_KEY,
+// USAJOBS needs a key, read from the environment and skipped when unset:
 // ZELVERRA_USAJOBS_KEY, ZELVERRA_USAJOBS_EMAIL.
 package sources
 
@@ -48,18 +47,17 @@ func TestLiveAshby(t *testing.T) {
 	checkLive(t, res)
 }
 
-func TestLiveAdzuna(t *testing.T) {
-	id, key := os.Getenv("ZELVERRA_ADZUNA_APP_ID"), os.Getenv("ZELVERRA_ADZUNA_APP_KEY")
-	if id == "" || key == "" {
-		t.Skip("set ZELVERRA_ADZUNA_APP_ID and ZELVERRA_ADZUNA_APP_KEY")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+func TestLiveSmartRecruiters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	res, err := (&Adzuna{c: NewClient()}).Fetch(ctx, Config{"what": "cashier", "country": "us"}, Credentials{"app_id": id, "app_key": key})
+	sr := &SmartRecruiters{c: NewClient()}
+	cfg := Config{"board": "BoschGroup", "company": "Bosch", "country": "us"}
+	res, err := sr.Fetch(ctx, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkLive(t, res)
+	t.Logf("more to read: %v", res.More)
 }
 
 func TestLiveUSAJobs(t *testing.T) {

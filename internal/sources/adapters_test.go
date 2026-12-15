@@ -3,9 +3,11 @@ package sources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,67 +136,6 @@ func TestAshbyFetchOne(t *testing.T) {
 	}
 	if _, err := a.FetchOne(context.Background(), "carehealth", "nope"); err == nil {
 		t.Error("a job not on the board should fail")
-	}
-}
-
-const adzunaPage = `{"count":2,"results":[
- {"id":"501","title":"<strong>Cashier</strong> - Evenings","description":"Run the <strong>till</strong>&hellip;",
-  "created":"2026-12-04T08:00:00Z","redirect_url":"https://www.adzuna.com/details/501",
-  "company":{"display_name":"Bolt Grocers"},"location":{"display_name":"Springfield, Sangamon County"},
-  "salary_min":31000,"salary_max":35000,"salary_is_predicted":"0"},
- {"id":"502","title":"Cashier","description":"Remote-friendly.","created":"2026-12-05T08:00:00Z",
-  "redirect_url":"https://www.adzuna.com/details/502","company":{"display_name":""},"location":{"display_name":"Peoria"},
-  "salary_min":20000,"salary_max":25000,"salary_is_predicted":"1"}
-]}`
-
-func TestAdzunaFetch(t *testing.T) {
-	srv, reqs := serve(t, map[string]string{"/us/search/1": adzunaPage})
-	a := NewAdzunaAt(NewClientWithGap(0), srv.URL+"/")
-	cfg, name, err := a.Validate(Config{"what": "cashier", "where": "Springfield, IL"})
-	if err != nil || name != "Adzuna" || cfg["country"] != "us" {
-		t.Fatalf("validate: %v %q %v", cfg, name, err)
-	}
-	res, err := a.Fetch(context.Background(), cfg, Credentials{"app_id": "made-up-id", "app_key": "made-up-key"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Complete {
-		t.Error("search results are never complete")
-	}
-	if len(*reqs) != 1 {
-		t.Errorf("a short first page should stop paging, made %d requests", len(*reqs))
-	}
-	q := (*reqs)[0].URL.Query()
-	if q.Get("app_id") != "made-up-id" || q.Get("app_key") != "made-up-key" || q.Get("what") != "cashier" ||
-		q.Get("where") != "Springfield, IL" || q.Get("results_per_page") != "50" {
-		t.Errorf("query = %v", q)
-	}
-	p := res.Postings[0]
-	if p.Key != "adzuna:us:501" || p.Title != "Cashier - Evenings" || p.Company != "Bolt Grocers" {
-		t.Errorf("p = %+v", p)
-	}
-	if p.Salary != "$31,000 – $35,000" || p.Description != "Run the till…" {
-		t.Errorf("salary %q description %q", p.Salary, p.Description)
-	}
-	if res.Postings[1].Salary != "" {
-		t.Error("Adzuna's predicted salaries must not be shown as the employer's")
-	}
-	if res.Postings[1].Company != "Unknown company" {
-		t.Errorf("blank company = %q", res.Postings[1].Company)
-	}
-}
-
-func TestAdzunaNeedsKeysAndValidCountry(t *testing.T) {
-	a := &Adzuna{c: NewClientWithGap(0), base: "http://127.0.0.1:1/"}
-	_, err := a.Fetch(context.Background(), Config{"what": "x", "country": "us"}, Credentials{"app_id": "id"})
-	if err == nil || !strings.Contains(err.Error(), "App key") {
-		t.Errorf("err = %v, want a request for the App key", err)
-	}
-	if _, _, err := a.Validate(Config{"what": "x", "country": "zz"}); !errors.Is(err, ErrInvalidConfig) {
-		t.Errorf("bad country err = %v", err)
-	}
-	if _, _, err := a.Validate(Config{"country": "us"}); !errors.Is(err, ErrInvalidConfig) {
-		t.Errorf("missing search err = %v", err)
 	}
 }
 
@@ -353,7 +294,7 @@ func TestFormatRange(t *testing.T) {
 
 func TestBuiltInRegistry(t *testing.T) {
 	r := NewRegistry(NewClient())
-	for _, k := range []Kind{KindGreenhouse, KindLever, KindAshby, KindAdzuna, KindUSAJobs, KindFeed} {
+	for _, k := range []Kind{KindGreenhouse, KindLever, KindAshby, KindSmartRecruiters, KindUSAJobs, KindFeed} {
 		if _, ok := r.Get(k); !ok {
 			t.Errorf("missing adapter %s", k)
 		}
@@ -366,5 +307,166 @@ func TestBuiltInRegistry(t *testing.T) {
 		if info.Layer == LayerAggregator && (info.Multiple || info.SignupURL == "" || len(info.CredentialFields) == 0) {
 			t.Errorf("aggregator %s should be single, keyed and link to signup", info.Kind)
 		}
+	}
+}
+
+// Made-up SmartRecruiters company "BoltGrocers" with three postings across
+// two list pages of the real format.
+func srServer(t *testing.T, pageSize int) (*httptest.Server, *[]*http.Request) {
+	t.Helper()
+	items := []string{
+		`{"id":"101","name":"Stock Clerk","releasedDate":"2026-12-01T10:00:00.000Z","location":{"city":"Springfield","region":"IL","country":"us","remote":false,"hybrid":false,"fullLocation":"Springfield, IL, United States"}}`,
+		`{"id":"102","name":"Cashier","releasedDate":"2026-12-02T10:00:00.000Z","location":{"city":"Peoria","region":"IL","country":"us","remote":false,"hybrid":true,"fullLocation":"Peoria, IL, United States"}}`,
+		`{"id":"103","name":"Gone Already","location":{}}`,
+	}
+	detail := func(item string) string {
+		return `{` + strings.TrimPrefix(strings.TrimSuffix(item, "}"), "{") + `,"company":{"name":"Bolt Grocers Inc"},
+		 "postingUrl":"https://jobs.smartrecruiters.com/BoltGrocers/x","applyUrl":"https://jobs.smartrecruiters.com/BoltGrocers/x?oga=true",
+		 "jobAd":{"sections":{"jobDescription":{"title":"Job Description","text":"<p>Help customers.</p>"},
+		 "companyDescription":{"title":"Company Description","text":"<p>A made-up grocer.</p>"},"qualifications":{"title":"Qualifications","text":""}}}}`
+	}
+	var reqs []*http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqs = append(reqs, r.Clone(context.Background()))
+		switch r.URL.Path {
+		case "/BoltGrocers/postings":
+			off, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			end := min(off+pageSize, len(items))
+			w.Write([]byte(fmt.Sprintf(`{"offset":%d,"limit":%d,"totalFound":%d,"content":[%s]}`, off, pageSize, len(items), strings.Join(items[min(off, end):end], ","))))
+		case "/BoltGrocers/postings/101":
+			w.Write([]byte(detail(items[0])))
+		case "/BoltGrocers/postings/102":
+			w.Write([]byte(detail(items[1])))
+		case "/Nobody/postings":
+			w.Write([]byte(`{"offset":0,"limit":100,"totalFound":0,"content":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &reqs
+}
+
+func TestSmartRecruitersFetch(t *testing.T) {
+	srv, reqs := srServer(t, 100)
+	sr := NewSmartRecruitersAt(NewClientWithGap(0), srv.URL+"/")
+	cfg, name, err := sr.Validate(Config{"company": "Bolt Grocers", "board": "BoltGrocers", "country": "US"})
+	if err != nil || name != "Bolt Grocers" || cfg["country"] != "us" {
+		t.Fatalf("validate %v %q %v", cfg, name, err)
+	}
+	res, err := sr.Fetch(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Complete || res.More || len(res.Postings) != 2 {
+		t.Fatalf("a 404 on details is skipped: %+v", res)
+	}
+	if q := (*reqs)[0].URL.Query(); q.Get("country") != "us" || q.Get("limit") != "100" || q.Has("q") {
+		t.Errorf("list query = %v", q)
+	}
+	clerk, cashier := res.Postings[0], res.Postings[1]
+	if clerk.Key != "smartrecruiters:BoltGrocers:101" || clerk.Company != "Bolt Grocers" || clerk.Title != "Stock Clerk" {
+		t.Errorf("clerk = %+v", clerk)
+	}
+	if strings.Join(clerk.Locations, "|") != "Springfield, IL, United States" || modes(clerk) != "onsite" || modes(cashier) != "hybrid" {
+		t.Errorf("locations %v modes %s / %s", clerk.Locations, modes(clerk), modes(cashier))
+	}
+	want := "Company Description\nA made-up grocer.\n\nJob Description\nHelp customers."
+	if clerk.Description != want {
+		t.Errorf("description = %q\nwant %q", clerk.Description, want)
+	}
+	if clerk.ApplyURL != "https://jobs.smartrecruiters.com/BoltGrocers/x?oga=true" || clerk.PostedAt.IsZero() {
+		t.Errorf("apply %s posted %v", clerk.ApplyURL, clerk.PostedAt)
+	}
+}
+
+func TestSmartRecruitersPagesAndSkipsKnown(t *testing.T) {
+	srv, reqs := srServer(t, 2)
+	sr := NewSmartRecruitersAt(NewClientWithGap(0), srv.URL+"/")
+	cfg := Config{"company": "Bolt Grocers", "board": "BoltGrocers"}
+	known := func(key string) (string, bool) {
+		switch key {
+		case "smartrecruiters:BoltGrocers:101":
+			return "Stock Clerk", true // same title: no details needed
+		case "smartrecruiters:BoltGrocers:102":
+			return "Old Title", true // retitled: fetch again
+		}
+		return "", false
+	}
+	res, err := sr.FetchIncremental(context.Background(), cfg, nil, known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, r := range *reqs {
+		paths = append(paths, r.URL.Path+"?offset="+r.URL.Query().Get("offset"))
+	}
+	want := "/BoltGrocers/postings?offset=0 /BoltGrocers/postings?offset=2 /BoltGrocers/postings/102?offset= /BoltGrocers/postings/103?offset="
+	if strings.Join(paths, " ") != want {
+		t.Errorf("requests = %v", paths)
+	}
+	if len(res.Postings) != 2 || !res.Postings[0].Partial || res.Postings[1].Partial || res.Postings[1].Title != "Cashier" {
+		t.Errorf("postings = %+v", res.Postings)
+	}
+}
+
+func TestSmartRecruitersCapsDetailsAndAsksForMore(t *testing.T) {
+	var items []string
+	for i := range smartRecruitersDetailCap + 5 {
+		items = append(items, fmt.Sprintf(`{"id":"%d","name":"Job %d"}`, i, i))
+	}
+	details := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/Big/postings" {
+			off, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			end := min(off+100, len(items))
+			fmt.Fprintf(w, `{"totalFound":%d,"content":[%s]}`, len(items), strings.Join(items[off:end], ","))
+			return
+		}
+		details++
+		id := strings.TrimPrefix(r.URL.Path, "/Big/postings/")
+		fmt.Fprintf(w, `{"id":%q,"name":"Job %s"}`, id, id)
+	}))
+	defer srv.Close()
+	sr := NewSmartRecruitersAt(NewClientWithGap(0), srv.URL+"/")
+	res, err := sr.Fetch(context.Background(), Config{"company": "Big", "board": "Big"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if details != smartRecruitersDetailCap || len(res.Postings) != smartRecruitersDetailCap || !res.More {
+		t.Errorf("details %d postings %d more %v", details, len(res.Postings), res.More)
+	}
+}
+
+func TestSmartRecruitersEmptyAndKeyword(t *testing.T) {
+	srv, reqs := srServer(t, 100)
+	sr := NewSmartRecruitersAt(NewClientWithGap(0), srv.URL+"/")
+	_, err := sr.Fetch(context.Background(), Config{"company": "Nobody", "board": "Nobody"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "check the ID") {
+		t.Errorf("an empty unfiltered board should look like a typo: %v", err)
+	}
+	res, err := sr.Fetch(context.Background(), Config{"company": "Nobody", "board": "Nobody", "keyword": "clerk"}, nil)
+	if err != nil || res.Complete {
+		t.Errorf("an empty keyword search is fine but never complete: %+v %v", res, err)
+	}
+	res, err = sr.Fetch(context.Background(), Config{"company": "Bolt", "board": "BoltGrocers", "keyword": "clerk"}, nil)
+	if err != nil || res.Complete {
+		t.Errorf("a keyword search must never close postings: %+v %v", res, err)
+	}
+	if q := (*reqs)[len(*reqs)-4].URL.Query(); q.Get("q") != "clerk" {
+		t.Errorf("keyword not sent: %v", q)
+	}
+	if _, _, err := sr.Validate(Config{"company": "Bolt", "board": "BoltGrocers", "country": "usa"}); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("bad country err = %v", err)
+	}
+}
+
+func TestSmartRecruitersLink(t *testing.T) {
+	srv, _ := srServer(t, 100)
+	r := NewRegistryWith(NewSmartRecruitersAt(NewClientWithGap(0), srv.URL+"/"))
+	u, _ := url.Parse("https://jobs.smartrecruiters.com/BoltGrocers/101-stock-clerk?trid=abc")
+	p, err := r.ResolveLink(context.Background(), u)
+	if err != nil || p.Key != "smartrecruiters:BoltGrocers:101" || p.Company != "Bolt Grocers Inc" {
+		t.Fatalf("p = %+v err = %v", p, err)
 	}
 }

@@ -20,7 +20,8 @@ type boardLink struct {
 	job   string
 }
 
-// parseBoardLink recognizes job links on Greenhouse, Lever and Ashby.
+// parseBoardLink recognizes job links on Greenhouse, Lever, Ashby and
+// SmartRecruiters.
 func parseBoardLink(u *url.URL) (boardLink, bool) {
 	host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -34,6 +35,14 @@ func parseBoardLink(u *url.URL) (boardLink, bool) {
 		// /<company>/<id>[/apply]
 		if len(parts) >= 2 {
 			return boardLink{KindLever, parts[0], parts[1]}, true
+		}
+	case "jobs.smartrecruiters.com":
+		// /<company ID>/<id>-<title slug>
+		if len(parts) >= 2 {
+			id, _, _ := strings.Cut(parts[1], "-")
+			if id != "" {
+				return boardLink{KindSmartRecruiters, parts[0], id}, true
+			}
 		}
 	case "jobs.ashbyhq.com":
 		// /<board>/<id>[/application]

@@ -31,6 +31,9 @@ const (
 	// PausedSetting is "true" while the user has paused checking.
 	PausedSetting = "polling.paused"
 
+	// MoreDelay is the wait before the next run when a source said it has
+	// postings left to read.
+	MoreDelay    = 2 * time.Minute
 	firstBackoff = 5 * time.Minute
 	maxBackoff   = 6 * time.Hour
 	tick         = time.Minute
@@ -240,6 +243,9 @@ func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
 
 	failures := int64(0)
 	next := finished.Add(p.interval(ctx))
+	if out.OK && res.More {
+		next = finished.Add(min(MoreDelay, p.interval(ctx)))
+	}
 	if !out.OK {
 		failures = src.ConsecutiveFailures + 1
 		next = finished.Add(Backoff(int(failures)))
@@ -283,6 +289,9 @@ func (p *Poller) fetch(ctx context.Context, src store.Source) (sources.Result, e
 			return sources.Result{}, fmt.Errorf("read %s from the credential store: %w", f.Label, err)
 		}
 		creds[f.Key] = v
+	}
+	if inc, ok := a.(sources.Incremental); ok {
+		return inc.FetchIncremental(ctx, cfg, creds, p.postings.Known(ctx))
 	}
 	return a.Fetch(ctx, cfg, creds)
 }

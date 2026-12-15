@@ -32,7 +32,7 @@ type keyedAdapter struct{ gotKey string }
 
 func (k *keyedAdapter) Info() sources.Info {
 	return sources.Info{
-		Kind: sources.KindAdzuna, Label: "Keyed", Layer: sources.LayerAggregator, SignupURL: "https://example.com/keys",
+		Kind: sources.KindUSAJobs, Label: "Keyed", Layer: sources.LayerAggregator, SignupURL: "https://example.com/keys",
 		ConfigFields:     []sources.Field{{Key: "what", Label: "Search", Required: true}},
 		CredentialFields: []sources.Field{{Key: "api_key", Label: "API key", Required: true}},
 	}
@@ -160,10 +160,10 @@ func TestAddCheckAndListSource(t *testing.T) {
 func TestSingleInstanceSource(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	if _, err := e.sources.AddSource(ctx, SourceKindAdzuna, map[string]string{"what": "cashier"}); err != nil {
+	if _, err := e.sources.AddSource(ctx, SourceKindUSAJobs, map[string]string{"what": "cashier"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.sources.AddSource(ctx, SourceKindAdzuna, map[string]string{"what": "nurse"})
+	_, err := e.sources.AddSource(ctx, SourceKindUSAJobs, map[string]string{"what": "nurse"})
 	if err == nil || !strings.Contains(err.Error(), "already added") {
 		t.Errorf("err = %v, want already added", err)
 	}
@@ -223,7 +223,7 @@ func TestUpdateSource(t *testing.T) {
 func TestCredentialsAreStoredAndNeverReturned(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	src, err := e.sources.AddSource(ctx, SourceKindAdzuna, map[string]string{"what": "cashier"})
+	src, err := e.sources.AddSource(ctx, SourceKindUSAJobs, map[string]string{"what": "cashier"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestRemoveSourceDeletesCredentialsKeepsPostings(t *testing.T) {
 	ctx := context.Background()
 	board := e.addBoard(t)
 	e.sources.CheckSource(ctx, board.ID)
-	keyed, _ := e.sources.AddSource(ctx, SourceKindAdzuna, map[string]string{"what": "cashier"})
+	keyed, _ := e.sources.AddSource(ctx, SourceKindUSAJobs, map[string]string{"what": "cashier"})
 	e.sources.SetSourceCredentials(ctx, keyed.ID, map[string]string{"api_key": "made-up-key"})
 
 	if err := e.sources.RemoveSource(ctx, keyed.ID); err != nil {
