@@ -7,6 +7,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/paths"
@@ -72,6 +73,13 @@ func main() {
 		log.Printf("moved the private part of %d feed addresses to the credential store", n)
 	}
 
+	// TODO(phase 3): pass the real adapters (ai.NewProvider with
+	// ai.NewHTTPClient) as the factory, the check set as the checker, and
+	// extraction's waiting count as routerService.Waiting. Until then no
+	// slot can pass the check set, so the router uses none.
+	aiRouter := ai.NewRouter(conn, secretStore, nil)
+	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, nil)
+
 	app := application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
@@ -79,7 +87,7 @@ func main() {
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
 			application.NewService(services.NewPostingService(conn, postingStore, registry)),
-			application.NewService(services.NewRouterService(conn, secretStore, emit)),
+			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 		},
