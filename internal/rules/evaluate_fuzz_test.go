@@ -92,7 +92,7 @@ func FuzzEvaluate(f *testing.F) {
 		}
 		s.Settings = Settings{Levels: fuzzLevels(levels), WorkModes: fuzzModes(smodes)}
 		s.Companies = Companies{Tier1: map[string]bool{}, Blocked: map[string]bool{},
-			BigOn: flags&1 != 0, SmallOn: flags&2 != 0}
+			BigOn: flags&1 != 0, SmallOn: flags&2 != 0, NonprofitOn: flags&16 != 0}
 		norm := NormalizeCompany(company)
 		if flags&4 != 0 {
 			s.Companies.Tier1[norm] = true
@@ -136,21 +136,23 @@ func FuzzEvaluate(f *testing.F) {
 		switch {
 		case v.Tier == TierBig && !s.Companies.BigOn:
 			wantTierCode = CodeTierBig
+		case v.Tier == TierNonprofit && !s.Companies.NonprofitOn:
+			wantTierCode = CodeTierNonprofit
 		case v.Tier == TierMidsizeSmall && !s.Companies.SmallOn:
 			wantTierCode = CodeTierSmall
 		}
 		gotTierCode := CodeNone
-		if v.Code == CodeTierBig || v.Code == CodeTierSmall {
+		if v.Code == CodeTierBig || v.Code == CodeTierNonprofit || v.Code == CodeTierSmall {
 			gotTierCode = v.Code
 		}
 		if gotTierCode != wantTierCode {
-			t.Fatalf("tier %q with switches big=%v small=%v got code %q, want %q",
-				v.Tier, s.Companies.BigOn, s.Companies.SmallOn, v.Code, wantTierCode)
+			t.Fatalf("tier %q with switches big=%v nonprofit=%v small=%v got code %q, want %q",
+				v.Tier, s.Companies.BigOn, s.Companies.NonprofitOn, s.Companies.SmallOn, v.Code, wantTierCode)
 		}
 		if v.Tier == TierOne || v.Tier == TierBlocked {
-			for sw := 0; sw < 4; sw++ {
+			for sw := 0; sw < 8; sw++ {
 				o := s
-				o.Companies.BigOn, o.Companies.SmallOn = sw&1 != 0, sw&2 != 0
+				o.Companies.BigOn, o.Companies.SmallOn, o.Companies.NonprofitOn = sw&1 != 0, sw&2 != 0, sw&4 != 0
 				if ov := Evaluate(p, o); ov != v {
 					t.Fatalf("tier %q verdict changed with switches %d: %+v vs %+v", v.Tier, sw, v, ov)
 				}

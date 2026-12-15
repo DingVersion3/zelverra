@@ -45,8 +45,9 @@ export function SearchCompanies(query: string): $CancellablePromise<$models.Comp
 }
 
 /**
- * SetCompanySwitches turns big companies, or mid-size and small ones, on
- * or off. Tier 1 companies always pass; blocked ones never do.
+ * SetCompanySwitches turns big companies, large nonprofits, or mid-size
+ * and small companies on or off. Tier 1 companies always pass; blocked
+ * ones never do.
  */
 export function SetCompanySwitches(sw: $models.CompanySwitches): $CancellablePromise<$models.CompaniesView> {
     return $Call.ByID(3623665057, sw);

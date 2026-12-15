@@ -58,6 +58,7 @@ type CompanyTier string
 const (
 	TierOne          CompanyTier = "tier1"
 	TierBig          CompanyTier = "big"
+	TierNonprofit    CompanyTier = "nonprofit"
 	TierMidsizeSmall CompanyTier = "midsize_small"
 	TierBlocked      CompanyTier = "blocked"
 )
@@ -77,7 +78,7 @@ func filterSettings(code string) FilterSettings {
 	switch rules.Code(code) {
 	case "":
 		return FilterSettingsNone
-	case rules.CodeBlocked, rules.CodeTierBig, rules.CodeTierSmall:
+	case rules.CodeBlocked, rules.CodeTierBig, rules.CodeTierNonprofit, rules.CodeTierSmall:
 		return FilterSettingsCompanies
 	default:
 		return FilterSettingsRules
@@ -291,7 +292,7 @@ func summarize(c postings.FilterCounts) FilterSummary {
 	b := c.ByCode
 	return FilterSummary{
 		Shown: c.Shown, FilteredOut: c.FilteredOut,
-		ByCompany:      b[rules.CodeBlocked] + b[rules.CodeTierBig] + b[rules.CodeTierSmall],
+		ByCompany:      b[rules.CodeBlocked] + b[rules.CodeTierBig] + b[rules.CodeTierNonprofit] + b[rules.CodeTierSmall],
 		ByTitle:        b[rules.CodeTitleExclude] + b[rules.CodeTitleInclude],
 		BySeniority:    b[rules.CodeSeniority],
 		ByWhere:        b[rules.CodeWhere],
@@ -361,6 +362,8 @@ func filterReason(code, detail, company string) string {
 		return company + " is on your blocklist"
 	case rules.CodeTierBig:
 		return "Big companies are switched off"
+	case rules.CodeTierNonprofit:
+		return "Large nonprofits are switched off"
 	case rules.CodeTierSmall:
 		return "Mid-size and small companies are switched off"
 	case rules.CodeTitleExclude:

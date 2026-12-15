@@ -34,9 +34,12 @@ type CompanyInput struct {
 	List CompanyList `json:"list"`
 }
 
-// CompanySwitches are the two tier switches.
+// CompanySwitches are the tier switches.
 type CompanySwitches struct {
 	BigCompaniesOn bool `json:"bigCompaniesOn"`
+	// NonprofitsOn shows postings from employers on the large-nonprofit
+	// list.
+	NonprofitsOn   bool `json:"nonprofitsOn"`
 	MidsizeSmallOn bool `json:"midsizeSmallOn"`
 }
 
@@ -46,8 +49,11 @@ type CompaniesView struct {
 	Blocked  []Company       `json:"blocked"`
 	Switches CompanySwitches `json:"switches"`
 	// BigListSize is how many companies the built-in big-company list holds.
-	BigListSize int           `json:"bigListSize"`
-	Summary     FilterSummary `json:"summary"`
+	BigListSize int `json:"bigListSize"`
+	// NonprofitListSize is how many employers the built-in large-nonprofit
+	// list holds.
+	NonprofitListSize int           `json:"nonprofitListSize"`
+	Summary           FilterSummary `json:"summary"`
 }
 
 // CompanyMatch is a company name seen in postings, for picking companies.
@@ -119,10 +125,11 @@ func (s *CompanyService) RemoveCompany(ctx context.Context, id int64) (Companies
 	return s.refilter(ctx)
 }
 
-// SetCompanySwitches turns big companies, or mid-size and small ones, on
-// or off. Tier 1 companies always pass; blocked ones never do.
+// SetCompanySwitches turns big companies, large nonprofits, or mid-size
+// and small companies on or off. Tier 1 companies always pass; blocked
+// ones never do.
 func (s *CompanyService) SetCompanySwitches(ctx context.Context, sw CompanySwitches) (CompaniesView, error) {
-	if err := rules.SaveSwitches(ctx, s.q, sw.BigCompaniesOn, sw.MidsizeSmallOn); err != nil {
+	if err := rules.SaveSwitches(ctx, s.q, sw.BigCompaniesOn, sw.NonprofitsOn, sw.MidsizeSmallOn); err != nil {
 		return CompaniesView{}, err
 	}
 	return s.refilter(ctx)
@@ -168,8 +175,9 @@ func (s *CompanyService) view(ctx context.Context, c postings.FilterCounts) (Com
 		return CompaniesView{}, err
 	}
 	v := CompaniesView{
-		Tier1: []Company{}, Blocked: []Company{}, BigListSize: rules.BigListSize(), Summary: summarize(c),
-		Switches: CompanySwitches{BigCompaniesOn: sw.BigOn, MidsizeSmallOn: sw.SmallOn},
+		Tier1: []Company{}, Blocked: []Company{}, BigListSize: rules.BigListSize(),
+		NonprofitListSize: rules.NonprofitListSize(), Summary: summarize(c),
+		Switches: CompanySwitches{BigCompaniesOn: sw.BigOn, NonprofitsOn: sw.NonprofitOn, MidsizeSmallOn: sw.SmallOn},
 	}
 	for _, r := range rows {
 		co := Company{ID: r.ID, Name: r.Name, List: CompanyList(r.List)}

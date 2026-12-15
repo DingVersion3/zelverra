@@ -114,7 +114,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Hidden by rules:** postings the user's rules filter out are hidden by default.
   - When the rules hide any, a quiet line above the table says how many, with a "Show them" action that filters by the Filtered out status.
   - A filtered-out row shows the backend's plain-words reason, for example "The title contains "senior"".
-  - The tier column shows Tier 1, Big or Mid-size and small as a neutral label, not a status colour. A blocked company only appears when filtered-out postings are shown.
+  - The tier column shows Tier 1, Big, Nonprofit or Mid-size and small as a neutral label, not a status colour. A blocked company only appears when filtered-out postings are shown.
 - **States:** a posting that has left its board is hidden unless the user turns on "Show closed". New postings found in the background appear as a quiet toast with a Refresh action; the list never reorders under the user.
 
 ### Posting detail
@@ -166,11 +166,11 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Companies
 
-- **Shows:** the Tier 1 list, the big-companies switch, the mid-size and small switch, and the blocklist.
-  - The big-companies switch names the size of Zelverra's built-in list of large employers.
+- **Shows:** the Tier 1 list, the size switches (big companies, large nonprofits, mid-size and small), and the blocklist.
+  - The big-companies switch names the size of Zelverra's built-in list of large employers; the large-nonprofits switch names the size of its list of large nonprofit employers, such as health systems and charities.
   - The same summary as Rules: how many postings show and how many are hidden by company choices.
 - **Actions:**
-  - Add or remove Tier 1 and blocked companies, and flip either switch.
+  - Add or remove Tier 1 and blocked companies, and flip any switch.
   - When adding, suggest company names already seen in postings as the user types. Each suggestion shows how many postings it has and its current tier. Free text is allowed.
   - Adding a company that is on the other list moves it there, and the toast says so.
   - Removing a company uses the confirm dialog.

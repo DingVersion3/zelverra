@@ -13,6 +13,12 @@ export interface CompaniesView {
      * BigListSize is how many companies the built-in big-company list holds.
      */
     "bigListSize": number;
+
+    /**
+     * NonprofitListSize is how many employers the built-in large-nonprofit
+     * list holds.
+     */
+    "nonprofitListSize": number;
     "summary": FilterSummary;
 }
 
@@ -61,10 +67,16 @@ export interface CompanyMatch {
 }
 
 /**
- * CompanySwitches are the two tier switches.
+ * CompanySwitches are the tier switches.
  */
 export interface CompanySwitches {
     "bigCompaniesOn": boolean;
+
+    /**
+     * NonprofitsOn shows postings from employers on the large-nonprofit
+     * list.
+     */
+    "nonprofitsOn": boolean;
     "midsizeSmallOn": boolean;
 }
 
@@ -79,6 +91,7 @@ export enum CompanyTier {
 
     TierOne = "tier1",
     TierBig = "big",
+    TierNonprofit = "nonprofit",
     TierMidsizeSmall = "midsize_small",
     TierBlocked = "blocked",
 };

@@ -56,6 +56,7 @@ type Tier string
 const (
 	TierOne          Tier = "tier1"
 	TierBig          Tier = "big"
+	TierNonprofit    Tier = "nonprofit"
 	TierMidsizeSmall Tier = "midsize_small"
 	TierBlocked      Tier = "blocked"
 )
@@ -67,6 +68,7 @@ const (
 	CodeNone           Code = ""
 	CodeBlocked        Code = "blocked"         // the company is on the blocklist
 	CodeTierBig        Code = "tier_big"        // big companies are switched off
+	CodeTierNonprofit  Code = "tier_nonprofit"  // large nonprofits are switched off
 	CodeTierSmall      Code = "tier_small"      // mid-size and small companies are switched off
 	CodeTitleExclude   Code = "title_exclude"   // the title has an excluded word (RuleID, Detail = the word)
 	CodeTitleInclude   Code = "title_include"   // the title has none of the wanted words
@@ -92,9 +94,9 @@ type Settings struct {
 
 // Companies are the user's company choices.
 type Companies struct {
-	Tier1          map[string]bool // normalized names
-	Blocked        map[string]bool // normalized names
-	BigOn, SmallOn bool
+	Tier1                       map[string]bool // normalized names
+	Blocked                     map[string]bool // normalized names
+	BigOn, NonprofitOn, SmallOn bool
 }
 
 // Set is everything Evaluate needs.
@@ -134,6 +136,8 @@ func TierOf(company string, c Companies) Tier {
 		return TierOne
 	case IsBig(n):
 		return TierBig
+	case IsNonprofit(n):
+		return TierNonprofit
 	}
 	return TierMidsizeSmall
 }
@@ -151,6 +155,8 @@ func Evaluate(p Posting, s Set) Verdict {
 		return fail(CodeBlocked, 0, "")
 	case v.Tier == TierBig && !s.Companies.BigOn:
 		return fail(CodeTierBig, 0, "")
+	case v.Tier == TierNonprofit && !s.Companies.NonprofitOn:
+		return fail(CodeTierNonprofit, 0, "")
 	case v.Tier == TierMidsizeSmall && !s.Companies.SmallOn:
 		return fail(CodeTierSmall, 0, "")
 	}
@@ -230,11 +236,12 @@ func NormValue(s string) string { return strings.Join(strings.Fields(strings.ToL
 
 // Settings keys in the settings table.
 const (
-	keyLevels    = "rules.levels"
-	keyMaxYears  = "rules.max_years_required"
-	keyWorkModes = "rules.work_modes"
-	keyBigOn     = "companies.big_on"
-	keySmallOn   = "companies.midsize_small_on"
+	keyLevels      = "rules.levels"
+	keyMaxYears    = "rules.max_years_required"
+	keyWorkModes   = "rules.work_modes"
+	keyBigOn       = "companies.big_on"
+	keyNonprofitOn = "companies.nonprofit_on"
+	keySmallOn     = "companies.midsize_small_on"
 )
 
 // Load reads the user's whole rule set.
@@ -297,10 +304,10 @@ func SaveSettings(ctx context.Context, q *store.Queries, s Settings) error {
 	return nil
 }
 
-// LoadCompanies reads the user's company choices. Both tier switches are on
-// until the user turns one off.
+// LoadCompanies reads the user's company choices. Every tier switch is on
+// until the user turns it off.
 func LoadCompanies(ctx context.Context, q *store.Queries) (Companies, error) {
-	c := Companies{Tier1: map[string]bool{}, Blocked: map[string]bool{}, BigOn: true, SmallOn: true}
+	c := Companies{Tier1: map[string]bool{}, Blocked: map[string]bool{}, BigOn: true, NonprofitOn: true, SmallOn: true}
 	rows, err := q.ListCompanies(ctx)
 	if err != nil {
 		return c, fmt.Errorf("read companies: %w", err)
@@ -312,7 +319,7 @@ func LoadCompanies(ctx context.Context, q *store.Queries) (Companies, error) {
 			c.Tier1[r.NormName] = true
 		}
 	}
-	for key, dst := range map[string]*bool{keyBigOn: &c.BigOn, keySmallOn: &c.SmallOn} {
+	for key, dst := range map[string]*bool{keyBigOn: &c.BigOn, keyNonprofitOn: &c.NonprofitOn, keySmallOn: &c.SmallOn} {
 		v, ok, err := getSetting(ctx, q, key)
 		if err != nil {
 			return c, err
@@ -324,9 +331,9 @@ func LoadCompanies(ctx context.Context, q *store.Queries) (Companies, error) {
 	return c, nil
 }
 
-// SaveSwitches stores the two tier switches.
-func SaveSwitches(ctx context.Context, q *store.Queries, bigOn, smallOn bool) error {
-	for key, on := range map[string]bool{keyBigOn: bigOn, keySmallOn: smallOn} {
+// SaveSwitches stores the tier switches.
+func SaveSwitches(ctx context.Context, q *store.Queries, bigOn, nonprofitOn, smallOn bool) error {
+	for key, on := range map[string]bool{keyBigOn: bigOn, keyNonprofitOn: nonprofitOn, keySmallOn: smallOn} {
 		if err := q.UpsertSetting(ctx, store.UpsertSettingParams{Key: key, Value: strconv.FormatBool(on)}); err != nil {
 			return fmt.Errorf("save setting %s: %w", key, err)
 		}
