@@ -405,7 +405,8 @@ export enum RuleKind {
  */
 export interface RuleSettings {
     /**
-     * Levels are the accepted seniority levels; empty accepts every level.
+     * Levels are the accepted seniority levels; empty or all of them
+     * accepts every level. They are stored as ticked.
      * A title that names no level always passes.
      */
     "levels": SeniorityLevel[] | null;
@@ -417,7 +418,8 @@ export interface RuleSettings {
     "maxYearsRequired": number | null;
 
     /**
-     * WorkModes are the accepted work modes; empty accepts every mode.
+     * WorkModes are the accepted work modes; empty or all three accepts
+     * every mode. They are stored as ticked.
      */
     "workModes": WorkMode[] | null;
 }
