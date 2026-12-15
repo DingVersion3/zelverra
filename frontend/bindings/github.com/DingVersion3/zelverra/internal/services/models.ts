@@ -516,6 +516,13 @@ export interface Source {
     "config": { [_ in string]?: string } | null;
 
     /**
+     * PrivateParts lists the config fields whose private part (a token
+     * after "?" in a private feed's address) is saved in the credential
+     * store. Config shows those addresses without it.
+     */
+    "privateParts": string[] | null;
+
+    /**
      * NeedsCredentials is true when the type has required credentials;
      * HasCredentials is true when all of them are saved.
      */
