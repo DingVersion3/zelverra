@@ -5,7 +5,7 @@ import {
   PostingService,
   type PostingSummary,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
-import { cleanError } from "@/lib/postings";
+import { cleanError } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

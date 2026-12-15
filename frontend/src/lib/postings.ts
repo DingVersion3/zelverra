@@ -79,7 +79,7 @@ export function versionKindLabel(kind: VersionKind): string {
 const STATUS_CHIP_CLASSES: Partial<Record<PostingStatus, string>> = {
   [PostingStatus.StatusFound]: "bg-zinc-500/10 text-zinc-600 dark:text-zinc-300",
   [PostingStatus.StatusFilteredOut]:
-    "bg-zinc-500/10 text-zinc-500 dark:text-zinc-400",
+    "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400",
   [PostingStatus.StatusNeedsYourCall]:
     "bg-amber-500/10 text-amber-700 dark:text-amber-300",
   [PostingStatus.StatusShortlisted]:
@@ -94,7 +94,7 @@ const STATUS_CHIP_CLASSES: Partial<Record<PostingStatus, string>> = {
   [PostingStatus.StatusOffer]:
     "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
   [PostingStatus.StatusNoResponse]:
-    "bg-zinc-500/10 text-zinc-500 dark:text-zinc-400",
+    "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400",
 };
 
 /** Tailwind classes that tint a status chip. */
@@ -195,19 +195,6 @@ export function toQuery(state: ListState): PostingQuery {
     limit: PAGE_SIZE,
     offset: (state.page - 1) * PAGE_SIZE,
   };
-}
-
-/**
- * The backend wraps validation errors with "invalid source settings:", which
- * the pasted-link path also reuses. Strip that prefix for inline display.
- */
-export function cleanError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const prefix = "invalid source settings:";
-  if (message.toLowerCase().startsWith(prefix)) {
-    return message.slice(prefix.length).trim();
-  }
-  return message;
 }
 
 /** Format an RFC 3339 timestamp as a short absolute date and time. */

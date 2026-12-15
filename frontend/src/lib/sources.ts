@@ -42,20 +42,6 @@ export function typeIndex(
   return map;
 }
 
-/**
- * The backend prefixes validation errors with "invalid source settings:".
- * Show the sentence it wraps, falling back to the full message otherwise.
- */
-export function cleanError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const prefix = "invalid source settings:";
-  const lower = message.toLowerCase();
-  if (lower.startsWith(prefix)) {
-    return message.slice(prefix.length).trim();
-  }
-  return message;
-}
-
 const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 /** A compact relative time ("2 minutes ago") from an RFC 3339 timestamp. */

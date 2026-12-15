@@ -6,7 +6,7 @@ import {
   type Source,
   type SourceField,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
-import { cleanError } from "@/lib/sources";
+import { cleanError } from "@/lib/errors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
