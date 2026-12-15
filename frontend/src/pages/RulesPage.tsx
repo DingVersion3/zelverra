@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   RuleKind,
@@ -26,12 +26,39 @@ import {
   rulesOfKind,
   ruleError,
   workModeName,
+  type RulesRequest,
 } from "@/lib/rules";
 
 type LoadState = "loading" | "error" | "ready";
 
 /** Which settings control is saving, or whose save failed. */
 type SettingsField = "levels" | "modes" | "years";
+
+/** One settings change the user made, waiting in the save queue. */
+type SettingsChange =
+  | { field: "levels"; value: SeniorityLevel; on: boolean }
+  | { field: "modes"; value: WorkMode; on: boolean }
+  | { field: "years"; years: number | null };
+
+function toggled<T extends string>(list: readonly T[] | null, value: T, on: boolean): T[] {
+  const rest = (list ?? []).filter((item) => item !== value);
+  return on ? [...rest, value] : rest;
+}
+
+/** The settings with one change made to them. */
+function applyChange(settings: RuleSettings, change: SettingsChange): RuleSettings {
+  switch (change.field) {
+    case "levels":
+      return { ...settings, levels: toggled(settings.levels, change.value, change.on) };
+    case "modes":
+      return {
+        ...settings,
+        workModes: toggled(settings.workModes, change.value, change.on),
+      };
+    case "years":
+      return { ...settings, maxYearsRequired: change.years };
+  }
+}
 
 const LEVEL_OPTIONS = SENIORITY_LEVELS.map((level) => ({
   value: level,
@@ -48,62 +75,101 @@ const MODE_OPTIONS = WORK_MODE_OPTIONS.map((mode) => ({
  * The Rules screen (/settings/rules): the user's title words, seniority,
  * where they can work, keywords, skills and saved answers, with a summary of
  * what the rules show and hide. Every change returns a fresh RulesView from
- * the backend, and the screen renders from it.
+ * the backend, and the screen renders from the newest one.
  */
 export function RulesPage() {
   const [view, setView] = useState<RulesView | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [settingsSaving, setSettingsSaving] = useState<SettingsField | null>(null);
   const [settingsError, setSettingsError] = useState<{
     field: SettingsField;
     message: string;
   } | null>(null);
 
+  // Every RulesService call takes the next number; a response replaces the
+  // view only if it is newer than the last one shown, so a slow response
+  // never puts back an older view.
+  const lastSent = useRef(0);
+  const lastShown = useRef(0);
+  const request: RulesRequest = useCallback(async (send) => {
+    const number = ++lastSent.current;
+    const result = await send();
+    if (number > lastShown.current) {
+      lastShown.current = number;
+      setView(result);
+    }
+    return result;
+  }, []);
+
+  // Settings changes save one at a time, in order. Each save sends the last
+  // saved settings plus its own change, so quick changes never undo each
+  // other. Queued changes show at once; a failed one drops out, which puts
+  // its control back, and shows its error.
+  const savedSettings = useRef<RuleSettings | null>(null);
+  const [settingsBase, setSettingsBase] = useState<RuleSettings | null>(null);
+  const queue = useRef<SettingsChange[]>([]);
+  const [pending, setPending] = useState<SettingsChange[]>([]);
+  const draining = useRef(false);
+
+  const acceptSettings = (settings: RuleSettings) => {
+    savedSettings.current = settings;
+    setSettingsBase(settings);
+  };
+
   const load = useCallback(async () => {
     setLoadState("loading");
     try {
-      setView(await RulesService.GetRules());
+      const result = await request(() => RulesService.GetRules());
+      savedSettings.current = result.settings;
+      setSettingsBase(result.settings);
       setLoadState("ready");
     } catch {
       setLoadState("error");
     }
-  }, []);
+  }, [request]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const savedLevels = view?.settings.levels ?? [];
-  const savedModes = view?.settings.workModes ?? [];
-  // The backend stores the boxes exactly as ticked.
-  const shownLevels: SeniorityLevel[] = savedLevels;
-  const shownModes: WorkMode[] = savedModes;
-
-  const saveSettings = async (
-    field: SettingsField,
-    patch: Partial<RuleSettings>,
-  ) => {
-    if (!view || settingsSaving) return;
-    const next: RuleSettings = {
-      levels: shownLevels,
-      maxYearsRequired: view.settings.maxYearsRequired,
-      workModes: shownModes,
-      ...patch,
-    };
-    setSettingsSaving(field);
-    setSettingsError(null);
+  const drainSettings = async () => {
+    if (draining.current) return;
+    draining.current = true;
     try {
-      const result = await RulesService.SetRuleSettings(next);
-      setView(result);
-    } catch (err) {
-      setSettingsError({ field, message: ruleError(err) });
+      while (queue.current.length > 0) {
+        const change = queue.current[0];
+        const base = savedSettings.current;
+        if (base) {
+          try {
+            const result = await request(() =>
+              RulesService.SetRuleSettings(applyChange(base, change)),
+            );
+            acceptSettings(result.settings);
+          } catch (err) {
+            setSettingsError({ field: change.field, message: ruleError(err) });
+          }
+        }
+        queue.current = queue.current.slice(1);
+        setPending(queue.current);
+      }
     } finally {
-      setSettingsSaving(null);
+      draining.current = false;
     }
   };
 
-  const toggle = <T extends string>(list: readonly T[], value: T, on: boolean) =>
-    on ? [...list.filter((item) => item !== value), value] : list.filter((item) => item !== value);
+  const saveSettings = (change: SettingsChange) => {
+    setSettingsError(null);
+    queue.current = [...queue.current, change];
+    setPending(queue.current);
+    void drainSettings();
+  };
+
+  // What the controls show: the saved settings with every queued change.
+  const shown = settingsBase ? pending.reduce(applyChange, settingsBase) : null;
+  const shownLevels: SeniorityLevel[] = shown?.levels ?? [];
+  const shownModes: WorkMode[] = shown?.workModes ?? [];
+  const shownYears = shown?.maxYearsRequired ?? null;
+  const savingField = (field: SettingsField) =>
+    pending.some((change) => change.field === field);
 
   const errorFor = (field: SettingsField) =>
     settingsError?.field === field ? settingsError.message : null;
@@ -141,7 +207,6 @@ export function RulesPage() {
   const hasTitleIncludes = rulesOfKind(view, RuleKind.RuleTitleInclude).length > 0;
   const hasKeywordIncludes =
     rulesOfKind(view, RuleKind.RuleKeywordInclude).length > 0;
-  const anySaving = settingsSaving !== null;
 
   return (
     <div className="max-w-5xl p-6 md:p-8">
@@ -167,7 +232,7 @@ export function RulesPage() {
                   : undefined
               }
               view={view}
-              onChanged={setView}
+              request={request}
             />
             <RuleList
               kind={RuleKind.RuleTitleExclude}
@@ -177,7 +242,7 @@ export function RulesPage() {
               emptyText="No words here, so no title is hidden for its words."
               showHides
               view={view}
-              onChanged={setView}
+              request={request}
             />
           </div>
         </RuleSection>
@@ -192,17 +257,15 @@ export function RulesPage() {
               note="Ticking none or all shows every level. A title that names no level always passes."
               options={LEVEL_OPTIONS}
               checked={shownLevels}
-              busy={anySaving}
+              busy={savingField("levels")}
               error={errorFor("levels")}
-              onToggle={(level, on) =>
-                void saveSettings("levels", { levels: toggle(shownLevels, level, on) })
-              }
+              onToggle={(level, on) => saveSettings({ field: "levels", value: level, on })}
             />
             <YearsField
-              value={view.settings.maxYearsRequired}
-              busy={anySaving}
+              value={shownYears}
+              busy={savingField("years")}
               error={errorFor("years")}
-              onSave={(years) => void saveSettings("years", { maxYearsRequired: years })}
+              onSave={(years) => saveSettings({ field: "years", years })}
             />
           </div>
         </RuleSection>
@@ -214,11 +277,9 @@ export function RulesPage() {
               note="Ticking none or all shows every work mode."
               options={MODE_OPTIONS}
               checked={shownModes}
-              busy={anySaving}
+              busy={savingField("modes")}
               error={errorFor("modes")}
-              onToggle={(mode, on) =>
-                void saveSettings("modes", { workModes: toggle(shownModes, mode, on) })
-              }
+              onToggle={(mode, on) => saveSettings({ field: "modes", value: mode, on })}
             />
             <div className="grid gap-6 lg:grid-cols-2">
               <RuleList
@@ -228,7 +289,7 @@ export function RulesPage() {
                 placeholder="For example, Berlin"
                 emptyText="No places yet, so onsite and hybrid jobs pass anywhere."
                 view={view}
-                onChanged={setView}
+                request={request}
               />
               <RuleList
                 kind={RuleKind.RuleRemoteLocation}
@@ -237,7 +298,7 @@ export function RulesPage() {
                 placeholder="For example, Europe"
                 emptyText="No places yet, so remote jobs pass from anywhere."
                 view={view}
-                onChanged={setView}
+                request={request}
               />
             </div>
           </div>
@@ -260,7 +321,7 @@ export function RulesPage() {
                   : undefined
               }
               view={view}
-              onChanged={setView}
+              request={request}
             />
             <RuleList
               kind={RuleKind.RuleKeywordExclude}
@@ -270,7 +331,7 @@ export function RulesPage() {
               emptyText="No keywords here, so no posting is hidden for its words."
               showHides
               view={view}
-              onChanged={setView}
+              request={request}
             />
           </div>
         </RuleSection>
@@ -287,7 +348,7 @@ export function RulesPage() {
               placeholder="For example, Go"
               emptyText="No skills yet. Add the ones you're applying with."
               view={view}
-              onChanged={setView}
+              request={request}
             />
           </div>
         </RuleSection>
@@ -296,7 +357,7 @@ export function RulesPage() {
           title="Saved answers"
           description="Rules saved from your answers in the review queue. You can remove them here."
         >
-          <SavedAnswers view={view} onChanged={setView} />
+          <SavedAnswers view={view} request={request} />
         </RuleSection>
       </div>
     </div>

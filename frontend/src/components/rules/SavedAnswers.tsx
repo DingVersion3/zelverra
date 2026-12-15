@@ -8,18 +8,19 @@ import {
   type RulesView,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { rulesOfKind, ruleError } from "@/lib/rules";
+import { rulesOfKind, ruleError, type RulesRequest } from "@/lib/rules";
 
 interface SavedAnswersProps {
   view: RulesView;
-  onChanged: (view: RulesView) => void;
+  /** Sends a RulesService call through the screen, which shows its result. */
+  request: RulesRequest;
 }
 
 /**
  * Rules saved from review queue answers. They are listed and can be removed,
  * but never added or edited here.
  */
-export function SavedAnswers({ view, onChanged }: SavedAnswersProps) {
+export function SavedAnswers({ view, request }: SavedAnswersProps) {
   const answers = rulesOfKind(view, RuleKind.RuleAnswer);
   const [removingId, setRemovingId] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -27,7 +28,7 @@ export function SavedAnswers({ view, onChanged }: SavedAnswersProps) {
   const handleRemove = async (rule: Rule) => {
     setRemovingId(rule.id);
     try {
-      onChanged(await RulesService.DeleteRule(rule.id));
+      await request(() => RulesService.DeleteRule(rule.id));
       // The row and its dialog are gone, so keep focus inside this section.
       requestAnimationFrame(() => listRef.current?.focus());
     } catch (err) {

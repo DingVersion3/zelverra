@@ -81,3 +81,12 @@ export function ruleError(error: unknown): string {
   const sentence = message.charAt(0).toUpperCase() + message.slice(1);
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
+
+/**
+ * Runs one RulesService call for the Rules screen and returns its RulesView.
+ * The screen numbers every call and only shows a response newer than the
+ * last one it showed, so a slow, older response never replaces a newer view.
+ */
+export type RulesRequest = (
+  send: () => Promise<RulesView>,
+) => Promise<RulesView>;

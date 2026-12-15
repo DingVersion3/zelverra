@@ -10,7 +10,12 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { postingCount, rulesOfKind, ruleError } from "@/lib/rules";
+import {
+  postingCount,
+  rulesOfKind,
+  ruleError,
+  type RulesRequest,
+} from "@/lib/rules";
 
 interface RuleListProps {
   kind: RuleKind;
@@ -28,7 +33,8 @@ interface RuleListProps {
   /** Show how many postings each rule hides (exclude rules only). */
   showHides?: boolean;
   view: RulesView;
-  onChanged: (view: RulesView) => void;
+  /** Sends a RulesService call through the screen, which shows its result. */
+  request: RulesRequest;
 }
 
 function hidesLabel(n: number): string {
@@ -39,6 +45,7 @@ function hidesLabel(n: number): string {
  * One list of rules of a single kind. Add by typing and pressing Enter, edit
  * in place (Enter saves, Escape cancels), and remove with the shared confirm
  * dialog. Every change renders from the RulesView the backend returns.
+ * Each list keeps its own busy flags, so lists work independently.
  */
 export function RuleList({
   kind,
@@ -50,7 +57,7 @@ export function RuleList({
   footer,
   showHides = false,
   view,
-  onChanged,
+  request,
 }: RuleListProps) {
   const rules = rulesOfKind(view, kind);
   const baseId = useId();
@@ -85,7 +92,7 @@ export function RuleList({
     setAdding(true);
     setAddError(null);
     try {
-      onChanged(await RulesService.AddRule({ kind, value }));
+      await request(() => RulesService.AddRule({ kind, value }));
       setValue("");
     } catch (err) {
       setAddError(ruleError(err));
@@ -121,7 +128,9 @@ export function RuleList({
     setEditSaving(true);
     setEditError(null);
     try {
-      onChanged(await RulesService.UpdateRule(rule.id, { kind, value: editValue }));
+      await request(() =>
+        RulesService.UpdateRule(rule.id, { kind, value: editValue }),
+      );
       stopEdit(rule.id);
     } catch (err) {
       setEditError(ruleError(err));
@@ -133,7 +142,7 @@ export function RuleList({
   const handleRemove = async (rule: Rule) => {
     setRemovingId(rule.id);
     try {
-      onChanged(await RulesService.DeleteRule(rule.id));
+      await request(() => RulesService.DeleteRule(rule.id));
       if (editingId === rule.id) setEditingId(null);
       // The row and its dialog are gone, so hand focus to the add input.
       focusLater(() => addInput.current);

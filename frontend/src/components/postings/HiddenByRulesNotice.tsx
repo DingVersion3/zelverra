@@ -1,25 +1,30 @@
 import { Link } from "react-router";
 import { EyeOff } from "lucide-react";
 
-import { CompanyTier } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
-import { filterReasonTarget } from "@/lib/postings";
+import { FilterSettings } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
 
 interface HiddenByRulesNoticeProps {
-  tier: CompanyTier;
+  /** The backend's settings screen for this reason; "" means no link. */
+  settings: FilterSettings;
   /** The backend's plain-words reason; the notice shows nothing when empty. */
   reason: string;
 }
 
+const SETTINGS_LINKS: Partial<Record<FilterSettings, { to: string; label: string }>> = {
+  [FilterSettings.FilterSettingsRules]: { to: "/settings/rules", label: "Edit rules" },
+  [FilterSettings.FilterSettingsCompanies]: {
+    to: "/settings/companies",
+    label: "Edit companies",
+  },
+};
+
 /**
  * Says near the top of Posting detail why the user's rules hide this posting,
- * linking to the screen where that rule lives: Companies for a company
- * choice, Rules for everything else.
+ * linking to the settings screen the backend names for it.
  */
-export function HiddenByRulesNotice({ tier, reason }: HiddenByRulesNoticeProps) {
+export function HiddenByRulesNotice({ settings, reason }: HiddenByRulesNoticeProps) {
   if (!reason) return null;
-  const target = filterReasonTarget(tier, reason);
-  const linkLabel =
-    target === "/settings/companies" ? "Edit companies" : "Edit rules";
+  const link = SETTINGS_LINKS[settings];
   return (
     <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/50 px-4 py-3 text-sm">
       <EyeOff
@@ -30,12 +35,14 @@ export function HiddenByRulesNotice({ tier, reason }: HiddenByRulesNoticeProps) 
         <p className="text-foreground">
           <span className="font-medium">Hidden by your rules:</span> {reason}
         </p>
-        <Link
-          to={target}
-          className="rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          {linkLabel}
-        </Link>
+        {link ? (
+          <Link
+            to={link.to}
+            className="rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            {link.label}
+          </Link>
+        ) : null}
       </div>
     </div>
   );

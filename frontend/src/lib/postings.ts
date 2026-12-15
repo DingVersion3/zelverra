@@ -252,22 +252,3 @@ export function locationLine(
   ];
   return parts.length > 0 ? parts.join(" · ") : "—";
 }
-
-/**
- * Where a filtered-out posting's reason points for fixing it. Company choices
- * (the blocklist, or the big or mid-size switch) live on Companies; every
- * other rule lives on Rules. A blocked posting carries the blocked tier, and
- * the backend words the two switch reasons as "... companies are switched
- * off", so this reads only the tier and that wording; it never re-derives
- * any rules logic.
- */
-export function filterReasonTarget(
-  tier: CompanyTier,
-  reason: string,
-): "/settings/rules" | "/settings/companies" {
-  if (tier === CompanyTier.TierBlocked) return "/settings/companies";
-  if (/companies are switched off$/i.test(reason.trim())) {
-    return "/settings/companies";
-  }
-  return "/settings/rules";
-}
