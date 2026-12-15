@@ -11,14 +11,15 @@ import {
   MapPin,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Events } from "@wailsio/runtime";
 
 import {
   PostingService,
-  ExtractionState,
   PostingStatus,
   type PostingDetail,
   type PostingVersion,
 } from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
+import { PostingsFacts } from "../../bindings/events";
 import {
   formatDate,
   versionKindLabel,
@@ -29,6 +30,7 @@ import { ExternalLink } from "@/components/ExternalLink";
 import { ErrorState } from "@/components/ErrorState";
 import { StatusChip } from "@/components/StatusChip";
 import { HiddenByRulesNotice } from "@/components/postings/HiddenByRulesNotice";
+import { FactsPanel } from "@/components/postings/FactsPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,15 +60,6 @@ function DetailSkeleton() {
   );
 }
 
-const factRows = [
-  "Seniority",
-  "Years required",
-  "Stack",
-  "Work modes",
-  "Locations",
-  "Salary",
-];
-
 export function PostingDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -75,6 +68,7 @@ export function PostingDetailPage() {
   const [detail, setDetail] = useState<PostingDetail | null>(null);
   const [openVersion, setOpenVersion] = useState<PostingVersion | null>(null);
   const [shortlisting, setShortlisting] = useState(false);
+  const [reading, setReading] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const postingId = Number(id);
@@ -82,23 +76,41 @@ export function PostingDetailPage() {
   const backTo = (location.state as { from?: string } | null)?.from ?? "/postings";
   const goBack = () => navigate(backTo);
 
-  const load = useCallback(async () => {
-    if (!Number.isInteger(postingId) || postingId <= 0) {
-      setLoadState({ status: "error" });
-      return;
-    }
-    setLoadState({ status: "loading" });
-    try {
-      const result = await PostingService.GetPosting(postingId);
-      setDetail(result);
-      setLoadState({ status: "ready" });
-    } catch {
-      setLoadState({ status: "error" });
-    }
-  }, [postingId]);
+  // A silent reload keeps the current detail on screen (used when facts land
+  // in the background); a normal one shows the skeleton.
+  const load = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!Number.isInteger(postingId) || postingId <= 0) {
+        setLoadState({ status: "error" });
+        return;
+      }
+      const silent = opts?.silent ?? false;
+      if (!silent) setLoadState({ status: "loading" });
+      try {
+        const result = await PostingService.GetPosting(postingId);
+        setDetail(result);
+        setLoadState({ status: "ready" });
+      } catch {
+        if (silent) {
+          toast.error("Couldn't refresh this posting.");
+        } else {
+          setLoadState({ status: "error" });
+        }
+      }
+    },
+    [postingId],
+  );
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Facts landed in the background: re-read the open posting in place.
+  useEffect(() => {
+    const off = Events.On(PostingsFacts, () => {
+      void load({ silent: true });
+    });
+    return () => off();
   }, [load]);
 
   const handleShortlist = async () => {
@@ -113,9 +125,20 @@ export function PostingDetailPage() {
     }
   };
 
+  const handleReadAgain = async () => {
+    setReading(true);
+    try {
+      const updated = await PostingService.ReadPostingAgain(postingId);
+      setDetail(updated);
+    } catch (err) {
+      toast.error(cleanError(err));
+    } finally {
+      setReading(false);
+    }
+  };
+
   const summary = detail?.summary;
   const canShortlist = summary?.canShortlist ?? false;
-  const factsPending = detail?.facts.state === ExtractionState.ExtractionPending;
   const hiddenByRules =
     summary?.status === PostingStatus.StatusFilteredOut && Boolean(summary.filterReason);
   const hasApplyPage =
@@ -209,60 +232,11 @@ export function PostingDetailPage() {
 
           <section className="space-y-3 rounded-lg border border-border p-4">
             <h2 className="text-base font-semibold text-foreground">Facts</h2>
-            {factsPending ? (
-              <>
-                <p className="text-sm text-muted-foreground">
-                  Facts appear once AI extraction is set up.
-                </p>
-                <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-                  {factRows.map((label) => (
-                    <div
-                      key={label}
-                      className="flex items-center justify-between border-b border-border py-1.5"
-                    >
-                      <dt className="text-sm text-muted-foreground">{label}</dt>
-                      <dd className="text-sm text-muted-foreground">Pending</dd>
-                    </div>
-                  ))}
-                </dl>
-              </>
-            ) : (
-              <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Seniority</dt>
-                  <dd className="text-sm">{detail.facts.seniority || "—"}</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Years required</dt>
-                  <dd className="text-sm">
-                    {detail.facts.yearsRequired ?? "—"}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Stack</dt>
-                  <dd className="text-sm">
-                    {(detail.facts.stack ?? []).join(", ") || "—"}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Work modes</dt>
-                  <dd className="text-sm">
-                    {(detail.facts.workModes ?? []).map(workModeLabel).join(", ") ||
-                      "—"}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Locations</dt>
-                  <dd className="text-sm">
-                    {(detail.facts.locations ?? []).join(", ") || "—"}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-border py-1.5">
-                  <dt className="text-sm text-muted-foreground">Salary</dt>
-                  <dd className="text-sm">{detail.facts.salary?.text || "—"}</dd>
-                </div>
-              </dl>
-            )}
+            <FactsPanel
+              facts={detail.facts}
+              reading={reading}
+              onReadAgain={() => void handleReadAgain()}
+            />
           </section>
 
           <PostingText
