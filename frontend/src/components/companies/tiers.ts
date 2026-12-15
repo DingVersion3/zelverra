@@ -6,6 +6,7 @@ import {
 const TIER_LABELS: Partial<Record<CompanyTier, string>> = {
   [CompanyTier.TierOne]: "Tier 1",
   [CompanyTier.TierBig]: "Big company",
+  [CompanyTier.TierNonprofit]: "Nonprofit",
   [CompanyTier.TierMidsizeSmall]: "Mid-size or small",
   [CompanyTier.TierBlocked]: "Blocked",
 };

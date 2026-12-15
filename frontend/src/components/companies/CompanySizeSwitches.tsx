@@ -5,12 +5,14 @@ import type { CompanySwitches } from "../../../bindings/github.com/DingVersion3/
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 
-export type SwitchKey = "big" | "small";
+export type SwitchKey = "big" | "nonprofit" | "small";
 
 interface CompanySizeSwitchesProps {
   switches: CompanySwitches;
   /** How many companies Zelverra's built-in big-company list holds. */
   bigListSize: number;
+  /** How many employers Zelverra's built-in large-nonprofit list holds. */
+  nonprofitListSize: number;
   /** True while any company change is saving. */
   busy: boolean;
   /** The switch whose change is saving, if any. */
@@ -19,6 +21,7 @@ interface CompanySizeSwitchesProps {
   error: string | null;
   onChange: (key: SwitchKey, on: boolean) => void;
   bigRef?: Ref<HTMLButtonElement>;
+  nonprofitRef?: Ref<HTMLButtonElement>;
   smallRef?: Ref<HTMLButtonElement>;
 }
 
@@ -69,17 +72,19 @@ function SwitchRow({
 }
 
 /**
- * The two company-size switches. Tier 1 companies pass whatever these say,
+ * The three company-size switches. Tier 1 companies pass whatever these say,
  * and blocked companies never show; the note under the heading says so.
  */
 export function CompanySizeSwitches({
   switches,
   bigListSize,
+  nonprofitListSize,
   busy,
   saving,
   error,
   onChange,
   bigRef,
+  nonprofitRef,
   smallRef,
 }: CompanySizeSwitchesProps) {
   const headingId = useId();
@@ -107,8 +112,17 @@ export function CompanySizeSwitches({
           switchRef={bigRef}
         />
         <SwitchRow
+          label="Large nonprofits"
+          description={`Zelverra's list of ${nonprofitListSize.toLocaleString()} large US nonprofit employers.`}
+          checked={switches.nonprofitsOn}
+          disabled={busy}
+          saving={saving === "nonprofit"}
+          onCheckedChange={(on) => onChange("nonprofit", on)}
+          switchRef={nonprofitRef}
+        />
+        <SwitchRow
           label="Mid-size and small companies"
-          description="Every company that isn't on the big list."
+          description="Every employer on neither list."
           checked={switches.midsizeSmallOn}
           disabled={busy}
           saving={saving === "small"}
