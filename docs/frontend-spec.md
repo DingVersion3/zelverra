@@ -110,7 +110,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 - **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where one applies. Ghost-flagged postings are hidden here.
 - **Actions:** sort, filter by status, tier or work mode, search by title or company, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
-- **Pasted links:** a link on Greenhouse, Lever or Ashby is read through that board's public API. Any other site (LinkedIn included) is never fetched, so the user also types the job title and company.
+- **Pasted links:** a link on Greenhouse, Lever, Ashby or SmartRecruiters is read through that board's public API. Any other site (LinkedIn included) is never fetched, so the user also types the job title and company.
 - **States:** a posting that has left its board is hidden unless the user turns on "Show closed". New postings found in the background appear as a quiet toast with a Refresh action; the list never reorders under the user.
 
 ### Posting detail

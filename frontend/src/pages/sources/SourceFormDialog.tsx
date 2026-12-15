@@ -7,7 +7,8 @@ import {
   type Source,
   type SourceType,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
-import { cleanError, typeIndex } from "@/lib/sources";
+import { cleanError } from "@/lib/errors";
+import { typeIndex } from "@/lib/sources";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

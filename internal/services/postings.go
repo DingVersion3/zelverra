@@ -105,6 +105,9 @@ type PostingSummary struct {
 	Closed     bool   `json:"closed"`
 	SourceName string `json:"sourceName"`
 	URL        string `json:"url"`
+	// CanShortlist is true when Shortlist would move this posting to
+	// shortlisted, so the screen offers the action only then.
+	CanShortlist bool `json:"canShortlist"`
 }
 
 // PostingPage is one page of the postings list.
@@ -275,11 +278,10 @@ func (s *PostingService) Shortlist(ctx context.Context, id int64) (PostingSummar
 	if err != nil {
 		return PostingSummary{}, err
 	}
-	switch PostingStatus(r.Status) {
-	case StatusFound, StatusNeedsYourCall, StatusFilteredOut:
-	case StatusShortlisted:
+	switch status := PostingStatus(r.Status); {
+	case status == StatusShortlisted:
 		return summary(r), nil
-	default:
+	case !canShortlist(status):
 		return PostingSummary{}, fmt.Errorf("this posting is already %s", strings.ReplaceAll(r.Status, "_", " "))
 	}
 	if err := s.store.SetStatus(ctx, id, string(StatusShortlisted)); err != nil {
@@ -322,11 +324,18 @@ func validStatus(st PostingStatus) bool {
 	return false
 }
 
+// canShortlist reports whether a posting in this status can be shortlisted:
+// only before the user has acted on it.
+func canShortlist(s PostingStatus) bool {
+	return s == StatusFound || s == StatusNeedsYourCall || s == StatusFilteredOut
+}
+
 func summary(r postings.Row) PostingSummary {
 	out := PostingSummary{
 		ID: r.ID, Title: r.Title, Company: r.Company, Locations: r.LocationList,
 		WorkModes: []WorkMode{}, Salary: r.Salary, Status: PostingStatus(r.Status),
 		FoundAt: rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
+		CanShortlist: canShortlist(PostingStatus(r.Status)),
 	}
 	if out.Locations == nil {
 		out.Locations = []string{}

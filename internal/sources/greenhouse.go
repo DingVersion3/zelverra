@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -114,7 +115,7 @@ func (g *Greenhouse) posting(board, company string, j ghJob) Posting {
 	return Posting{
 		Key:         fmt.Sprintf("%s:%s:%s", KindGreenhouse, board, strconv.FormatInt(j.ID, 10)),
 		Company:     company,
-		Title:       j.Title,
+		Title:       strings.TrimSpace(j.Title),
 		Locations:   locs,
 		WorkModes:   inferWorkModes(j.Location.Name, j.Title),
 		URL:         j.AbsoluteURL,

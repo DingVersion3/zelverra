@@ -470,3 +470,28 @@ func TestSmartRecruitersLink(t *testing.T) {
 		t.Fatalf("p = %+v err = %v", p, err)
 	}
 }
+
+const boardFeed = `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Remote Board: Remote jobs in everything</title>
+<item><title>Bolt Grocers: Night Stocker</title><link>https://board.example.com/1</link><guid>1</guid><description>x</description></item>
+<item><title>Plain Title</title><link>https://board.example.com/2</link><guid>2</guid><description>y</description></item>
+</channel></rss>`
+
+func TestFeedCompanyFromTitle(t *testing.T) {
+	srv, _ := serve(t, map[string]string{"/rss": boardFeed})
+	res, err := NewFeed(NewClientWithGap(0)).Fetch(context.Background(), Config{"url": srv.URL + "/rss"}, nil)
+	if err != nil || len(res.Postings) != 2 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	if p := res.Postings[0]; p.Company != "Bolt Grocers" || p.Title != "Night Stocker" {
+		t.Errorf("split = %q / %q", p.Company, p.Title)
+	}
+	if p := res.Postings[1]; p.Company != "Remote Board" || p.Title != "Plain Title" {
+		t.Errorf("fallback = %q / %q", p.Company, p.Title)
+	}
+	// A company set on the source wins, and the title is left whole.
+	res, _ = NewFeed(NewClientWithGap(0)).Fetch(context.Background(), Config{"url": srv.URL + "/rss", "company": "Board Co"}, nil)
+	if p := res.Postings[0]; p.Company != "Board Co" || p.Title != "Bolt Grocers: Night Stocker" {
+		t.Errorf("configured = %q / %q", p.Company, p.Title)
+	}
+}

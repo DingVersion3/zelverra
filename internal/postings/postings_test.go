@@ -318,6 +318,21 @@ func TestContentHash(t *testing.T) {
 	}
 }
 
+func TestTitlesAreTrimmed(t *testing.T) {
+	s, conn, _ := setup(t)
+	ctx := context.Background()
+	src := addSource(t, conn, "greenhouse", `{"board":"acme"}`)
+	p := job("gh:acme:1", "  Stock Clerk ", "Keep shelves full.")
+	p.Company = " Acme Robotics "
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{p}}); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := s.q.GetPostingByKey(ctx, "gh:acme:1")
+	if row.Title != "Stock Clerk" || row.Company != "Acme Robotics" {
+		t.Errorf("stored %q at %q", row.Title, row.Company)
+	}
+}
+
 func TestPartialSightingKeepsContent(t *testing.T) {
 	s, conn, now := setup(t)
 	ctx := context.Background()
