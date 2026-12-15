@@ -259,7 +259,7 @@ export function PostingDetailPage() {
                 </div>
                 <div className="flex items-center justify-between border-b border-border py-1.5">
                   <dt className="text-sm text-muted-foreground">Salary</dt>
-                  <dd className="text-sm">{detail.facts.salary || "—"}</dd>
+                  <dd className="text-sm">{detail.facts.salary?.text || "—"}</dd>
                 </div>
               </dl>
             )}
