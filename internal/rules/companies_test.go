@@ -127,6 +127,8 @@ func TestIsBig(t *testing.T) {
 		"Procter & Gamble Co.", "P&G", "J.P. Morgan", "JPMorgan Chase & Co.",
 		"Deere & Company", "Target Corporation", "IBM", "United Parcel Service", "UPS",
 		"PNC Financial Services", "Truist Financial", "Nordstrom", // by employees
+		"Kaiser Permanente", "Southern Company", "US Foods", "PG&E", // added by hand
+		"Century 21", "Coldwell Banker", // Anywhere Real Estate's brands
 	}
 	for _, name := range big {
 		if !IsBig(NormalizeCompany(name)) {

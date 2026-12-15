@@ -1,6 +1,6 @@
 # Zelverra big-company list
 #
-# The largest businesses in the United States: 403 companies, built from
+# The largest businesses in the United States: 416 companies, built from
 # Wikidata (data from Wikidata, CC0). It is not taken from any published
 # ranking.
 #
@@ -19,7 +19,9 @@
 # company with neither figure there is missing. A short table in the
 # script overrides a few items by hand: it drops companies whose Wikidata
 # figures are clearly wrong and keeps US companies the headquarters test
-# misses.
+# misses. Another adds, at the end, large US employers that Wikidata has no
+# revenue or employee figure for, or files as nonprofits; their names
+# still come from Wikidata.
 #
 # Queried from the Wikidata Query Service on 2026-12-15.
 # Refresh from the repository root with: go run ./tools/bigcompanies
@@ -436,3 +438,16 @@ JetBlue Airways | Jet Blue | JetBlue | JetBlue Air | JetBlue Airlines  # Q161086
 Jeld-Wen  # Q1612593, 20,000 employees
 Steak 'n Shake  # Q7605233, 20,000 employees
 Workday, Inc.  # Q8034666, 20,000 employees (2025)
+Anywhere Real Estate | Realogy | Century 21 | Century 21 Real Estate | Coldwell Banker | Sotheby's International Realty | Corcoran | Better Homes and Gardens Real Estate  # Q7301358, added by hand: parent of Century 21 and Coldwell Banker; Wikidata has no revenue for it
+Arrow Electronics  # Q2059537, added by hand: Wikidata has no revenue or employee figure for it
+Darden Restaurants  # Q742196, added by hand: Wikidata has no revenue or employee figure for it
+GE Vernova  # Q118957699, added by hand: Wikidata has no revenue or employee figure for it
+Jabil | Jabil Circuit  # Q2171646, added by hand: Wikidata has no revenue or employee figure for it
+Kaiser Permanente | Kaiser | Kaiser Permanente Medical Center  # Q1721601, added by hand: a nonprofit, but one of the largest US employers
+Molina Healthcare  # Q6896175, added by hand: Wikidata has no revenue or employee figure for it
+Pacific Gas and Electric Company | P.G.&E. Company  # Q1815011, added by hand: Wikidata has no recent revenue or employee figure
+Performance Food Group  # Q2070689, added by hand: Wikidata has no revenue or employee figure for it
+Skydance | Paramount Skydance | Warner Bros. Discovery | Warner Brothers Discovery  # Q141613344, added by hand: owner of Warner Bros. Discovery; no figures in Wikidata
+Southern Company  # Q2304693, added by hand: Wikidata has no revenue or employee figure for it
+TD SYNNEX  # Q109539474, added by hand: Wikidata has no revenue or employee figure for it
+US Foods  # Q1668265, added by hand: Wikidata has no revenue or employee figure for it

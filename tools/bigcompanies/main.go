@@ -67,11 +67,17 @@ var businessKinds = []string{"Q4830453", "Q6881511"}
 var excludedKinds = []string{"Q327333", "Q163740", "Q2385804"}
 
 // extraAliases are other names Wikidata lacks as English aliases that are
-// too well known to leave out. Keys are Wikidata item IDs. Keep this short.
+// too well known to leave out. Keys are Wikidata item IDs. They are checked
+// by hand, so keepAlias does not filter them. Keep this short.
 var extraAliases = map[string][]string{
 	"Q20800404": {"Google"},   // Alphabet Inc.
 	"Q380":      {"Facebook"}, // Meta Platforms
 	"Q624375":   {"CVS"},      // CVS Health
+	"Q7301358": { // Anywhere Real Estate: its brands
+		"Century 21", "Century 21 Real Estate", "Coldwell Banker",
+		"Sotheby's International Realty", "Corcoran",
+		"Better Homes and Gardens Real Estate",
+	},
 }
 
 // sameCompany maps an item to the item it duplicates, where Wikidata
@@ -79,6 +85,9 @@ var extraAliases = map[string][]string{
 var sameCompany = map[string]string{
 	"Q80978":   "Q21404084", // Hewlett-Packard, before its 2015 split, is HP Inc.
 	"Q5376999": "Q5377000",  // Energy Transfer Equity took the name Energy Transfer in 2018
+	// Not duplicates, but companies whose names belong on another's line:
+	"Q1054480":   "Q7301358",   // Century 21 Real Estate is a brand of Anywhere Real Estate
+	"Q107074885": "Q141613344", // Wikidata records Paramount Skydance replacing Warner Bros. Discovery
 }
 
 // exclude leaves items out whatever Wikidata says, because a figure that
@@ -87,10 +96,31 @@ var sameCompany = map[string]string{
 // this short, with a reason for each.
 var exclude = map[string]string{
 	"Q1759032":  "R. J. Reynolds Tobacco: 400,000 employees, undated",
-	"Q1066777":  "Charleys Cheesesteaks: 213,000 employees, undated",
+	"Q1066777":  "Charleys Cheesesteaks: franchise: the count includes franchise workers",
 	"Q56324202": "Hemisphere Media Group: 208,064 employees, undated",
 	"Q67684488": "Kabad: 58,400 employees, undated",
-	"Q1054480":  "Century 21 Real Estate: 101,000 employees, undated; counts franchise agents",
+}
+
+// add puts companies on the list by hand: large US employers Wikidata
+// misses because it has no revenue or employee figure for them, or files
+// them as nonprofits. They skip the revenue and employee bar and the
+// business-kind and nonprofit test, but their names still come from
+// Wikidata, and a dissolved one is still refused. They go after the
+// ranked companies. Keep this short, with a reason for each.
+var add = map[string]string{
+	"Q1721601":   "a nonprofit, but one of the largest US employers",                         // Kaiser Permanente
+	"Q2304693":   "Wikidata has no revenue or employee figure for it",                        // Southern Company
+	"Q1815011":   "Wikidata has no recent revenue or employee figure",                        // PG&E
+	"Q6896175":   "Wikidata has no revenue or employee figure for it",                        // Molina Healthcare
+	"Q2059537":   "Wikidata has no revenue or employee figure for it",                        // Arrow Electronics
+	"Q2171646":   "Wikidata has no revenue or employee figure for it",                        // Jabil
+	"Q109539474": "Wikidata has no revenue or employee figure for it",                        // TD Synnex
+	"Q1668265":   "Wikidata has no revenue or employee figure for it",                        // US Foods
+	"Q2070689":   "Wikidata has no revenue or employee figure for it",                        // Performance Food Group
+	"Q742196":    "Wikidata has no revenue or employee figure for it",                        // Darden Restaurants
+	"Q118957699": "Wikidata has no revenue or employee figure for it",                        // GE Vernova
+	"Q141613344": "owner of Warner Bros. Discovery; no figures in Wikidata",                  // Paramount Skydance
+	"Q7301358":   "parent of Century 21 and Coldwell Banker; Wikidata has no revenue for it", // Anywhere Real Estate
 }
 
 // include counts items as US companies when isUS drops them for a second
@@ -197,12 +227,22 @@ type company struct {
 	us        bool // a US company, by isUS
 	dissolved bool
 	parents   []string
+	added     string // why it was added by hand, if it was
 }
 
 func run(outPath string) error {
 	cands, err := fetchCandidates()
 	if err != nil {
 		return err
+	}
+	// Hand-added companies, and companies whose names fold into another's,
+	// may not be candidates; fetch them too.
+	for _, table := range []map[string]string{add, sameCompany} {
+		for id := range table {
+			if cands[id] == nil {
+				cands[id] = &company{id: id}
+			}
+		}
 	}
 	ids := make([]string, 0, len(cands))
 	for id := range cands {
@@ -219,7 +259,7 @@ func run(outPath string) error {
 		}
 	}
 
-	var eligible []*company
+	var eligible, added []*company
 	var left []string
 	for _, c := range cands {
 		why := ""
@@ -244,8 +284,18 @@ func run(outPath string) error {
 			eligible = append(eligible, c)
 			continue
 		}
+		if add[c.id] != "" {
+			// A hand-added company still has to be a live, named US one.
+			if exclude[c.id] != "" || c.dissolved || c.label == "" || (!c.us && include[c.id] == "") {
+				return fmt.Errorf("hand-added %s (%s) refused: %s", c.label, c.id, why)
+			}
+			c.added = add[c.id]
+			added = append(added, c)
+			continue
+		}
 		left = append(left, fmt.Sprintf("left out %s (%s): %s", c.label, c.id, why))
 	}
+	sort.Slice(added, func(i, j int) bool { return added[i].label < added[j].label })
 	sort.Strings(left)
 	for _, l := range left {
 		log.Print(l)
@@ -266,7 +316,7 @@ func run(outPath string) error {
 		return a.id < b.id
 	})
 
-	eligible = mergeDuplicates(eligible)
+	eligible, added = mergeDuplicates(eligible, added, cands)
 	selected, subsidiaries := selectTop(eligible)
 	for _, s := range subsidiaries {
 		log.Printf("left out %s (%s): subsidiary of a listed company", s.label, s.id)
@@ -278,8 +328,8 @@ func run(outPath string) error {
 			byRevenue++
 		}
 	}
-	log.Printf("%d companies by revenue, %d by employees", byRevenue, len(selected)-byRevenue)
-	lines := buildLines(selected)
+	log.Printf("%d companies by revenue, %d by employees, %d added by hand", byRevenue, len(selected)-byRevenue, len(added))
+	lines := buildLines(append(selected, added...))
 	text := header(len(lines)) + strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", outPath, err)
@@ -289,22 +339,41 @@ func run(outPath string) error {
 }
 
 // mergeDuplicates folds each company listed in sameCompany into the one it
-// duplicates; its names become that company's aliases.
-func mergeDuplicates(eligible []*company) []*company {
-	byID := map[string]*company{}
+// names, when that one is on the list: the first's names become the
+// second's aliases, and the first leaves the list if it was on it.
+func mergeDuplicates(eligible, added []*company, cands map[string]*company) ([]*company, []*company) {
+	listed := map[string]*company{}
 	for _, c := range eligible {
-		byID[c.id] = c
+		listed[c.id] = c
 	}
-	out := eligible[:0]
-	for _, c := range eligible {
-		if into := byID[sameCompany[c.id]]; into != nil {
-			log.Printf("merged %s (%s) into %s (%s)", c.label, c.id, into.label, into.id)
-			into.aliases = append(append(into.aliases, c.label), c.aliases...)
+	for _, c := range added {
+		listed[c.id] = c
+	}
+	from := make([]string, 0, len(sameCompany))
+	for id := range sameCompany {
+		from = append(from, id)
+	}
+	sort.Strings(from)
+	folded := map[string]bool{}
+	for _, id := range from {
+		c, into := cands[id], listed[sameCompany[id]]
+		if c == nil || into == nil || c.label == "" {
 			continue
 		}
-		out = append(out, c)
+		log.Printf("merged %s (%s) into %s (%s)", c.label, c.id, into.label, into.id)
+		into.aliases = append(append(into.aliases, c.label), c.aliases...)
+		folded[id] = true
 	}
-	return out
+	drop := func(list []*company) []*company {
+		out := list[:0]
+		for _, c := range list {
+			if !folded[c.id] {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	return drop(eligible), drop(added)
 }
 
 // selectTop takes the first listSize companies, leaving out any whose parent
@@ -369,9 +438,10 @@ func buildLines(selected []*company) []string {
 		names := []string{c.label}
 		labelHasDigit := strings.ContainsAny(c.label, "0123456789")
 		labelASCII := isASCII(c.label)
-		for _, a := range append(c.aliases, extraAliases[c.id]...) {
+		extra := len(c.aliases) // aliases from here on are hand-checked
+		for i, a := range append(c.aliases, extraAliases[c.id]...) {
 			n := rules.NormalizeCompany(a)
-			if _, dup := used[n]; dup || !keepAlias(a, n, labelHasDigit, labelASCII) {
+			if _, dup := used[n]; dup || n == "" || (i < extra && !keepAlias(a, n, labelHasDigit, labelASCII)) {
 				continue
 			}
 			used[n] = c.label
@@ -379,7 +449,10 @@ func buildLines(selected []*company) []string {
 		}
 		line := strings.Join(names, " | ")
 		comment := fmt.Sprintf("  # %s, US$%.1f billion%s", c.id, c.revenue.amount/1e9, c.revenue.when())
-		if !c.revenue.ok {
+		switch {
+		case c.added != "":
+			comment = fmt.Sprintf("  # %s, added by hand: %s", c.id, c.added)
+		case !c.revenue.ok:
 			comment = fmt.Sprintf("  # %s, %s employees%s", c.id, thousands(c.employees.amount), c.employees.when())
 		}
 		lines = append(lines, line+comment)
@@ -467,7 +540,9 @@ func header(n int) string {
 # company with neither figure there is missing. A short table in the
 # script overrides a few items by hand: it drops companies whose Wikidata
 # figures are clearly wrong and keeps US companies the headquarters test
-# misses.
+# misses. Another adds, at the end, large US employers that Wikidata has no
+# revenue or employee figure for, or files as nonprofits; their names
+# still come from Wikidata.
 #
 # Queried from the Wikidata Query Service on %s.
 # Refresh from the repository root with: go run ./tools/bigcompanies
