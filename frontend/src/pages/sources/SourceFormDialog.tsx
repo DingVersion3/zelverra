@@ -188,6 +188,7 @@ export function SourceFormDialog({
                     id={`field-${field.key}`}
                     value={values[field.key] ?? ""}
                     placeholder={field.placeholder}
+                    aria-describedby={isPrivate ? `field-${field.key}-private` : undefined}
                     onChange={(event) =>
                       setValues((prev) => ({
                         ...prev,
@@ -199,7 +200,10 @@ export function SourceFormDialog({
                     <p className="text-xs text-muted-foreground">{field.help}</p>
                   ) : null}
                   {isPrivate ? (
-                    <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <p
+                      id={`field-${field.key}-private`}
+                      className="flex items-start gap-1.5 text-xs text-muted-foreground"
+                    >
                       <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>
                         The private part of this address (after ?) is saved in
