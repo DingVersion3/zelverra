@@ -1,0 +1,744 @@
+# Zelverra big-company list
+#
+# Zelverra's own list of large employers: companies the size of the largest
+# US companies, plus the largest global companies hiring in the US, the UK
+# and the EU. It is compiled from public knowledge of large employers. It is
+# not an official ranking and is not taken from any published ranking.
+#
+# Federal and state government agencies are deliberately not included:
+# USAJOBS postings come from agencies, and those are not companies.
+#
+# Format: one company per line. Other names for the same company go on the
+# same line, separated by " | ". Lines starting with # and blank lines are
+# ignored. Names are compared after NormalizeCompany, so "Walmart Inc." and
+# "WALMART" both match "Walmart"; legal suffixes need no line of their own.
+# Matching is exact, never by substring. Do not add a name or alias that is
+# a common word or phrase on its own, or that a small company could share.
+
+# --- Technology: software, internet, platforms ---
+Alphabet | Google
+Meta | Meta Platforms | Facebook
+Apple
+Microsoft
+Amazon | Amazon.com | Amazon Web Services | AWS
+Oracle
+IBM | International Business Machines
+Salesforce
+Adobe
+Netflix
+Uber | Uber Technologies
+Airbnb
+DoorDash
+Instacart | Maplebear
+Workday
+ServiceNow
+Intuit
+Autodesk
+Palantir | Palantir Technologies
+Atlassian
+Shopify
+Spotify
+SAP
+LinkedIn
+eBay
+Expedia Group | Expedia
+Booking.com
+ByteDance | TikTok
+Electronic Arts
+CrowdStrike
+Palo Alto Networks
+Fortinet
+Equinix
+Gartner
+Paychex
+ADP | Automatic Data Processing
+Fiserv
+FIS | Fidelity National Information Services
+Global Payments
+PayPal
+Visa
+Mastercard
+Wayfair
+Chewy
+Kyndryl
+DXC Technology
+Xerox
+Thomson Reuters
+Cerner | Oracle Health
+Epic Systems
+
+# --- Technology: hardware, semiconductors, networking ---
+Nvidia
+Intel
+AMD | Advanced Micro Devices
+Qualcomm
+Broadcom
+Texas Instruments
+Micron Technology | Micron
+Applied Materials
+Lam Research
+Analog Devices
+NXP Semiconductors | NXP
+Western Digital
+Cisco Systems | Cisco
+Dell Technologies | Dell
+HP Inc
+Hewlett Packard Enterprise | HPE
+Lenovo
+Samsung Electronics | Samsung
+Sony
+LG Electronics
+Panasonic
+Hitachi
+Juniper Networks
+Motorola Solutions
+Corning
+Jabil
+ASML
+Ericsson
+Nokia
+CDW
+TD Synnex
+Arrow Electronics
+Tesla
+
+# --- Consulting, outsourcing, professional services ---
+Accenture
+Deloitte
+PwC | PricewaterhouseCoopers
+EY | Ernst & Young
+KPMG
+McKinsey & Company
+Boston Consulting Group | BCG
+Bain & Company
+Booz Allen Hamilton | Booz Allen
+Capgemini
+Cognizant | Cognizant Technology Solutions
+Infosys
+Tata Consultancy Services | TCS
+Wipro
+HCLTech | HCL Technologies
+Tech Mahindra
+Genpact
+Concentrix
+Teleperformance
+Marsh McLennan | Marsh & McLennan
+Aon
+WTW | Willis Towers Watson
+Arthur J. Gallagher
+Omnicom Group | Omnicom
+WPP
+Publicis Groupe | Publicis Sapient
+Robert Half
+ManpowerGroup | Manpower
+Adecco | Adecco Group
+Randstad
+Allegis Group | TEKsystems | Aerotek
+Cintas
+ABM Industries
+Allied Universal
+CBRE Group | CBRE
+JLL | Jones Lang LaSalle
+Cushman & Wakefield
+H&R Block
+S&P Global
+Leidos
+SAIC | Science Applications International
+
+# --- Banks, payments, asset management ---
+JPMorgan Chase | JPMorgan | J.P. Morgan | Chase Bank
+Bank of America | BofA
+Wells Fargo
+Citigroup | Citi | Citibank
+Goldman Sachs
+Morgan Stanley
+U.S. Bancorp | U.S. Bank
+PNC Financial Services | PNC
+Truist Financial | Truist
+Capital One
+TD Bank | Toronto-Dominion Bank | TD Bank Group
+Charles Schwab | Schwab
+BNY | BNY Mellon | Bank of New York Mellon
+State Street
+Citizens Financial Group | Citizens Bank
+Fifth Third Bancorp | Fifth Third Bank
+KeyCorp | KeyBank
+Huntington Bancshares | Huntington National Bank
+M&T Bank
+Regions Financial | Regions Bank
+Northern Trust
+American Express | Amex
+Synchrony Financial | Synchrony
+Ally Financial
+Fidelity Investments
+Vanguard Group
+BlackRock
+Raymond James | Raymond James Financial
+Edward Jones
+Ameriprise Financial
+Fannie Mae | Federal National Mortgage Association
+Freddie Mac | Federal Home Loan Mortgage Corporation
+Navy Federal Credit Union
+Berkshire Hathaway
+Blackstone
+HSBC
+Barclays
+Lloyds Banking Group | Lloyds Bank
+NatWest Group | NatWest
+Standard Chartered
+Santander | Banco Santander
+BBVA
+BNP Paribas
+Societe Generale
+Credit Agricole
+Deutsche Bank
+ING Group | ING
+ABN AMRO
+UBS
+UniCredit
+Royal Bank of Canada | RBC
+Bank of Montreal | BMO
+Mizuho | Mizuho Financial Group
+MUFG | Mitsubishi UFJ Financial Group
+
+# --- Insurance ---
+UnitedHealth Group | UnitedHealthcare | Optum
+Elevance Health | Anthem Blue Cross
+CVS Health | CVS Pharmacy | CVS
+Aetna
+Cigna Group | Cigna | Evernorth
+Humana
+Centene
+Molina Healthcare
+Kaiser Permanente
+HCSC
+Highmark Health
+MetLife
+Prudential Financial | Prudential
+New York Life Insurance | New York Life
+Northwestern Mutual
+MassMutual | Massachusetts Mutual Life Insurance
+Nationwide Mutual Insurance | Nationwide Insurance
+State Farm
+Allstate
+Progressive Insurance
+Liberty Mutual
+USAA
+Travelers Companies | Travelers Insurance
+Chubb
+AIG | American International Group
+Hartford Financial Services Group
+Lincoln Financial Group | Lincoln Financial
+Principal Financial Group
+Aflac
+Unum Group | Unum
+Guardian Life Insurance
+American Family Insurance
+Farmers Insurance Group | Farmers Insurance
+Allianz
+AXA
+Zurich Insurance Group | Zurich Insurance
+Aviva
+Legal & General
+
+# --- Healthcare systems, labs, distributors ---
+HCA Healthcare | HCA
+Tenet Healthcare
+CommonSpirit Health
+Ascension Health
+Trinity Health
+Providence Health & Services | Providence Health
+Advocate Health
+Atrium Health
+Banner Health
+Sutter Health
+Intermountain Health
+Northwell Health
+UPMC
+Cleveland Clinic
+Mayo Clinic
+NYU Langone Health
+Mass General Brigham
+Mount Sinai Health System
+Baylor Scott & White Health
+Johns Hopkins Medicine
+Memorial Hermann
+Corewell Health
+Novant Health
+Sanford Health
+SSM Health
+AdventHealth
+Christus Health
+Bon Secours Mercy Health
+Hackensack Meridian Health
+RWJBarnabas Health
+Universal Health Services
+Encompass Health
+DaVita
+Fresenius Medical Care
+LabCorp | Laboratory Corporation of America
+Quest Diagnostics
+McKesson
+Cencora | AmerisourceBergen
+Cardinal Health
+Owens & Minor
+Henry Schein
+Walgreens Boots Alliance | Walgreens
+IQVIA
+
+# --- Pharma, biotech, medical devices ---
+Johnson & Johnson | J&J
+Pfizer
+Merck & Co | MSD
+AbbVie
+Bristol Myers Squibb | BMS
+Eli Lilly
+Amgen
+Gilead Sciences | Gilead
+Regeneron | Regeneron Pharmaceuticals
+Biogen
+Abbott Laboratories | Abbott
+Medtronic
+Stryker
+Boston Scientific
+Becton Dickinson | BD
+Baxter International | Baxter
+Thermo Fisher Scientific | Thermo Fisher
+Danaher
+Zimmer Biomet
+GE HealthCare
+Philips | Royal Philips
+Siemens Healthineers
+Novartis
+Roche | Genentech
+Sanofi
+GSK | GlaxoSmithKline
+AstraZeneca
+Novo Nordisk
+Bayer
+Boehringer Ingelheim
+Takeda | Takeda Pharmaceutical
+Teva Pharmaceutical | Teva
+Viatris
+Zoetis
+EMD Group | EMD Serono | MilliporeSigma
+
+# --- Retail and e-commerce ---
+Walmart | Wal-Mart Stores | Sam's Club
+Costco Wholesale | Costco
+The Home Depot
+Lowe's | Lowe's Companies
+Target
+Best Buy
+Macy's
+Kohl's
+Nordstrom
+TJX Companies | TJ Maxx | Marshalls | HomeGoods
+Ross Stores | Ross Dress for Less
+Burlington Stores | Burlington Coat Factory
+Dick's Sporting Goods
+Ulta Beauty
+Sephora
+Dollar General
+Dollar Tree | Family Dollar
+Tractor Supply
+AutoZone
+O'Reilly Automotive | O'Reilly Auto Parts
+Advance Auto Parts
+Genuine Parts Company | NAPA Auto Parts
+CarMax
+AutoNation
+Penske Automotive Group
+Lithia Motors
+J.C. Penney | JCPenney
+Dillard's
+Old Navy
+PetSmart
+Hobby Lobby
+BJ's Wholesale Club
+Lululemon | Lululemon Athletica
+Sherwin-Williams
+Tesco
+Sainsbury's | J Sainsbury
+Asda
+Morrisons | Wm Morrison Supermarkets
+Marks & Spencer | M&S
+Boots UK
+John Lewis Partnership | John Lewis
+Primark
+Carrefour
+Schwarz Group
+Rewe Group
+Edeka
+Inditex
+H&M | Hennes & Mauritz
+IKEA | Ingka Group
+Alimentation Couche-Tard | Circle K
+7-Eleven
+Casey's General Stores | Casey's
+Wawa
+Sheetz
+Love's Travel Stops
+Pilot Flying J
+
+# --- Grocery and food distribution ---
+Kroger
+Albertsons Companies | Albertsons | Safeway
+Publix Super Markets | Publix
+Ahold Delhaize | Food Lion | Stop & Shop | Hannaford
+H-E-B
+Meijer
+Aldi
+Lidl
+Trader Joe's
+Whole Foods Market | Whole Foods
+Wegmans Food Markets | Wegmans
+Hy-Vee
+Giant Eagle
+Sprouts Farmers Market
+Sysco
+US Foods
+Performance Food Group
+McLane Company
+UNFI | United Natural Foods
+
+# --- Food, beverage, consumer goods ---
+PepsiCo | Pepsi
+Coca-Cola
+Keurig Dr Pepper
+Mondelez International | Mondelez
+Kraft Heinz
+General Mills
+Kellanova | Kellogg's | Kellogg Company
+Conagra Brands | Conagra
+Campbell's | Campbell Soup Company
+J.M. Smucker | Smucker's
+Hershey
+Mars Incorporated
+Nestle
+Unilever
+Danone
+Tyson Foods
+JBS | JBS USA
+Smithfield Foods
+Hormel Foods
+Pilgrim's Pride
+Perdue Farms
+Cargill
+ADM | Archer Daniels Midland
+Bunge
+Land O'Lakes
+CHS Inc
+Anheuser-Busch InBev | AB InBev | Anheuser-Busch
+Molson Coors
+Constellation Brands
+Diageo
+Heineken
+Philip Morris International
+Altria
+British American Tobacco
+Procter & Gamble | P&G
+Colgate-Palmolive
+Kimberly-Clark
+Clorox
+Estee Lauder
+L'Oreal
+Reckitt | Reckitt Benckiser
+Nike
+Adidas
+VF Corporation
+Levi Strauss
+LVMH
+Whirlpool
+
+# --- Restaurants, hospitality, travel, leisure ---
+McDonald's
+Starbucks
+Yum! Brands | KFC | Taco Bell | Pizza Hut
+Chipotle Mexican Grill | Chipotle
+Darden Restaurants | Olive Garden
+Restaurant Brands International | Burger King | Tim Hortons
+Domino's | Domino's Pizza
+Papa John's
+Wendy's
+Inspire Brands | Arby's | Dunkin'
+Chick-fil-A
+Panera Bread
+Texas Roadhouse
+Brinker International | Chili's
+Cracker Barrel
+Aramark
+Compass Group
+Sodexo
+Marriott International | Marriott
+Hilton | Hilton Worldwide
+Hyatt | Hyatt Hotels
+IHG | InterContinental Hotels Group
+Accor
+Las Vegas Sands
+MGM Resorts International | MGM Resorts
+Caesars Entertainment
+Carnival Cruise Line
+Royal Caribbean Group | Royal Caribbean
+Norwegian Cruise Line Holdings
+Walt Disney | Disney
+Universal Parks & Resorts
+Six Flags Entertainment
+Live Nation Entertainment | Live Nation
+Warner Bros. Discovery
+Paramount Global
+NBCUniversal
+Avis Budget Group
+Hertz
+Enterprise Mobility | Enterprise Rent-A-Car
+
+# --- Airlines ---
+American Airlines
+Delta Air Lines
+United Airlines
+Southwest Airlines
+JetBlue | JetBlue Airways
+Alaska Airlines
+SkyWest
+Frontier Airlines
+Lufthansa | Lufthansa Group
+Air France-KLM | Air France | KLM
+International Airlines Group | British Airways
+Ryanair
+easyJet
+
+# --- Logistics, transport, rail ---
+UPS | United Parcel Service
+FedEx
+DHL | DHL Group | Deutsche Post
+XPO
+GXO Logistics
+J.B. Hunt | J.B. Hunt Transport Services
+C.H. Robinson | C.H. Robinson Worldwide
+Ryder System
+Knight-Swift Transportation
+Schneider National
+Old Dominion Freight Line
+Expeditors International
+Penske Truck Leasing | Penske Logistics
+Union Pacific
+BNSF Railway | BNSF
+CSX
+Norfolk Southern
+Canadian National Railway | CN Rail
+Maersk | A.P. Moller-Maersk
+Kuehne+Nagel
+DSV
+
+# --- Telecoms and media distribution ---
+AT&T
+Verizon | Verizon Communications
+T-Mobile
+Comcast
+Charter Communications
+Cox Communications | Cox Enterprises
+Lumen Technologies
+Frontier Communications
+Altice USA
+EchoStar | Dish Network
+BT Group | BT | British Telecom
+Vodafone
+Deutsche Telekom
+Telefonica
+Liberty Global
+Virgin Media O2
+
+# --- Industrial manufacturing ---
+General Electric | GE | GE Aerospace
+GE Vernova
+Honeywell
+3M
+Caterpillar
+Deere & Company | John Deere
+Emerson Electric
+Eaton
+Parker Hannifin
+Illinois Tool Works | ITW
+Johnson Controls
+Carrier Global
+Otis Worldwide | Otis Elevator
+Trane Technologies
+Cummins
+Paccar | Kenworth | Peterbilt
+Oshkosh
+Rockwell Automation
+Stanley Black & Decker
+Ingersoll Rand
+Siemens
+Robert Bosch | Bosch | Bosch Group
+Schneider Electric
+ABB
+Mitsubishi Electric
+Thyssenkrupp
+Grainger | W.W. Grainger
+Fastenal
+WESCO International | Wesco
+Ferguson Enterprises
+Builders FirstSource
+Mohawk Industries
+Owens Corning
+
+# --- Chemicals, materials, metals, mining, paper ---
+Dow
+DuPont
+LyondellBasell
+Eastman Chemical
+Air Products and Chemicals
+Linde
+Ecolab
+PPG Industries | PPG
+BASF
+Nucor
+Steel Dynamics
+U.S. Steel | United States Steel
+Cleveland-Cliffs
+Alcoa
+ArcelorMittal
+Freeport-McMoRan
+Newmont
+Rio Tinto
+BHP
+Anglo American
+Glencore
+International Paper
+Smurfit Westrock | WestRock
+Weyerhaeuser
+Georgia-Pacific
+Koch Industries
+CRH
+Holcim
+Saint-Gobain
+
+# --- Automotive ---
+General Motors | GM
+Ford Motor | Ford
+Stellantis | FCA US | Chrysler
+Toyota | Toyota Motor | Toyota Motor North America
+Honda | American Honda Motor
+Nissan | Nissan North America
+Hyundai | Hyundai Motor America
+Kia | Kia America
+Volkswagen | Volkswagen Group | VW
+BMW | BMW Group
+Mercedes-Benz | Mercedes-Benz Group
+Daimler Truck
+Volvo Group | AB Volvo
+Volvo Cars
+Renault | Renault Group
+Subaru | Subaru of America
+Mazda
+Rivian
+Harley-Davidson
+BorgWarner
+Lear
+Aptiv
+Magna International
+Adient
+Goodyear | Goodyear Tire & Rubber
+Bridgestone
+Michelin
+Denso
+ZF Friedrichshafen | ZF Group
+Forvia | Faurecia
+
+# --- Aerospace and defense ---
+Lockheed Martin
+RTX | Raytheon | Raytheon Technologies | Pratt & Whitney | Collins Aerospace
+Boeing
+Northrop Grumman
+General Dynamics | Gulfstream Aerospace
+L3Harris | L3Harris Technologies
+Huntington Ingalls Industries
+BAE Systems
+Textron | Textron Aviation | Bell Textron
+TransDigm
+Howmet Aerospace
+Airbus
+Safran
+Thales
+Rolls-Royce
+Bombardier
+SpaceX | Space Exploration Technologies
+Blue Origin
+Anduril | Anduril Industries
+
+# --- Energy: oil, gas, pipelines, services ---
+ExxonMobil | Exxon Mobil | Exxon
+Chevron
+ConocoPhillips
+Phillips 66
+Marathon Petroleum
+Valero | Valero Energy
+Occidental Petroleum
+EOG Resources
+Devon Energy
+Baker Hughes
+Halliburton
+SLB | Schlumberger
+Kinder Morgan
+Williams Companies
+Enterprise Products Partners
+Energy Transfer
+Shell
+BP
+TotalEnergies
+Equinor
+Eni
+
+# --- Energy: utilities and power ---
+Duke Energy
+NextEra Energy | Florida Power & Light
+Dominion Energy
+Exelon
+American Electric Power | AEP
+Xcel Energy
+Entergy
+FirstEnergy
+PG&E | Pacific Gas and Electric
+Edison International | Southern California Edison
+Sempra
+Consolidated Edison | Con Edison
+PSEG | Public Service Enterprise Group
+DTE Energy
+CenterPoint Energy
+Constellation Energy
+NRG Energy
+Eversource Energy | Eversource
+National Grid
+Iberdrola | Avangrid
+Enel
+EDF
+Engie
+E.ON
+RWE
+Orsted
+Centrica | British Gas
+SSE plc
+Siemens Energy
+
+# --- Construction, engineering, real estate, environmental ---
+Bechtel
+Kiewit
+Fluor
+AECOM
+Jacobs Solutions | Jacobs Engineering
+KBR
+Turner Construction
+Skanska
+Vinci
+Bouygues
+Balfour Beatty
+Quanta Services
+EMCOR Group | EMCOR
+D.R. Horton
+Lennar
+PulteGroup
+Prologis
+WM | Waste Management
+Republic Services
+Veolia
