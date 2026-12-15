@@ -48,7 +48,10 @@ jobs:
   evals:
     name: Extraction evals
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The CI subset takes about 16 minutes on a CPU runner (measured with
+    # qwen3:1.7b, thinking off). The nightly full set is 110 postings on
+    # qwen3:4b, a few times slower, so it gets 3 hours.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full) && 180 || 60 }}
     env:
       HAS_EVALS_KEY: ${{ secrets.EVALS_DEPLOY_KEY != '' }}
       MODEL: ${{ inputs.model || (github.event_name == 'schedule' && 'qwen3:4b') || 'qwen3:1.7b' }}
