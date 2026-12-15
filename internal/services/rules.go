@@ -82,13 +82,15 @@ type RuleInput struct {
 
 // RuleSettings are the rules that are choices rather than word lists.
 type RuleSettings struct {
-	// Levels are the accepted seniority levels; empty accepts every level.
+	// Levels are the accepted seniority levels; empty or all of them
+	// accepts every level. They are stored as ticked.
 	// A title that names no level always passes.
 	Levels []SeniorityLevel `json:"levels"`
 	// MaxYearsRequired (0–50, or null for no limit) is applied once AI
 	// extraction reads the years a posting asks for (phase 3).
 	MaxYearsRequired *int `json:"maxYearsRequired"`
-	// WorkModes are the accepted work modes; empty accepts every mode.
+	// WorkModes are the accepted work modes; empty or all three accepts
+	// every mode. They are stored as ticked.
 	WorkModes []WorkMode `json:"workModes"`
 }
 
@@ -218,12 +220,6 @@ func (s *RulesService) SetRuleSettings(ctx context.Context, settings RuleSetting
 			modes[m] = true
 			rs.WorkModes = append(rs.WorkModes, sources.WorkMode(m))
 		}
-	}
-	if len(modes) == 3 {
-		rs.WorkModes = nil // all three is the same as no limit
-	}
-	if len(seen) == len(rules.Levels) {
-		rs.Levels = nil
 	}
 	if err := rules.SaveSettings(ctx, s.q, rs); err != nil {
 		return RulesView{}, err

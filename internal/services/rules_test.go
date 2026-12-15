@@ -145,10 +145,11 @@ func TestRuleSettings(t *testing.T) {
 	if len(v.Settings.Levels) != 2 || *v.Settings.MaxYearsRequired != 3 || len(v.Settings.WorkModes) != 1 {
 		t.Errorf("settings = %+v", v.Settings)
 	}
-	// All three work modes is the same as no limit.
+	// Settings come back as ticked: all three work modes stay all three,
+	// and accept the same postings as none.
 	v, err = rs.SetRuleSettings(ctx, RuleSettings{WorkModes: []WorkMode{WorkModeRemote, WorkModeHybrid, WorkModeOnsite}})
-	if err != nil || len(v.Settings.WorkModes) != 0 || v.Settings.MaxYearsRequired != nil || len(v.Settings.Levels) != 0 {
-		t.Errorf("settings = %+v err %v", v.Settings, err)
+	if err != nil || len(v.Settings.WorkModes) != 3 || v.Settings.MaxYearsRequired != nil || len(v.Settings.Levels) != 0 || v.Summary.Shown != 3 {
+		t.Errorf("settings = %+v summary %+v err %v", v.Settings, v.Summary, err)
 	}
 	bad := 51
 	for _, in := range []RuleSettings{{Levels: []SeniorityLevel{"wizard"}}, {MaxYearsRequired: &bad}, {WorkModes: []WorkMode{"moon"}}} {
