@@ -755,6 +755,7 @@ func queryOnce(q string) ([]map[string]string, error) {
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests:
 			secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+			secs = min(max(secs, 0), 300) // never wait on the server's word for long
 			return nil, retryAfter{err, time.Duration(secs) * time.Second}
 		case resp.StatusCode >= 500:
 			return nil, err
@@ -769,7 +770,8 @@ func queryOnce(q string) ([]map[string]string, error) {
 			} `json:"bindings"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+	// A full answer is a few megabytes; refuse anything far bigger.
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<20)).Decode(&res); err != nil {
 		return nil, fmt.Errorf("decode results: %w", err)
 	}
 	rows := make([]map[string]string, len(res.Results.Bindings))

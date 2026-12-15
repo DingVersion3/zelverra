@@ -164,7 +164,8 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 	if p.Partial {
 		return sighting(ctx, q, sourceID, p.Key, now)
 	}
-	p.Title, p.Company = strings.TrimSpace(p.Title), strings.TrimSpace(p.Company)
+	p.Title, p.Company = capField(p.Title, maxTitle), capField(p.Company, maxCompany)
+	p.Locations = capLocations(p.Locations)
 	// Links come from third parties: only https links reach the screen.
 	p.URL, p.ApplyURL = sources.SafeLink(p.URL), sources.SafeLink(p.ApplyURL)
 	if p.ApplyURL == "" {
@@ -255,6 +256,51 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 // this; a source that sends megabytes on every check would otherwise grow
 // the version history without limit.
 const maxDescription = 256 << 10
+
+// Limits, in characters, on the short fields of a posting. Real values are
+// far shorter; a source sending more is broken or hostile, and the rules
+// read these fields on every check. The company limit matches the longest
+// name the Companies screen accepts, so a saved name can always match.
+const (
+	maxTitle     = 500
+	maxCompany   = 200
+	maxLocation  = 200
+	maxLocations = 50
+)
+
+// capField trims s and cuts it to at most max characters.
+func capField(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s // max bytes is at most max characters
+	}
+	n := 0
+	for i := range s {
+		if n == max {
+			return strings.TrimSpace(s[:i])
+		}
+		n++
+	}
+	return s
+}
+
+// capLocations keeps at most maxLocations non-empty locations, each cut to
+// maxLocation characters.
+func capLocations(locs []string) []string {
+	if locs == nil {
+		return nil
+	}
+	out := make([]string, 0, min(len(locs), maxLocations))
+	for _, l := range locs {
+		if len(out) == maxLocations {
+			break
+		}
+		if l = capField(l, maxLocation); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
 
 func capText(s string) string {
 	if len(s) <= maxDescription {

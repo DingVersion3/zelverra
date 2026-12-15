@@ -102,6 +102,9 @@ type PostingSummary struct {
 	// FilterReason says in plain words why the user's rules hide this
 	// posting, or is "" when they don't.
 	FilterReason string `json:"filterReason"`
+	// FilterSettings names the settings screen where the user can change
+	// what hides this posting, or is "" when nothing hides it.
+	FilterSettings FilterSettings `json:"filterSettings"`
 	// FoundAt is when Zelverra first saw it; PostedAt is when the source
 	// says it was published, or "" if unknown. Both RFC 3339.
 	FoundAt  string `json:"foundAt"`
@@ -354,7 +357,8 @@ func summary(r postings.Row) PostingSummary {
 		ID: r.ID, Title: r.Title, Company: r.Company, Locations: r.LocationList,
 		WorkModes: []WorkMode{}, Salary: r.Salary, Status: PostingStatus(r.Status),
 		Tier: CompanyTier(r.Tier), FilterReason: filterReason(r.FilterCode, r.FilterDetail, r.Company),
-		FoundAt: rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
+		FilterSettings: filterSettings(r.FilterCode),
+		FoundAt:        rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
 		CanShortlist: canShortlist(PostingStatus(r.Status)),
 	}
 	if out.Locations == nil {

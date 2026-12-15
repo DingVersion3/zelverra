@@ -590,16 +590,25 @@ var placeAliases = func() []placeAlias {
 }()
 
 // canonPlace rewrites every alias in s to its group's short form.
+// Each alias is one pass over s that copies it once, however many times the
+// alias appears.
 func canonPlace(s string) string {
 	for _, a := range placeAliases {
-		for from := 0; ; {
-			start, end := findWord(s, from, a.from, true)
-			if start < 0 {
-				break
-			}
-			s = s[:start] + a.to + s[end:]
-			from = start + len(a.to)
+		start, end := findWord(s, 0, a.from, true)
+		if start < 0 {
+			continue
 		}
+		var b strings.Builder
+		b.Grow(len(s))
+		prev := 0
+		for start >= 0 {
+			b.WriteString(s[prev:start])
+			b.WriteString(a.to)
+			prev = end
+			start, end = findWord(s, end, a.from, true)
+		}
+		b.WriteString(s[prev:])
+		s = b.String()
 	}
 	return s
 }

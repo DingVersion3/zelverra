@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -61,7 +62,7 @@ func TestRulesChangeWhichPostingsShow(t *testing.T) {
 		t.Errorf("list shows %q", got)
 	}
 	page, _ := e.postings.ListPostings(ctx, PostingQuery{Statuses: []PostingStatus{StatusFilteredOut}})
-	if page.Total != 1 || page.FilteredOut != 1 || page.Postings[0].FilterReason != `The title contains "senior"` || page.Postings[0].Status != StatusFilteredOut {
+	if page.Total != 1 || page.FilteredOut != 1 || page.Postings[0].FilterReason != `The title contains "senior"` || page.Postings[0].FilterSettings != FilterSettingsRules || page.Postings[0].Status != StatusFilteredOut {
 		t.Errorf("filtered page = %+v", page)
 	}
 
@@ -172,7 +173,7 @@ func TestCompanies(t *testing.T) {
 		t.Fatalf("after block = %+v err %v", v, err)
 	}
 	page, _ := e.postings.ListPostings(ctx, PostingQuery{Statuses: []PostingStatus{StatusFilteredOut}})
-	if len(page.Postings) != 2 || page.Postings[0].FilterReason != "Bolt Grocers is on your blocklist" || page.Postings[0].Tier != TierBlocked {
+	if len(page.Postings) != 2 || page.Postings[0].FilterReason != "Bolt Grocers is on your blocklist" || page.Postings[0].FilterSettings != FilterSettingsCompanies || page.Postings[0].Tier != TierBlocked {
 		t.Errorf("blocked postings = %+v", page.Postings)
 	}
 	if _, err := cs.AddCompany(ctx, CompanyInput{Name: "bolt grocers", List: CompanyListBlocked}); err == nil {
@@ -219,5 +220,50 @@ func TestSearchCompanies(t *testing.T) {
 	}
 	if got, _ := cs.SearchCompanies(ctx, "%"); len(got) != 0 {
 		t.Errorf("a wildcard matched %+v", got)
+	}
+}
+
+// Refilter reads postings in batches; every batch must be checked.
+func TestRefilterCoversEveryBatch(t *testing.T) {
+	e, rs, _ := rulesEnv(t)
+	ctx := context.Background()
+	var many []sources.Posting
+	for i := range 450 {
+		key := fmt.Sprintf("b:%d", i)
+		many = append(many, sources.Posting{Key: key, Company: "Delta Freight", Title: fmt.Sprintf("Senior Driver %d", i),
+			Description: fmt.Sprintf("Route %d.", i), URL: "https://example.com/" + key})
+	}
+	var srcID int64
+	if err := e.conn.QueryRowContext(ctx, "SELECT id FROM sources LIMIT 1").Scan(&srcID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postings.New(e.conn).Ingest(ctx, srcID, sources.Result{Postings: many}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := rs.AddRule(ctx, RuleInput{Kind: RuleTitleExclude, Value: "senior"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Summary.FilteredOut != 451 || v.Summary.Shown != 2 {
+		t.Errorf("summary = %+v, want 451 hidden and 2 shown", v.Summary)
+	}
+	if page, err := e.postings.ListPostings(ctx, PostingQuery{}); err != nil || page.Total != 2 || page.Postings[0].FilterSettings != FilterSettingsNone {
+		t.Errorf("shown page = %+v, err %v", page, err)
+	}
+}
+
+func TestRuleListLimit(t *testing.T) {
+	_, rs, _ := rulesEnv(t)
+	ctx := context.Background()
+	for i := range maxRulesPerKind {
+		if _, err := rs.AddRule(ctx, RuleInput{Kind: RuleKeywordExclude, Value: fmt.Sprintf("word%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := rs.AddRule(ctx, RuleInput{Kind: RuleKeywordExclude, Value: "one more"}); err == nil || !strings.Contains(err.Error(), "up to 200") {
+		t.Errorf("rule over the limit: err %v", err)
+	}
+	if _, err := rs.AddRule(ctx, RuleInput{Kind: RuleTitleInclude, Value: "engineer"}); err != nil {
+		t.Errorf("other lists still take rules: %v", err)
 	}
 }

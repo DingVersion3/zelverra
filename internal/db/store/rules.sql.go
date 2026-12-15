@@ -47,6 +47,17 @@ func (q *Queries) CountFilteredOut(ctx context.Context) ([]CountFilteredOutRow, 
 	return items, nil
 }
 
+const countRulesOfKind = `-- name: CountRulesOfKind :one
+SELECT COUNT(*) FROM rules WHERE kind = ?
+`
+
+func (q *Queries) CountRulesOfKind(ctx context.Context, kind string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRulesOfKind, kind)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countShown = `-- name: CountShown :one
 SELECT count(*) FROM postings
 WHERE status != 'filtered_out' AND closed_at IS NULL AND duplicate_of IS NULL
@@ -207,7 +218,15 @@ SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
                       WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
 FROM postings p
+WHERE p.id > ?1
+ORDER BY p.id
+LIMIT ?2
 `
+
+type ListPostingsToFilterParams struct {
+	AfterID int64
+	MaxRows int64
+}
 
 type ListPostingsToFilterRow struct {
 	ID           int64
@@ -223,9 +242,10 @@ type ListPostingsToFilterRow struct {
 	Description  string
 }
 
-// Every posting with what the rules read: its newest text included.
-func (q *Queries) ListPostingsToFilter(ctx context.Context) ([]ListPostingsToFilterRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPostingsToFilter)
+// A batch of postings after an id, with what the rules read: its newest
+// text included.
+func (q *Queries) ListPostingsToFilter(ctx context.Context, arg ListPostingsToFilterParams) ([]ListPostingsToFilterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPostingsToFilter, arg.AfterID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}

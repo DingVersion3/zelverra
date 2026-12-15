@@ -1,6 +1,9 @@
 -- name: ListRules :many
 SELECT * FROM rules ORDER BY kind, id;
 
+-- name: CountRulesOfKind :one
+SELECT COUNT(*) FROM rules WHERE kind = ?;
+
 -- name: GetRule :one
 SELECT * FROM rules WHERE id = ?;
 
@@ -34,12 +37,16 @@ RETURNING *;
 DELETE FROM companies WHERE id = ?;
 
 -- name: ListPostingsToFilter :many
--- Every posting with what the rules read: its newest text included.
+-- A batch of postings after an id, with what the rules read: its newest
+-- text included.
 SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
        p.tier, p.filter_code, p.filter_rule_id, p.filter_detail,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
                       WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
-FROM postings p;
+FROM postings p
+WHERE p.id > sqlc.arg(after_id)
+ORDER BY p.id
+LIMIT sqlc.arg(max_rows);
 
 -- name: SetPostingFilter :exec
 UPDATE postings

@@ -62,6 +62,28 @@ const (
 	TierBlocked      CompanyTier = "blocked"
 )
 
+// FilterSettings names a settings screen that holds the rule hiding a
+// posting.
+type FilterSettings string
+
+const (
+	FilterSettingsNone      FilterSettings = ""
+	FilterSettingsRules     FilterSettings = "rules"
+	FilterSettingsCompanies FilterSettings = "companies"
+)
+
+// filterSettings says which screen holds the rule behind a filter code.
+func filterSettings(code string) FilterSettings {
+	switch rules.Code(code) {
+	case "":
+		return FilterSettingsNone
+	case rules.CodeBlocked, rules.CodeTierBig, rules.CodeTierSmall:
+		return FilterSettingsCompanies
+	default:
+		return FilterSettingsRules
+	}
+}
+
 // Rule is one of the user's rules.
 type Rule struct {
 	ID    int64    `json:"id"`
@@ -143,6 +165,14 @@ func (s *RulesService) AddRule(ctx context.Context, input RuleInput) (RulesView,
 	kind, value, err := checkRule(input)
 	if err != nil {
 		return RulesView{}, err
+	}
+	// Every rule is checked against every posting, so the lists stay short.
+	n, err := s.q.CountRulesOfKind(ctx, string(kind))
+	if err != nil {
+		return RulesView{}, fmt.Errorf("count rules: %w", err)
+	}
+	if n >= maxRulesPerKind {
+		return RulesView{}, fmt.Errorf("you can have up to %d rules in one list", maxRulesPerKind)
 	}
 	_, err = s.q.CreateRule(ctx, store.CreateRuleParams{Kind: string(kind), Value: value, NormValue: rules.NormValue(value)})
 	if isUniqueViolation(err) {
@@ -273,6 +303,9 @@ func summarize(c postings.FilterCounts) FilterSummary {
 
 // maxRuleLength bounds a rule's value: rules are words and places, not text.
 const maxRuleLength = 100
+
+// maxRulesPerKind bounds each rule list.
+const maxRulesPerKind = 200
 
 func checkRule(in RuleInput) (RuleKind, string, error) {
 	ok := false
