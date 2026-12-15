@@ -3,8 +3,12 @@ import { useEffect, useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 
 interface YearsFieldProps {
-  /** The saved value from the RulesView; null means no limit. */
+  /**
+   * The value to show: the saved one, or the one being saved. Null means no
+   * limit.
+   */
   value: number | null;
+  /** True while a change to this field is still saving. */
   busy: boolean;
   /** A backend error from the last save of this field. */
   error: string | null;
@@ -13,7 +17,8 @@ interface YearsFieldProps {
 
 /**
  * "Most years of experience": saved on Enter or when focus leaves the field.
- * Escape puts back the saved value. Empty means no limit.
+ * Escape puts back the saved value. Empty means no limit. The screen queues
+ * the save behind any other settings change, so nothing is dropped.
  */
 export function YearsField({ value, busy, error, onSave }: YearsFieldProps) {
   const id = useId();
@@ -29,7 +34,6 @@ export function YearsField({ value, busy, error, onSave }: YearsFieldProps) {
   }, [saved]);
 
   const commit = () => {
-    if (busy) return;
     const trimmed = text.trim();
     if (trimmed === saved) {
       setLocalError(null);
@@ -82,7 +86,6 @@ export function YearsField({ value, busy, error, onSave }: YearsFieldProps) {
             }
           }}
           onBlur={commit}
-          readOnly={busy}
           aria-busy={busy || undefined}
           aria-invalid={shownError ? true : undefined}
           aria-describedby={shownError ? `${noteId} ${errorId}` : noteId}

@@ -1,7 +1,5 @@
 import { useId, type ReactNode } from "react";
 
-import { cn } from "@/lib/utils";
-
 export interface CheckboxOption<T extends string> {
   value: T;
   label: string;
@@ -15,7 +13,7 @@ interface CheckboxGroupProps<T extends string> {
   note?: ReactNode;
   options: CheckboxOption<T>[];
   checked: readonly T[];
-  /** While true the boxes ignore changes and show as disabled. */
+  /** True while a change to these boxes is still saving. */
   busy?: boolean;
   /** A backend error from the last save, shown under the boxes. */
   error?: string | null;
@@ -23,9 +21,10 @@ interface CheckboxGroupProps<T extends string> {
 }
 
 /**
- * A row of native checkboxes in a fieldset. While a save is in flight the
- * boxes are marked aria-disabled and ignore changes instead of becoming
- * disabled, so keyboard focus stays where it was.
+ * A row of native checkboxes in a fieldset. The boxes always take the user's
+ * change: the screen shows it at once and queues the save, and puts the box
+ * back with an error if the save fails. They never become disabled, so
+ * keyboard focus stays where it was.
  */
 export function CheckboxGroup<T extends string>({
   legend,
@@ -61,25 +60,12 @@ export function CheckboxGroup<T extends string>({
                 id={id}
                 type="checkbox"
                 checked={isChecked}
-                aria-disabled={busy || undefined}
                 aria-describedby={option.hint ? `${id}-hint` : undefined}
-                onChange={(event) => {
-                  if (busy) return;
-                  onToggle(option.value, event.target.checked);
-                }}
-                className={cn(
-                  "mt-0.5 size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                  busy && "cursor-wait opacity-50",
-                )}
+                onChange={(event) => onToggle(option.value, event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               />
               <div className="text-sm leading-5">
-                <label
-                  htmlFor={id}
-                  className={cn(
-                    "cursor-pointer text-foreground",
-                    busy && "cursor-wait opacity-50",
-                  )}
-                >
+                <label htmlFor={id} className="cursor-pointer text-foreground">
                   {option.label}
                 </label>
                 {option.hint ? (

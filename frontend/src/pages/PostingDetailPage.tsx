@@ -174,7 +174,10 @@ export function PostingDetailPage() {
               </div>
             </div>
             {hiddenByRules && summary ? (
-              <HiddenByRulesNotice tier={summary.tier} reason={summary.filterReason} />
+              <HiddenByRulesNotice
+                settings={summary.filterSettings}
+                reason={summary.filterReason}
+              />
             ) : null}
           </header>
 
