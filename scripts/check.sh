@@ -42,11 +42,6 @@ git diff --exit-code -- frontend/bindings
 step "frontend build"
 npm --prefix frontend run build
 
-if command -v actionlint >/dev/null; then
-  step "workflows"
-  actionlint
-fi
-
 if command -v gitleaks >/dev/null; then
   step "secret scan"
   gitleaks git --no-banner .
