@@ -519,7 +519,7 @@ export function PostingsPage() {
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead
-                  className="w-[23%] xl:w-[26%]"
+                  className="w-[22%] xl:w-[26%]"
                   aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}
                 >
                   <SortHeaderButton
@@ -547,7 +547,7 @@ export function PostingsPage() {
                   Salary
                 </TableHead>
                 <TableHead
-                  className="w-[16%] xl:w-[12%]"
+                  className="w-[19%] xl:w-[14%]"
                   aria-sort={
                     state.sort === PostingSort.SortByFound ||
                     state.sort === PostingSort.SortByPosted
@@ -560,7 +560,7 @@ export function PostingsPage() {
                   <DateSortHeader state={state} onSort={handleSort} />
                 </TableHead>
                 <TableHead
-                  className="w-[31%] xl:w-[29%]"
+                  className="w-[29%] xl:w-[27%]"
                   aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}
                 >
                   <SortHeaderButton
@@ -598,7 +598,7 @@ export function PostingsPage() {
                   <TableCell className="hidden xl:table-cell truncate text-muted-foreground tabular-nums">
                     {posting.salary || "—"}
                   </TableCell>
-                  <TableCell className="truncate text-muted-foreground tabular-nums">
+                  <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
                     {relativeTime(
                       state.sort === PostingSort.SortByPosted
                         ? posting.postedAt
