@@ -18,7 +18,14 @@ const focusRing =
 
 function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   const location = useLocation();
-  const isActive = location.pathname === item.path;
+  // Match by prefix so a sub-route (e.g. /postings/:id) keeps its parent's
+  // item selected. The home item matches only exactly, so every other route
+  // does not also highlight Home.
+  const isActive =
+    item.path === "/"
+      ? location.pathname === "/"
+      : location.pathname === item.path ||
+        location.pathname.startsWith(`${item.path}/`);
 
   const link = (
     <NavLink

@@ -1,0 +1,664 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  FileText,
+  Filter,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Events } from "@wailsio/runtime";
+
+import {
+  PostingService,
+  SourceService,
+  PostingSort,
+  PostingStatus,
+  WorkMode,
+  type PostingSummary,
+} from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
+import { PostingsNew } from "../../bindings/events";
+import {
+  PAGE_SIZE,
+  POSTING_STATUSES,
+  WORK_MODES,
+  listStateFromParams,
+  locationLine,
+  paramsFromListState,
+  statusLabel,
+  toQuery,
+  workModeLabel,
+  type ListState,
+} from "@/lib/postings";
+import { cleanError } from "@/lib/errors";
+import { relativeTime } from "@/lib/sources";
+import { AddPostingLinkDialog } from "@/pages/postings/AddPostingLinkDialog";
+import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/ErrorState";
+import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+type LoadState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready" };
+
+const sortButtonClass =
+  "inline-flex items-center gap-1 rounded-md font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+
+function ariaSortFor(
+  state: ListState,
+  key: PostingSort,
+): "ascending" | "descending" | undefined {
+  if (state.sort !== key) return undefined;
+  return state.descending ? "descending" : "ascending";
+}
+
+function SortHeaderButton({
+  label,
+  sortKey,
+  state,
+  onSort,
+}: {
+  label: string;
+  sortKey: PostingSort;
+  state: ListState;
+  onSort: (key: PostingSort) => void;
+}) {
+  const active = state.sort === sortKey;
+  const Arrow = state.descending ? ArrowDown : ArrowUp;
+  return (
+    <button type="button" onClick={() => onSort(sortKey)} className={sortButtonClass}>
+      {label}
+      {active ? <Arrow className="size-3.5" aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
+function DateSortHeader({
+  state,
+  onSort,
+}: {
+  state: ListState;
+  onSort: (key: PostingSort) => void;
+}) {
+  const dateSort =
+    state.sort === PostingSort.SortByPosted
+      ? PostingSort.SortByPosted
+      : PostingSort.SortByFound;
+  const active =
+    state.sort === PostingSort.SortByFound || state.sort === PostingSort.SortByPosted;
+  const Arrow = state.descending ? ArrowDown : ArrowUp;
+  return (
+    <div className="flex items-center gap-0.5">
+      <button type="button" onClick={() => onSort(dateSort)} className={sortButtonClass}>
+        {dateSort === PostingSort.SortByPosted ? "Posted" : "Found"}
+        {active ? <Arrow className="size-3.5" aria-hidden="true" /> : null}
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="Choose which date to sort by"
+            className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            <ChevronsUpDown className="size-3.5" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuLabel>Sort by date</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={dateSort}
+            onValueChange={(value) => onSort(value as PostingSort)}
+          >
+            <DropdownMenuRadioItem value={PostingSort.SortByFound}>
+              Found
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value={PostingSort.SortByPosted}>
+              Posted
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function FilterMenu<T extends string>({
+  label,
+  options,
+  selected,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  selected: T[];
+  onChange: (next: T[]) => void;
+}) {
+  const count = selected.length;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          <Filter className="size-4" aria-hidden="true" />
+          {label}
+          {count > 0 ? (
+            <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-xs font-semibold text-primary">
+              {count}
+            </span>
+          ) : null}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+        {options.map((option) => (
+          <DropdownMenuCheckboxItem
+            key={option.value}
+            checked={selected.includes(option.value)}
+            onCheckedChange={(checked) =>
+              onChange(
+                checked
+                  ? [...selected, option.value]
+                  : selected.filter((value) => value !== option.value),
+              )
+            }
+          >
+            {option.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function PostingsTableSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading postings"
+      className="rounded-lg border border-border"
+    >
+      <div className="flex items-center gap-4 border-b border-border px-3 py-2.5">
+        {[40, 20, 25, 15, 15].map((width, index) => (
+          <div
+            key={index}
+            className="h-4 animate-pulse rounded-md bg-muted"
+            style={{ width: `${width}%` }}
+          />
+        ))}
+      </div>
+      {Array.from({ length: 8 }).map((_, index) => (
+        <div
+          key={index}
+          className="flex items-center gap-4 border-b border-border px-3 py-3 last:border-0"
+        >
+          <div className="h-4 w-2/5 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/5 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/5 animate-pulse rounded-md bg-muted" />
+          <div className="h-4 w-1/6 animate-pulse rounded-md bg-muted" />
+          <div className="h-6 w-20 animate-pulse rounded-md bg-muted" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PostingsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const state = useMemo(() => listStateFromParams(searchParams), [searchParams]);
+
+  const [searchInput, setSearchInput] = useState(state.search);
+  const [addOpen, setAddOpen] = useState(false);
+  const [hasSources, setHasSources] = useState(true);
+  const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
+  const [result, setResult] = useState<{
+    postings: PostingSummary[];
+    total: number;
+  }>({ postings: [], total: 0 });
+
+  const query = useMemo(() => toQuery(state), [state]);
+
+  const queryString = searchParams.toString();
+  const listUrl = queryString ? `/postings?${queryString}` : "/postings";
+
+  // All list-state changes replace the current history entry so sorting,
+  // filtering and searching do not pile up Back entries. The detail screen's
+  // Back link already restores state via location.state.
+  const applyState = useCallback(
+    (patch: Partial<ListState> | ((current: ListState) => ListState)) => {
+      setSearchParams(
+        (prev) => {
+          const current = listStateFromParams(prev);
+          const next =
+            typeof patch === "function"
+              ? patch(current)
+              : { ...current, ...patch };
+          return paramsFromListState(next);
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  // A silent reload keeps the current rows on screen; a normal one shows the
+  // skeleton. The background Refresh action reloads silently.
+  const load = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const silent = opts?.silent ?? false;
+      if (!silent) setLoadState({ status: "loading" });
+      try {
+        const page = await PostingService.ListPostings(query);
+        setResult({ postings: page.postings ?? [], total: page.total });
+        setLoadState({ status: "ready" });
+      } catch {
+        if (silent) {
+          toast.error("Couldn't refresh postings.");
+        } else {
+          setLoadState({ status: "error" });
+        }
+      }
+    },
+    [query],
+  );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Learn whether any source exists, to pick the right empty state.
+  useEffect(() => {
+    let cancelled = false;
+    SourceService.ListSources()
+      .then((sources) => {
+        if (!cancelled) setHasSources((sources ?? []).length > 0);
+      })
+      .catch(() => {
+        if (!cancelled) setHasSources(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Keep the search box in sync with the URL (clear filters, back/forward).
+  useEffect(() => {
+    setSearchInput(state.search);
+  }, [state.search]);
+
+  // Push a settled search into the URL, debounced. The timeout is keyed on
+  // the immediate input so Clear filters cancels any pending push instead of
+  // resurrecting the old query.
+  useEffect(() => {
+    if (searchInput === state.search) return;
+    const id = window.setTimeout(() => {
+      applyState((current) =>
+        current.search === searchInput
+          ? current
+          : { ...current, search: searchInput, page: 1 },
+      );
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [searchInput, state.search, applyState]);
+
+  // New postings found in the background: a quiet toast with a Refresh action.
+  // The list never reloads or reorders on its own.
+  useEffect(() => {
+    const off = Events.On(PostingsNew, (event) => {
+      const count = event.data.count;
+      toast(`${count} new ${count === 1 ? "posting" : "postings"}`, {
+        description: "Refresh to see them.",
+        action: { label: "Refresh", onClick: () => void load({ silent: true }) },
+      });
+    });
+    return () => off();
+  }, [load]);
+
+  const handleSort = (key: PostingSort) => {
+    applyState((current) => {
+      if (current.sort === key) return { ...current, descending: !current.descending };
+      const descending =
+        key === PostingSort.SortByFound || key === PostingSort.SortByPosted;
+      return { ...current, sort: key, descending };
+    });
+  };
+
+  const setStatuses = (statuses: PostingStatus[]) =>
+    applyState({ statuses, page: 1 });
+  const setWorkModes = (workModes: WorkMode[]) =>
+    applyState({ workModes, page: 1 });
+  const setIncludeClosed = (includeClosed: boolean) =>
+    applyState({ includeClosed, page: 1 });
+  const setPage = (page: number) => applyState({ page });
+
+  const clearFilters = () => {
+    setSearchInput("");
+    applyState((current) => ({
+      ...current,
+      statuses: [],
+      workModes: [],
+      search: "",
+      includeClosed: false,
+      page: 1,
+    }));
+  };
+
+  const openPosting = (id: number) => {
+    navigate(`/postings/${id}`, { state: { from: listUrl } });
+  };
+
+  const handleShortlist = async (event: React.MouseEvent, id: number) => {
+    event.stopPropagation();
+    try {
+      const updated = await PostingService.Shortlist(id);
+      setResult((prev) => ({
+        ...prev,
+        postings: prev.postings.map((posting) =>
+          posting.id === id ? updated : posting,
+        ),
+      }));
+    } catch (err) {
+      toast.error(cleanError(err));
+    }
+  };
+
+  const handleAdded = () => {
+    void load({ silent: true });
+    toast.success("Posting added.");
+  };
+
+  const statusOptions = POSTING_STATUSES.map((status) => ({
+    value: status,
+    label: statusLabel(status),
+  }));
+  const modeOptions = WORK_MODES.map((mode) => ({
+    value: mode,
+    label: workModeLabel(mode),
+  }));
+
+  const totalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
+  const firstRow = result.total === 0 ? 0 : (state.page - 1) * PAGE_SIZE + 1;
+  const lastRow = Math.min(state.page * PAGE_SIZE, result.total);
+
+  const hasActiveFilters =
+    state.statuses.length > 0 || state.workModes.length > 0 || state.search !== "";
+
+  return (
+    <div className="p-6 md:p-8">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <PageHeader
+          title="Postings"
+          description="Jobs that match your rules."
+          className="mb-0"
+        />
+        <Button onClick={() => setAddOpen(true)}>
+          <Plus aria-hidden="true" />
+          Add link
+        </Button>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Search title or company"
+            aria-label="Search postings"
+            className="pl-9 pr-9"
+          />
+          {searchInput ? (
+            <button
+              type="button"
+              onClick={() => setSearchInput("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <FilterMenu
+          label="Status"
+          options={statusOptions}
+          selected={state.statuses}
+          onChange={setStatuses}
+        />
+        <FilterMenu
+          label="Work mode"
+          options={modeOptions}
+          selected={state.workModes}
+          onChange={setWorkModes}
+        />
+
+        <div className="flex items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm">
+          <Switch
+            checked={state.includeClosed}
+            onCheckedChange={setIncludeClosed}
+            aria-label="Show closed postings"
+          />
+          <span>Show closed</span>
+        </div>
+      </div>
+
+      {loadState.status === "loading" ? (
+        <PostingsTableSkeleton />
+      ) : loadState.status === "error" ? (
+        <ErrorState
+          title="Couldn't load postings"
+          message="Something went wrong reading postings. Try again."
+          onRetry={() => void load()}
+        />
+      ) : result.postings.length === 0 ? (
+        !hasSources ? (
+          <EmptyState
+            icon={FileText}
+            title="No postings yet. Add a source to start finding jobs."
+            action={
+              <Button onClick={() => navigate("/settings/sources")}>
+                Go to Sources
+              </Button>
+            }
+          />
+        ) : hasActiveFilters ? (
+          <EmptyState
+            icon={FileText}
+            title="No postings match these filters."
+            action={
+              <Button variant="outline" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={FileText}
+            title="No postings yet."
+            action={
+              <Button onClick={() => setAddOpen(true)}>
+                <Plus aria-hidden="true" />
+                Add link
+              </Button>
+            }
+          />
+        )
+      ) : (
+        <div className="rounded-lg border border-border">
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead
+                  className="w-[22%] xl:w-[26%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByTitle)}
+                >
+                  <SortHeaderButton
+                    label="Title"
+                    sortKey={PostingSort.SortByTitle}
+                    state={state}
+                    onSort={handleSort}
+                  />
+                </TableHead>
+                <TableHead
+                  className="w-[15%] xl:w-[13%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByCompany)}
+                >
+                  <SortHeaderButton
+                    label="Company"
+                    sortKey={PostingSort.SortByCompany}
+                    state={state}
+                    onSort={handleSort}
+                  />
+                </TableHead>
+                <TableHead className="w-[15%] whitespace-normal xl:w-[13%]">
+                  Location &amp; mode
+                </TableHead>
+                <TableHead className="hidden xl:table-cell xl:w-[7%]">
+                  Salary
+                </TableHead>
+                <TableHead
+                  className="w-[19%] xl:w-[14%]"
+                  aria-sort={
+                    state.sort === PostingSort.SortByFound ||
+                    state.sort === PostingSort.SortByPosted
+                      ? state.descending
+                        ? "descending"
+                        : "ascending"
+                      : undefined
+                  }
+                >
+                  <DateSortHeader state={state} onSort={handleSort} />
+                </TableHead>
+                <TableHead
+                  className="w-[29%] xl:w-[27%]"
+                  aria-sort={ariaSortFor(state, PostingSort.SortByStatus)}
+                >
+                  <SortHeaderButton
+                    label="Status"
+                    sortKey={PostingSort.SortByStatus}
+                    state={state}
+                    onSort={handleSort}
+                  />
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {result.postings.map((posting) => (
+                <TableRow
+                  key={posting.id}
+                  onClick={() => openPosting(posting.id)}
+                  className="cursor-pointer"
+                >
+                  <TableCell className="whitespace-normal p-3">
+                    <Link
+                      to={`/postings/${posting.id}`}
+                      state={{ from: listUrl }}
+                      onClick={(event) => event.stopPropagation()}
+                      className="break-words rounded-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      {posting.title}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-words text-foreground">
+                    {posting.company}
+                  </TableCell>
+                  <TableCell className="truncate text-muted-foreground">
+                    {locationLine(posting.locations, posting.workModes)}
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell truncate text-muted-foreground tabular-nums">
+                    {posting.salary || "—"}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
+                    {relativeTime(
+                      state.sort === PostingSort.SortByPosted
+                        ? posting.postedAt
+                        : posting.foundAt,
+                    ) ?? "—"}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <StatusChip status={posting.status} />
+                      {posting.canShortlist ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(event) => void handleShortlist(event, posting.id)}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <BookmarkPlus aria-hidden="true" />
+                          Shortlist
+                        </Button>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2.5">
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {firstRow}–{lastRow} of {result.total}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={state.page <= 1}
+                onClick={() => setPage(state.page - 1)}
+              >
+                <ChevronLeft aria-hidden="true" />
+                Prev
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={state.page >= totalPages}
+                onClick={() => setPage(state.page + 1)}
+              >
+                Next
+                <ChevronRight aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AddPostingLinkDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onAdded={handleAdded}
+      />
+    </div>
+  );
+}

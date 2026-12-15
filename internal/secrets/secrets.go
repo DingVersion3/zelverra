@@ -25,7 +25,7 @@ const (
 	BackendDatabase Backend = "database"
 )
 
-// Store keeps secrets by name, such as "source.adzuna.api_key".
+// Store keeps secrets by name, such as "source.7.api_key".
 type Store interface {
 	Get(ctx context.Context, name string) (string, error)
 	Set(ctx context.Context, name, value string) error

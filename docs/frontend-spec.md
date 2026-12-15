@@ -109,11 +109,13 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 ### Postings list
 
 - **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where one applies. Ghost-flagged postings are hidden here.
-- **Actions:** sort, filter by status, tier or work mode, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
+- **Actions:** sort, filter by status, tier or work mode, search by title or company, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
+- **Pasted links:** a link on Greenhouse, Lever, Ashby or SmartRecruiters is read through that board's public API. Any other site (LinkedIn included) is never fetched, so the user also types the job title and company.
+- **States:** a posting that has left its board is hidden unless the user turns on "Show closed". New postings found in the background appear as a quiet toast with a Refresh action; the list never reorders under the user.
 
 ### Posting detail
 
-- **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the version history (edits and reposts), and the ghost signals behind any ghost score.
+- **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the posting's full text, the version history (first seen, edited, closed, reopened, each with the text as it was then), and the ghost signals behind any ghost score.
 - **Actions:** open the posting in the browser, shortlist, and report a bad posting as misread, wrong match or scam.
 - **States:** a posting with no AI extraction yet shows its title and link with facts marked as pending.
 
@@ -146,8 +148,8 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Sources
 
-- **Shows:** every built-in source with an on or off switch, an API key field where the source needs one, generic feed URLs, and each source's health with its last error.
-- **Actions:** enable or disable a source, paste a key, add or remove a feed URL, and retry a failed source.
+- **Shows:** the sources the user added, grouped as company boards, aggregators and feeds. Each has an on or off switch, its health (working, failing with its last error, not checked yet, or off), when it was last checked and how many postings it returned, and key fields where the source needs a key. A saved key is never shown: only that one is saved.
+- **Actions:** add a source (pick a type, then fill the fields that type asks for, such as company name and board name for a company board), edit or remove it, enable or disable it, save or clear its key, retry one source, and check all sources now.
 - **States:** a failing source shows its name and error here and in the shared failure banner.
 
 ### AI providers and router

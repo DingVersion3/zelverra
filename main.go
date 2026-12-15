@@ -10,14 +10,32 @@ import (
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/paths"
+	"github.com/DingVersion3/zelverra/internal/poller"
+	"github.com/DingVersion3/zelverra/internal/postings"
 	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/services"
+	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
 // The built frontend is embedded into the binary.
 //
 //go:embed all:frontend/dist
 var assets embed.FS
+
+// Events the backend sends the frontend. Registering them here gives the
+// frontend typed event data in the generated bindings.
+func init() {
+	application.RegisterEvent[services.SourceHealthEvent](services.EventSourceHealth)
+	application.RegisterEvent[services.NewPostingsEvent](services.EventNewPostings)
+	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
+}
+
+// emit sends an event to the frontend once the app is running.
+func emit(name string, data any) {
+	if app := application.Get(); app != nil {
+		app.Event.Emit(name, data)
+	}
+}
 
 func main() {
 	ctx := context.Background()
@@ -41,11 +59,17 @@ func main() {
 		log.Print("no OS credential store found; secrets will be kept encrypted in the database")
 	}
 
+	registry := sources.NewRegistry(sources.NewClient())
+	postingStore := postings.New(conn)
+	checker := poller.New(conn, registry, postingStore, secretStore)
+
 	app := application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
 			application.NewService(services.NewSettingsService(queries)),
+			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
+			application.NewService(services.NewPostingService(conn, postingStore, registry)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -62,7 +86,15 @@ func main() {
 		MinWidth:  1024,
 		MinHeight: 700,
 		URL:       "/",
+		// The webview's own menu offers "Open link in new window", which
+		// would load untrusted job pages inside the app.
+		DefaultContextMenuDisabled: true,
 	})
+
+	// Check sources in the background until the app quits.
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	defer stopPolling()
+	go checker.Run(pollCtx)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

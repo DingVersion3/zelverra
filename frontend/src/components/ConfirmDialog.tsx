@@ -1,0 +1,109 @@
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+
+interface ConfirmDialogProps {
+  /** The text on the button that opens the dialog. */
+  triggerLabel: string;
+  /** The dialog heading, usually an action like "Remove source". */
+  title: string;
+  /** Names what will be removed, in plain words. */
+  description: React.ReactNode;
+  /** Text on the confirm button. */
+  confirmLabel?: string;
+  /** Called when the user confirms. */
+  onConfirm: () => void | Promise<void>;
+  /** Whether the confirm button is busy; disables it while true. */
+  busy?: boolean;
+  /** Visually destructive confirm button. */
+  destructive?: boolean;
+}
+
+/**
+ * A shared confirmation that names what will be removed before it goes.
+ * Reused for removing a source and clearing a source's saved key. If the
+ * action fails, the error is shown inline and the dialog stays open.
+ */
+export function ConfirmDialog({
+  triggerLabel,
+  title,
+  description,
+  confirmLabel = "Remove",
+  onConfirm,
+  busy = false,
+  destructive = true,
+}: ConfirmDialogProps) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setError(null);
+  };
+
+  const handleConfirm = async () => {
+    setError(null);
+    try {
+      await onConfirm();
+      setOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
+      <AlertDialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={
+            destructive
+              ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
+              : undefined
+          }
+        >
+          {triggerLabel}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+          >
+            {error}
+          </p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant={destructive ? "destructive" : "default"}
+            disabled={busy}
+            onClick={(event) => {
+              event.preventDefault();
+              void handleConfirm();
+            }}
+          >
+            {confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
