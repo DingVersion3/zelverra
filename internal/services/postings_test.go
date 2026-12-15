@@ -42,7 +42,7 @@ func TestListAndGetPostings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Description != "Wrangle robots." || d.ApplyURL == "" || d.Facts.State != stubFacts(p.ID).State {
+	if d.Description != "Wrangle robots." || d.ApplyURL == "" || d.Facts.State != ExtractionPending {
 		t.Errorf("detail = %+v", d)
 	}
 	if again, err := e.postings.ReadPostingAgain(ctx, p.ID); err != nil || again.Summary.ID != p.ID {
@@ -148,23 +148,5 @@ func TestShortlist(t *testing.T) {
 	}
 	if _, err := e.postings.Shortlist(ctx, 9999); err == nil {
 		t.Error("missing posting should fail")
-	}
-}
-
-// Until extraction lands, the stub covers every state with lists never nil.
-func TestStubFacts(t *testing.T) {
-	seen := map[ExtractionState]bool{}
-	for id := int64(1); id <= 5; id++ {
-		f := stubFacts(id)
-		seen[f.State] = true
-		if f.Stack == nil || f.WorkModes == nil || f.Locations == nil || f.Ambiguities == nil {
-			t.Errorf("stub %d has a nil list: %+v", id, f)
-		}
-		if (f.State == ExtractionDone) != (f.Salary != nil) || (f.State == ExtractionFailed) != (f.Error != "") {
-			t.Errorf("stub %d facts don't fit its state: %+v", id, f)
-		}
-	}
-	if len(seen) != 5 {
-		t.Errorf("stub states = %v", seen)
 	}
 }

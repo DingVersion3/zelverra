@@ -3,13 +3,17 @@ package services
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/postings"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
@@ -73,8 +77,8 @@ const (
 	ExtractionDone ExtractionState = "done"
 	// ExtractionFailed: every try failed; Error says why. Facts are empty.
 	ExtractionFailed ExtractionState = "failed"
-	// ExtractionSkipped: the user's rules filtered the posting out before
-	// any AI call, so it was not read. Facts are empty.
+	// ExtractionSkipped: the user's rules filtered the posting out, or it
+	// closed, before any AI call, so it was not read. Facts are empty.
 	ExtractionSkipped ExtractionState = "skipped"
 	// ExtractionNoModel: no AI model is set up or none passed the check
 	// set, so nothing can read it yet. Facts are empty.
@@ -242,11 +246,13 @@ type PostingService struct {
 	q        *store.Queries
 	store    *postings.Store
 	registry *sources.Registry
+	worker   *extract.Worker
 }
 
-// NewPostingService returns the service.
-func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry) *PostingService {
-	return &PostingService{q: store.New(db), store: ps, registry: registry}
+// NewPostingService returns the service. worker is the extraction worker
+// that reads postings' facts; it may be nil, in tests.
+func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry, worker *extract.Worker) *PostingService {
+	return &PostingService{q: store.New(db), store: ps, registry: registry, worker: worker}
 }
 
 // ListPostings returns one page of postings.
@@ -308,10 +314,14 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	if err != nil {
 		return PostingDetail{}, err
 	}
+	facts, err := s.facts(ctx, r)
+	if err != nil {
+		return PostingDetail{}, err
+	}
 	d := PostingDetail{
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
-		Facts:    stubFacts(id),
+		Facts:    facts,
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {
@@ -328,7 +338,28 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 // ReadPostingAgain asks AI extraction to read a posting again, for one
 // whose extraction failed. It returns the posting with its facts pending.
 func (s *PostingService) ReadPostingAgain(ctx context.Context, id int64) (PostingDetail, error) {
-	return s.GetPosting(ctx, id)
+	r, err := s.store.Get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PostingDetail{}, fmt.Errorf("posting %d not found", id)
+	}
+	if err != nil {
+		return PostingDetail{}, err
+	}
+	if _, err := s.q.ResetFactsAttempts(ctx, store.ResetFactsAttemptsParams{ContentHash: r.ContentHash, SchemaVersion: extract.SchemaVersion}); err != nil {
+		return PostingDetail{}, fmt.Errorf("read posting %d again: %w", id, err)
+	}
+	if s.worker != nil {
+		s.worker.Wake()
+	}
+	d, err := s.GetPosting(ctx, id)
+	if err != nil {
+		return PostingDetail{}, err
+	}
+	switch d.Facts.State {
+	case ExtractionFailed, ExtractionNoModel:
+		d.Facts = emptyFacts(ExtractionPending)
+	}
+	return d, nil
 }
 
 // AddPostingLink tracks a posting the user found anywhere. Links on
@@ -453,33 +484,111 @@ func emptyFacts(state ExtractionState) PostingFacts {
 	return PostingFacts{State: state, Stack: []string{}, WorkModes: []WorkMode{}, Locations: []string{}, Ambiguities: []Ambiguity{}}
 }
 
-// stubFacts is stub data until extraction lands in phase 3: it cycles
-// postings through done (with an ambiguity), pending, failed, skipped and
-// no_model so every state can be built and seen.
-func stubFacts(id int64) PostingFacts {
-	switch id % 5 {
-	case 0:
-		years, lo, hi := 2, 24.0, 31.5
-		f := emptyFacts(ExtractionDone)
-		f.Seniority = "entry"
-		f.YearsRequired = &years
-		f.Stack = []string{"Customer service", "Point-of-sale systems", "Forklift certification"}
-		f.WorkModes = []WorkMode{WorkModeOnsite}
-		f.Locations = []string{"Springfield, IL"}
-		f.Salary = &SalaryFacts{Min: &lo, Max: &hi, Currency: "USD", Period: SalaryHour, Text: "$24–$31.50 an hour"}
-		f.Ambiguities = []Ambiguity{{Field: FactWorkModes, Phrase: "occasional travel between our two stores", Question: "Is a job with some travel between stores fine for you?"}}
-		f.Model = "qwen3:4b"
-		f.ExtractedAt = "2026-12-15T10:00:00Z"
-		return f
-	case 1:
-		return emptyFacts(ExtractionPending)
-	case 2:
+// facts returns what extraction knows about a posting's current text.
+func (s *PostingService) facts(ctx context.Context, r postings.Row) (PostingFacts, error) {
+	row, err := s.q.GetPostingFacts(ctx, store.GetPostingFactsParams{ContentHash: r.ContentHash, SchemaVersion: extract.SchemaVersion})
+	switch {
+	case err == nil && row.State == extract.StateDone:
+		return doneFacts(row)
+	case err == nil && row.State == extract.StateFailed && row.Attempts >= extract.MaxAttempts:
 		f := emptyFacts(ExtractionFailed)
-		f.Error = "Every AI model failed to read this posting: the model's reply was not valid."
-		return f
-	case 3:
-		return emptyFacts(ExtractionSkipped)
-	default:
-		return emptyFacts(ExtractionNoModel)
+		f.Error = row.Error
+		return f, nil
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return PostingFacts{}, fmt.Errorf("read facts of posting %d: %w", r.ID, err)
 	}
+	// Not read yet. Only open postings the rules let through are read.
+	switch {
+	case PostingStatus(r.Status) == StatusFilteredOut || r.ClosedAt.Valid:
+		return emptyFacts(ExtractionSkipped), nil
+	case s.worker != nil && s.worker.NoModel():
+		return emptyFacts(ExtractionNoModel), nil
+	}
+	return emptyFacts(ExtractionPending), nil
+}
+
+// doneFacts maps cached facts to the screen's shape.
+func doneFacts(row store.PostingFact) (PostingFacts, error) {
+	var x extract.Facts
+	if err := json.Unmarshal([]byte(row.Facts), &x); err != nil {
+		return PostingFacts{}, fmt.Errorf("read stored facts: %w", err)
+	}
+	f := emptyFacts(ExtractionDone)
+	if x.Seniority != "unknown" {
+		f.Seniority = Seniority(x.Seniority)
+	}
+	f.YearsRequired = x.YearsRequired
+	f.Stack = append(f.Stack, x.Stack...)
+	for _, m := range x.WorkModes {
+		f.WorkModes = append(f.WorkModes, WorkMode(m))
+	}
+	f.Locations = append(f.Locations, x.Locations...)
+	if sal := x.Salary; sal != nil {
+		f.Salary = &SalaryFacts{
+			Min: sal.Min, Max: sal.Max, Currency: sal.Currency, Period: SalaryPeriod(sal.Period),
+			Text: salaryText(sal.Min, sal.Max, sal.Currency, sal.Period),
+		}
+	}
+	for _, a := range x.Ambiguities {
+		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: a.Question})
+	}
+	f.Model = row.Model
+	f.ExtractedAt = rfc3339(row.ExtractedAt)
+	return f, nil
+}
+
+// currencySymbols are written before the amount; other currencies are
+// written as their code and a space ("CHF 90,000").
+var currencySymbols = map[string]string{"USD": "$", "EUR": "\u20ac", "GBP": "\u00a3", "JPY": "\u00a5", "INR": "\u20b9"}
+
+var periodWords = map[string]string{"hour": "an hour", "day": "a day", "week": "a week", "month": "a month", "year": "a year"}
+
+// salaryText writes pay out for display: "$24–$31.50 an hour", "Up to
+// $90,000 a year", "From $20 an hour" or "€40,000 a year".
+func salaryText(lo, hi *float64, currency, period string) string {
+	amount := func(v float64) string {
+		if sym, ok := currencySymbols[currency]; ok {
+			return sym + formatAmount(v)
+		}
+		return currency + " " + formatAmount(v)
+	}
+	var s string
+	switch {
+	case lo != nil && hi != nil && *lo == *hi:
+		s = amount(*lo)
+	case lo != nil && hi != nil:
+		s = amount(*lo) + "\u2013" + amount(*hi)
+	case hi != nil:
+		s = "Up to " + amount(*hi)
+	case lo != nil:
+		s = "From " + amount(*lo)
+	default:
+		return ""
+	}
+	if w, ok := periodWords[period]; ok {
+		s += " " + w
+	}
+	return s
+}
+
+// formatAmount writes a whole amount with thousands separators and any
+// other with two decimals: 90000 -> "90,000", 31.5 -> "31.50".
+func formatAmount(v float64) string {
+	whole := math.Floor(v)
+	cents := int64(math.Round((v - whole) * 100))
+	if cents == 100 {
+		whole, cents = whole+1, 0
+	}
+	digits := strconv.FormatFloat(whole, 'f', 0, 64)
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if cents != 0 {
+		fmt.Fprintf(&b, ".%02d", cents)
+	}
+	return b.String()
 }
