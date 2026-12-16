@@ -54,8 +54,11 @@ export function ReorderSlots(ids: number[] | null): $CancellablePromise<$models.
 }
 
 /**
- * UpdateSlot edits a slot. An empty APIKey keeps the saved key. The slot
- * gets a fresh start (no cooldown, no refused key) and a new check-set run.
+ * UpdateSlot edits a slot. An empty APIKey keeps the saved key, unless
+ * the edit sends the slot somewhere else (another adapter, or another
+ * scheme, host or port): the saved key was given for the old address and
+ * is removed rather than sent to the new one. The slot gets a fresh start
+ * (no cooldown, no refused key) and a new check-set run.
  */
 export function UpdateSlot(id: number, $in: $models.SlotInput): $CancellablePromise<$models.Slot> {
     return $Call.ByID(2732021621, id, $in);
