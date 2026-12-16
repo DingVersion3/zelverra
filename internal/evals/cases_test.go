@@ -124,3 +124,16 @@ func caseIDs(cs []Case) string {
 	}
 	return strings.Join(ids, " ")
 }
+
+// TestLoadDirSkipsLinks: a linked .json file is refused, not read.
+func TestLoadDirSkipsLinks(t *testing.T) {
+	outside := writeFiles(t, map[string]string{"secret.json": caseJSON("outside", "a", true)})
+	dir := writeFiles(t, map[string]string{"good.json": caseJSON("good", "a", true)})
+	if err := os.Symlink(filepath.Join(outside, "secret.json"), filepath.Join(dir, "link.json")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	_, err := LoadDir(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "link.json: not a regular file") {
+		t.Errorf("LoadDir with a linked case = %v", err)
+	}
+}
