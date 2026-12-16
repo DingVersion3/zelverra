@@ -262,7 +262,7 @@ Built once and reused on every screen, so the same thing always looks the same.
 | Ghost and evergreen labels | A ghost flag with its score, or an evergreen label; visually distinct from status chips | Postings list, detail, ghost and evergreen lists |
 | Source failure banner | Source name and error, with a link to the Sources screen. Stays until the source recovers or is turned off | Top of every screen |
 | Slot status badge | Available, cooling down with a countdown, key refused, or not checked | Home, AI providers and router |
-| External link | Opens in the user's default browser, never inside the app window | Anywhere a posting or apply URL appears |
+| External link | Opens in the user's default browser through `SystemService.OpenURL`, never inside the app window. Right-click opens a small menu: Open in browser, Copy link. Copying shows "Link copied" and closes the menu. If no browser opens, a toast says so and offers Copy link | Anywhere a posting or apply URL appears |
 | Loading state | A skeleton of the screen's layout | Every screen |
 | Empty state | One sentence saying why it is empty and the one action that fills it | Every list |
 | Error state | What failed in plain words and a retry button | Every screen |

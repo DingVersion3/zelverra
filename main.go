@@ -104,6 +104,7 @@ func main() {
 			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
+			application.NewService(services.NewSystemService()),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

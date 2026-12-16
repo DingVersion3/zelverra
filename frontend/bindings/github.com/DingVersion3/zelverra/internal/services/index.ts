@@ -7,13 +7,15 @@ import * as RouterService from "./routerservice.js";
 import * as RulesService from "./rulesservice.js";
 import * as SettingsService from "./settingsservice.js";
 import * as SourceService from "./sourceservice.js";
+import * as SystemService from "./systemservice.js";
 export {
     CompanyService,
     PostingService,
     RouterService,
     RulesService,
     SettingsService,
-    SourceService
+    SourceService,
+    SystemService
 };
 
 export {

@@ -340,7 +340,9 @@ func TestRouterOutputRetriedOnce(t *testing.T) {
 		t.Fatalf("Do = %+v, %v after %d calls", rep, err, e.ai.count("flaky"))
 	}
 	r := e.row(t, a)
-	if r.CooldownUntil.Valid || r.LastError == "" || StateOf(r, e.r.Now()) != StateAvailable {
+	// Bad output is about the posting: the slot stays available, with no
+	// error on its card.
+	if r.CooldownUntil.Valid || r.LastError != "" || StateOf(r, e.r.Now()) != StateAvailable {
 		t.Errorf("slot after bad output = %+v", r)
 	}
 
@@ -513,8 +515,8 @@ func TestRouterRefusedRequest(t *testing.T) {
 			t.Fatalf("Do on a refused posting = %v, want an OutputError", err)
 		}
 		for _, id := range []int64{a, b} {
-			if r := e.row(t, id); r.CooldownUntil.Valid || r.LastError == "" {
-				t.Errorf("slot %d after a refused posting = %+v, want available with a last error", id, r)
+			if r := e.row(t, id); r.CooldownUntil.Valid || r.LastError != "" {
+				t.Errorf("slot %d after a refused posting = %+v, want available with no error", id, r)
 			}
 		}
 	}

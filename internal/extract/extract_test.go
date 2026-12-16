@@ -40,7 +40,7 @@ func (d *scriptDoer) Do(_ context.Context, req ai.Request, validate ai.Validator
 
 func TestExtract(t *testing.T) {
 	ctx := context.Background()
-	bad := string(edit("ambiguities", `[{"field": "salary", "phrase": "a made-up phrase", "question": "?"}]`))
+	bad := string(edit("seniority", `"rockstar"`))
 	d := &scriptDoer{replies: []string{`{"oops": true}`, bad, validReply}}
 	f, reply, err := Extract(ctx, d, sampleInput)
 	if err != nil || d.tries != 3 || f.Title != "Cashier" || reply.SlotID != 3 {

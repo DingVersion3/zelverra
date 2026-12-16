@@ -379,7 +379,10 @@ func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, e
 	case errors.As(err, &conf):
 		werr = r.coolDown(ctx, s.ID, now.Add(ConfigCooldown), msg)
 	case errors.As(err, &out), errors.As(err, &rej):
-		werr = r.q.SetSlotLastError(ctx, store.SetSlotLastErrorParams{LastError: msg, ID: s.ID})
+		// About one posting, not the slot: the posting's own facts say
+		// so, and the slot's card keeps showing the slot's health.
+		r.mu.Unlock()
+		return msg
 	case errors.As(err, &limit):
 		werr = r.coolDown(ctx, s.ID, now.Add(LimitCooldown(limit.RetryAfter)), msg)
 	default:

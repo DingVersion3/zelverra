@@ -216,16 +216,16 @@ func ambiguities(raws []json.RawMessage, in Input) ([]Ambiguity, error) {
 		if !slices.Contains(AmbiguityFields, a.Field) {
 			return nil, fmt.Errorf("ambiguity %d is about a field that does not exist", i+1)
 		}
+		// An ambiguity that quotes nothing from the posting, or asks
+		// nothing, is dropped: the rest of the reading is still good, and
+		// only a phrase really in the posting may become a question.
 		phrase := clean(a.Phrase, 1<<20)
 		norm := normPhrase(phrase)
-		if norm == "" {
-			return nil, fmt.Errorf("ambiguity %d has no phrase", i+1)
-		}
-		if !strings.Contains(haystack, norm) {
-			return nil, fmt.Errorf("ambiguity %d quotes a phrase that is not in the posting", i+1)
+		if norm == "" || !strings.Contains(haystack, norm) {
+			continue
 		}
 		if a.Question = clean(a.Question, maxQuestion); a.Question == "" {
-			return nil, fmt.Errorf("ambiguity %d has no question", i+1)
+			continue
 		}
 		key := a.Field + "\x00" + norm
 		if seen[key] || len(out) == maxAmbiguities {
