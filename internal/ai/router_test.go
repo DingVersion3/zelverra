@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -603,5 +604,55 @@ func TestRouterNilFactory(t *testing.T) {
 	var ce *ConfigError
 	if _, err := r.ForSlot(id).Do(context.Background(), Request{}, nil); !errors.As(err, &ce) {
 		t.Errorf("nil factory = %v, want ConfigError", err)
+	}
+}
+
+// TestRouterPersonalResolvesNames: a host that is local only by its name
+// must resolve to local addresses before personal data goes to it.
+func TestRouterPersonalResolvesNames(t *testing.T) {
+	e := newRouterEnv(t)
+	funnel := e.slot(t, AdapterOpenAI, "https://box.tail1234.ts.net/v1", "funnel")
+	resolved := []netip.Addr{netip.MustParseAddr("203.0.113.7")} // public, as Funnel resolves
+	e.r.lookup = func(context.Context, string) ([]netip.Addr, error) { return resolved, nil }
+	if _, err := e.do(t, Request{Personal: true}); !errors.Is(err, ErrNoSlot) || e.ai.count("funnel") != 0 {
+		t.Fatalf("personal request to a public .ts.net host = %v", err)
+	}
+	// Mixed answers count as public too.
+	resolved = []netip.Addr{netip.MustParseAddr("100.101.1.2"), netip.MustParseAddr("203.0.113.7")}
+	if _, err := e.do(t, Request{Personal: true}); !errors.Is(err, ErrNoSlot) {
+		t.Errorf("mixed answers = %v", err)
+	}
+	e.r.lookup = func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }
+	if _, err := e.do(t, Request{Personal: true}); !errors.Is(err, ErrNoSlot) {
+		t.Errorf("unresolvable = %v", err)
+	}
+	// On the tailnet it resolves to Tailscale's range: used.
+	resolved = []netip.Addr{netip.MustParseAddr("100.101.1.2"), netip.MustParseAddr("fd7a:115c:a1e0::1")}
+	e.r.lookup = func(context.Context, string) ([]netip.Addr, error) { return resolved, nil }
+	if rep, err := e.do(t, Request{Personal: true}); err != nil || rep.SlotID != funnel {
+		t.Errorf("tailnet host = %+v, %v", rep, err)
+	}
+	// Other requests are unaffected.
+	resolved = []netip.Addr{netip.MustParseAddr("203.0.113.7")}
+	if rep, err := e.do(t, Request{}); err != nil || rep.SlotID != funnel {
+		t.Errorf("other request = %+v, %v", rep, err)
+	}
+}
+
+func TestPlainForPersonal(t *testing.T) {
+	echo := errors.New("bad request: Robin Vale, robin.vale@example.com, Baker at Made-up Bakery")
+	for _, err := range []error{
+		&RejectedError{Err: echo}, &ConfigError{Err: echo}, &AuthError{Err: echo},
+		&LimitError{Err: echo}, &UnavailableError{Err: echo}, echo,
+	} {
+		if got := plainFor(Request{Personal: true}, err, ""); strings.Contains(got, "Robin") {
+			t.Errorf("%T: personal message quotes the provider: %q", err, got)
+		}
+		if got := plainFor(Request{}, err, ""); !strings.Contains(got, "Robin") {
+			t.Errorf("%T: other message lost the provider's words: %q", err, got)
+		}
+	}
+	if got := plainFor(Request{Personal: true}, &OutputError{Err: errors.New("skills: too many")}, ""); !strings.Contains(got, "too many") {
+		t.Errorf("own validator message dropped: %q", got)
 	}
 }

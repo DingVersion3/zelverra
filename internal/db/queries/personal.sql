@@ -53,3 +53,12 @@ ON CONFLICT (fingerprint) DO UPDATE SET given_at = excluded.given_at;
 
 -- name: DeleteAllCloudConsent :exec
 DELETE FROM cloud_consent;
+
+-- name: DeleteAllPersonalFiles :exec
+DELETE FROM personal_files;
+
+-- name: DeleteImportReading :exec
+DELETE FROM import_reading;
+
+-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = ?;

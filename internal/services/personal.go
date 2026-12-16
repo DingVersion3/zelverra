@@ -213,6 +213,8 @@ type personalData interface {
 	cloudConsent(ctx context.Context) (CloudConsent, error)
 	giveConsent(ctx context.Context, keys []string) (CloudConsent, error)
 	withdrawConsent(ctx context.Context) error
+	erase(ctx context.Context) error
+	locked() bool
 
 	copyPanel(ctx context.Context) (CopyPanel, error)
 }
@@ -269,6 +271,21 @@ func (s *FactBankService) SaveEducation(ctx context.Context, e Education) (Educa
 // DeleteEducation removes a school or certificate.
 func (s *FactBankService) DeleteEducation(ctx context.Context, id int64) error {
 	return s.d.deleteEntry(ctx, "education", id)
+}
+
+// IsLocked reports whether the saved personal data can't be unlocked:
+// its key is missing from the system's credential store or is a different
+// one. Every read or write then fails until the key is back (unlock the
+// keyring and restart) or the data is erased.
+func (s *FactBankService) IsLocked(ctx context.Context) (bool, error) {
+	return s.d.locked(), nil
+}
+
+// ErasePersonalData deletes the fact bank, the imported files, any draft
+// and the cloud opt-in, and starts again with a new key. It works while
+// the data is locked. It cannot be undone.
+func (s *FactBankService) ErasePersonalData(ctx context.Context) error {
+	return s.d.erase(ctx)
 }
 
 // ImportService imports resumes and cover letters and has them read.

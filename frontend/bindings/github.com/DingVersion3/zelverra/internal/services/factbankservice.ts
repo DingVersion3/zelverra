@@ -43,10 +43,29 @@ export function DeleteSkill(id: number): $CancellablePromise<void> {
 }
 
 /**
+ * ErasePersonalData deletes the fact bank, the imported files, any draft
+ * and the cloud opt-in, and starts again with a new key. It works while
+ * the data is locked. It cannot be undone.
+ */
+export function ErasePersonalData(): $CancellablePromise<void> {
+    return $Call.ByID(587804657);
+}
+
+/**
  * GetFactBank returns the whole fact bank. Empty sections are empty lists.
  */
 export function GetFactBank(): $CancellablePromise<$models.FactBank> {
     return $Call.ByID(2040745775);
+}
+
+/**
+ * IsLocked reports whether the saved personal data can't be unlocked:
+ * its key is missing from the system's credential store or is a different
+ * one. Every read or write then fails until the key is back (unlock the
+ * keyring and restart) or the data is erased.
+ */
+export function IsLocked(): $CancellablePromise<boolean> {
+    return $Call.ByID(3465590447);
 }
 
 /**
