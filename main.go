@@ -4,11 +4,15 @@ import (
 	"context"
 	"embed"
 	"log"
+	"log/slog"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/evals"
+	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/paths"
 	"github.com/DingVersion3/zelverra/internal/poller"
 	"github.com/DingVersion3/zelverra/internal/postings"
@@ -28,6 +32,8 @@ func init() {
 	application.RegisterEvent[services.SourceHealthEvent](services.EventSourceHealth)
 	application.RegisterEvent[services.NewPostingsEvent](services.EventNewPostings)
 	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
+	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
+	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -63,19 +69,49 @@ func main() {
 	postingStore := postings.New(conn)
 	checker := poller.New(conn, registry, postingStore, secretStore)
 
+	// AI extraction reads the facts of postings the rules let through. It
+	// wakes whenever postings are stored (by the poller or a pasted link)
+	// or the rules re-run, and every few minutes.
+	// The AI router picks the first slot, in the user's order, that has
+	// passed the check set and is not cooling down.
+	aiHTTP := ai.NewHTTPClient()
+	aiRouter := ai.NewRouter(conn, secretStore, func(c ai.SlotConfig) (ai.Provider, error) {
+		return ai.NewProvider(c, aiHTTP)
+	})
+	extractor := extract.NewWorker(conn, aiRouter, postingStore.Rejudge)
+	extractor.OnFacts = func(n int) { emit(services.EventFactsReady, services.FactsReadyEvent{Count: n}) }
+	postingStore.OnChange = extractor.Wake
+	// Private feed tokens saved in plain text by an older version move
+	// into the credential store before anything reads the settings.
+	if n, err := checker.MovePrivateParts(ctx); err != nil {
+		log.Printf("move private feed tokens to the credential store: %v", err)
+	} else if n > 0 {
+		log.Printf("moved the private part of %d feed addresses to the credential store", n)
+	}
+
+	// A slot is used only once it passes the built-in check set.
+	routerService := services.NewRouterService(conn, secretStore, emit, aiRouter, evals.CheckSetChecker{})
+	routerService.Waiting = extractor.Waiting
+	routerService.SlotReady = extractor.Wake
+
 	app := application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
 			application.NewService(services.NewSettingsService(queries)),
 			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
-			application.NewService(services.NewPostingService(conn, postingStore, registry)),
+			application.NewService(services.NewPostingService(conn, postingStore, registry, extractor)),
+			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
+			application.NewService(services.NewSystemService()),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		// Info, never Debug: at Debug, Wails logs every bound call's
+		// arguments, API keys included.
+		LogLevel: slog.LevelInfo,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
@@ -103,6 +139,7 @@ func main() {
 		if _, err := postingStore.Refilter(pollCtx); err != nil {
 			log.Printf("re-run rules at start: %v", err)
 		}
+		go extractor.Run(pollCtx)
 		checker.Run(pollCtx)
 	}()
 

@@ -123,6 +123,14 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Actions:** open the posting in the browser, shortlist, and report a bad posting as misread, wrong match or scam.
 - **States:**
   - A posting with no AI extraction yet shows its title and link, with the facts marked as pending.
+  - The facts panel follows `PostingFacts.state`:
+    - **done:** shows the facts, plus which model read them and when. Years show `yearsText` ("No experience required", "6 months", "3 years" or "Not stated"); a null salary shows "Salary not found".
+    - **pending:** waiting for a model.
+    - **failed:** shows the error, with a **Read again** action (`ReadPostingAgain`).
+    - **skipped:** the rules hid the posting before any AI call, so it wasn't read.
+    - **no_model:** no AI model is set up yet, with a link to AI providers and router.
+  - Facts update without a reload when `postings:facts` fires.
+  - Each ambiguity shows its exact quoted phrase and its plain-words question beside the fact it is about. They become review-queue questions in phase 5.
   - A posting the rules hide says why near the top, with a link to Rules (or to Companies when a company choice hid it).
 
 ### Review queue
@@ -184,11 +192,23 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Shows:** the sources the user added, grouped as company boards, aggregators and feeds. Each has an on or off switch, its health (working, failing with its last error, not checked yet, or off), when it was last checked and how many postings it returned, and key fields where the source needs a key. A saved key is never shown: only that one is saved.
 - **Actions:** add a source (pick a type, then fill the fields that type asks for, such as company name and board name for a company board), edit or remove it, enable or disable it, save or clear its key, retry one source, and check all sources now.
 - **States:** a failing source shows its name and error here and in the shared failure banner.
+- **Private feed addresses:** the part of a feed's address after "?" (often a private token) is kept in the system's credential store and never shown. When `Source.privateParts` names a field, the screen shows that address without its private part, plus a short note under the field: the private part is saved, editing the address as shown keeps it, and pasting a full address replaces it.
 
 ### AI providers and router
 
-- **Shows:** the ranked list of slots. Each slot shows its adapter (OpenAI-compatible or Anthropic), model name, local or cloud, whether it passes the eval set, and whether it is available or cooling down, with a countdown.
-- **Actions:** reorder slots by dragging, add a slot (base URL, optional API key and model name, or API key and model name for Anthropic), and remove a slot. Key fields are masked and never shown again after saving.
+- **Shows:**
+  - The ranked list of slots. Each slot shows its adapter (OpenAI-compatible or Anthropic), model name, base URL, and local or cloud.
+  - Its result on the check set (the labelled sample postings shipped with the app): not checked yet, checking, or passed or failed with its score against the pass mark.
+  - Its status: available, cooling down with a countdown, key refused, or not checked. Its last error, if any.
+  - Above the list, which slot is in use now and how many postings are waiting to be read.
+- **Actions:**
+  - Reorder slots by dragging, with up and down buttons for the keyboard.
+  - Add a slot: base URL, optional API key and model name, or API key and model name for Anthropic.
+  - Edit a slot: a blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
+  - Run the check set again, and remove a slot.
+  - Key fields are masked and never shown again after saving.
+  - The base URL must be https, except http to localhost for a model on this computer; the backend's error says so.
+- **States:** a new or edited slot runs the check set in the background. The slot updates when `router:slot` fires. Only slots that passed are used.
 
 ### Local model
 
@@ -241,8 +261,8 @@ Built once and reused on every screen, so the same thing always looks the same.
 | Status chip | One of the 10 statuses, coloured as in Look and feel | Postings list, detail, tracker, home |
 | Ghost and evergreen labels | A ghost flag with its score, or an evergreen label; visually distinct from status chips | Postings list, detail, ghost and evergreen lists |
 | Source failure banner | Source name and error, with a link to the Sources screen. Stays until the source recovers or is turned off | Top of every screen |
-| Slot status badge | Available, or cooling down with a countdown | Home, AI providers and router |
-| External link | Opens in the user's default browser, never inside the app window | Anywhere a posting or apply URL appears |
+| Slot status badge | Available, cooling down with a countdown, key refused, or not checked | Home, AI providers and router |
+| External link | Opens in the user's default browser through `SystemService.OpenURL`, never inside the app window. Right-click opens a small menu: Open in browser, Copy link. Copying shows "Link copied" and closes the menu. If no browser opens, a toast says so and offers Copy link | Anywhere a posting or apply URL appears |
 | Loading state | A skeleton of the screen's layout | Every screen |
 | Empty state | One sentence saying why it is empty and the one action that fills it | Every list |
 | Error state | What failed in plain words and a retry button | Every screen |

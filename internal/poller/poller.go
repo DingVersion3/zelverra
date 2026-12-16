@@ -7,7 +7,9 @@ package poller
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +45,105 @@ const (
 // SecretName is the credential-store name of one source's credential.
 func SecretName(sourceID int64, field string) string {
 	return "source." + strconv.FormatInt(sourceID, 10) + "." + field
+}
+
+// PrivatePartName is the credential-store name of the private part of a
+// source's URL setting (see sources.Info.PrivateURLFields).
+func PrivatePartName(sourceID int64, field string) string {
+	return SecretName(sourceID, field+".private")
+}
+
+// PrivateMarkKey is the settings key that marks a URL field whose private
+// part is in the credential store. Its value is random: it keeps two
+// sources that differ only in their private parts apart in the settings
+// (which must be unique per kind) without saying anything about them.
+func PrivateMarkKey(field string) string { return field + ".private" }
+
+// NewPrivateMark returns a fresh random value for PrivateMarkKey.
+func NewPrivateMark() string {
+	var b [8]byte
+	rand.Read(b[:]) // never fails
+	return hex.EncodeToString(b[:])
+}
+
+// WithPrivateParts returns cfg with the private part of each private URL
+// field joined back on from the credential store, and without the marks.
+func WithPrivateParts(ctx context.Context, sec secrets.Store, sourceID int64, info sources.Info, cfg sources.Config) (sources.Config, error) {
+	if len(info.PrivateURLFields) == 0 {
+		return cfg, nil
+	}
+	out := make(sources.Config, len(cfg))
+	for k, v := range cfg {
+		out[k] = v
+	}
+	for _, f := range info.PrivateURLFields {
+		delete(out, PrivateMarkKey(f))
+		v, err := sec.Get(ctx, PrivatePartName(sourceID, f))
+		if errors.Is(err, secrets.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read the private part of a %s address from the credential store: %w", info.Label, err)
+		}
+		out[f] = sources.JoinPrivateURL(out[f], v)
+	}
+	return out, nil
+}
+
+// MovePrivateParts moves the private part of every private URL setting
+// still saved in plain text (sources added before private parts were kept
+// in the credential store) into the credential store, and returns how
+// many it moved. When it moves any, it rebuilds the database file so the
+// old text doesn't linger in freed pages. Run it at startup, before Run.
+func (p *Poller) MovePrivateParts(ctx context.Context) (int, error) {
+	rows, err := p.q.ListSources(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list sources: %w", err)
+	}
+	moved := 0
+	for _, r := range rows {
+		a, ok := p.registry.Get(sources.Kind(r.Kind))
+		if !ok || len(a.Info().PrivateURLFields) == 0 {
+			continue
+		}
+		var cfg sources.Config
+		if err := json.Unmarshal([]byte(r.Config), &cfg); err != nil {
+			return moved, fmt.Errorf("read settings of source %d: %w", r.ID, err)
+		}
+		changed := false
+		for _, f := range a.Info().PrivateURLFields {
+			pub, priv := sources.SplitPrivateURL(cfg[f])
+			if pub == cfg[f] {
+				continue
+			}
+			if priv != "" {
+				if err := p.secrets.Set(ctx, PrivatePartName(r.ID, f), priv); err != nil {
+					return moved, fmt.Errorf("save the private part of source %d's address: %w", r.ID, err)
+				}
+				cfg[PrivateMarkKey(f)] = NewPrivateMark()
+			}
+			cfg[f], changed = pub, true
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return moved, fmt.Errorf("encode settings of source %d: %w", r.ID, err)
+		}
+		if err := p.q.UpdateSourceConfig(ctx, store.UpdateSourceConfigParams{Name: r.Name, Config: string(raw), ID: r.ID}); err != nil {
+			return moved, fmt.Errorf("save settings of source %d: %w", r.ID, err)
+		}
+		moved++
+	}
+	if moved > 0 {
+		for _, stmt := range []string{"VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+			if _, err := p.db.ExecContext(ctx, stmt); err != nil {
+				return moved, fmt.Errorf("clear old settings from the database file: %w", err)
+			}
+		}
+	}
+	return moved, nil
 }
 
 // HealthChange reports a source starting or stopping failing.
@@ -328,6 +429,10 @@ func (p *Poller) fetch(ctx context.Context, src store.Source) (sources.Result, e
 	var cfg sources.Config
 	if err := json.Unmarshal([]byte(src.Config), &cfg); err != nil {
 		return sources.Result{}, fmt.Errorf("read settings of %s: %w", src.Name, err)
+	}
+	cfg, err := WithPrivateParts(ctx, p.secrets, src.ID, a.Info(), cfg)
+	if err != nil {
+		return sources.Result{}, err
 	}
 	creds := sources.Credentials{}
 	for _, f := range a.Info().CredentialFields {

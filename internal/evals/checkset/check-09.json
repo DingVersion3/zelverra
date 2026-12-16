@@ -1,0 +1,44 @@
+{
+  "id": "check-09",
+  "occupation": "registered-nurses",
+  "source_url": "https://example.com/jobs/check-09",
+  "input": {
+    "title": "Telehealth Triage Registered Nurse - Work From Home",
+    "company": "Mossgate Telehealth",
+    "location": "Tulsa, OK",
+    "text": "Mossgate Telehealth answers nurse advice lines for health plans and clinics. Our triage nurses help callers decide whether they need the ER, urgent care, a doctor's visit, or home care.\n\nWhere you'll work: this position is remote after a six-week onsite orientation in Tulsa. You must live in Oklahoma, Texas, Kansas or Arkansas, and have a quiet, private, HIPAA-compliant workspace with a wired internet connection.\n\nWhat you'll do\n- Assess symptoms over the phone using our clinical protocols\n- Recommend the right level of care and document every call\n- Coordinate with on-call physicians for urgent cases\n- Meet quality and call-handling goals\n\nWhat you'll need\n- Active multistate (compact) RN license in good standing\n- 3+ years of RN experience, with at least 1 year in triage, ER or urgent care\n- BLS certification\n- Comfortable with electronic health records and typing while on a call\n- Able to work one weekend shift every month\n\nCompensation and benefits\n$78,000 - $86,000 per year. Company-provided laptop and headset, medical/dental/vision, 401(k), and 20 days of paid time off.\n\nEqual opportunity employer. No agencies, please.\n"
+  },
+  "labels": {
+    "title": "Telehealth Triage Registered Nurse",
+    "seniority": "unknown",
+    "years_required": 3,
+    "stack": [
+      "Multistate RN license",
+      "BLS certification",
+      "Electronic health records"
+    ],
+    "work_modes": [
+      "remote"
+    ],
+    "locations": [
+      "Oklahoma",
+      "Texas",
+      "Kansas",
+      "Arkansas"
+    ],
+    "salary": {
+      "min": 78000,
+      "max": 86000,
+      "currency": "USD",
+      "period": "year"
+    },
+    "ambiguities": [
+      {
+        "field": "work_modes",
+        "phrase": "remote after a six-week onsite orientation in Tulsa",
+        "question": "Can you work onsite in Tulsa for the first six weeks?"
+      }
+    ]
+  },
+  "ci": false
+}

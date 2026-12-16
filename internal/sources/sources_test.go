@@ -315,3 +315,21 @@ func TestRegistryInfosOrder(t *testing.T) {
 		t.Fatalf("boards should come first: %+v", infos)
 	}
 }
+
+func TestPrivateURL(t *testing.T) {
+	for _, raw := range []string{
+		"https://example.com/jobs.rss",
+		"https://example.com/jobs.rss?token=s3cret&q=go",
+		"https://example.com/jobs.rss?token=a?b#frag",
+		"https://example.com/jobs.rss#frag",
+		"https://example.com/jobs.rss?",
+	} {
+		pub, priv := SplitPrivateURL(raw)
+		if strings.Contains(pub, "token") || strings.Contains(pub, "?") {
+			t.Errorf("%q kept a private part in %q", raw, pub)
+		}
+		if got := JoinPrivateURL(pub, priv); got != raw && !(strings.HasSuffix(raw, "?") && got+"?" == raw) {
+			t.Errorf("%q round-trips to %q", raw, got)
+		}
+	}
+}

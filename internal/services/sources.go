@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
@@ -93,6 +94,10 @@ type Source struct {
 	Name    string            `json:"name"`
 	Enabled bool              `json:"enabled"`
 	Config  map[string]string `json:"config"`
+	// PrivateParts lists the config fields whose private part (a token
+	// after "?" in a private feed's address) is saved in the credential
+	// store. Config shows those addresses without it.
+	PrivateParts []string `json:"privateParts"`
 	// NeedsCredentials is true when the type has required credentials;
 	// HasCredentials is true when all of them are saved.
 	NeedsCredentials bool         `json:"needsCredentials"`
@@ -201,25 +206,34 @@ func (s *SourceService) AddSource(ctx context.Context, kind SourceKind, config m
 	if err != nil {
 		return Source{}, err
 	}
-	if !a.Info().Multiple {
-		rows, err := s.q.ListSources(ctx)
-		if err != nil {
-			return Source{}, fmt.Errorf("list sources: %w", err)
+	rows, err := s.q.ListSources(ctx)
+	if err != nil {
+		return Source{}, fmt.Errorf("list sources: %w", err)
+	}
+	for _, r := range rows {
+		if r.Kind != string(kind) {
+			continue
 		}
-		for _, r := range rows {
-			if r.Kind == string(kind) {
-				return Source{}, fmt.Errorf("%s is already added; edit it instead", a.Info().Label)
-			}
+		if !a.Info().Multiple {
+			return Source{}, fmt.Errorf("%s is already added; edit it instead", a.Info().Label)
+		}
+		// Compare whole settings, private parts included: two private
+		// feeds can share an address and differ only in their token.
+		same, err := s.sameConfig(ctx, r, a.Info(), cfg)
+		if err != nil {
+			return Source{}, err
+		}
+		if same {
+			return Source{}, fmt.Errorf("%s is already added", name)
 		}
 	}
-	raw, err := json.Marshal(cfg)
+	public, private := splitPrivate(a.Info(), cfg)
+	for f := range private {
+		public[poller.PrivateMarkKey(f)] = poller.NewPrivateMark()
+	}
+	raw, err := json.Marshal(public)
 	if err != nil {
 		return Source{}, fmt.Errorf("encode source settings: %w", err)
-	}
-	if _, err := s.q.GetSourceByKindConfig(ctx, store.GetSourceByKindConfigParams{Kind: string(kind), Config: string(raw)}); err == nil {
-		return Source{}, fmt.Errorf("%s is already added", name)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return Source{}, fmt.Errorf("check for an existing source: %w", err)
 	}
 	row, err := s.q.CreateSource(ctx, store.CreateSourceParams{
 		Kind: string(kind), Name: name, Enabled: 1, Config: string(raw), CreatedAt: dbtime.Format(nowFunc()),
@@ -227,8 +241,50 @@ func (s *SourceService) AddSource(ctx context.Context, kind SourceKind, config m
 	if err != nil {
 		return Source{}, fmt.Errorf("save source: %w", err)
 	}
+	for f, v := range private {
+		if err := s.secrets.Set(ctx, poller.PrivatePartName(row.ID, f), v); err != nil {
+			// Without its private part the source would fetch the wrong
+			// address: take it back out.
+			if derr := s.q.DeleteSource(ctx, row.ID); derr != nil {
+				return Source{}, fmt.Errorf("save the private part of the address: %w (and remove the half-added source: %v)", err, derr)
+			}
+			return Source{}, fmt.Errorf("save the private part of the address: %w", err)
+		}
+	}
 	s.poller.Wake()
 	return s.view(ctx, row)
+}
+
+// splitPrivate returns cfg with the private part of each private URL field
+// taken off, and those parts by field. Fields without one are left out.
+func splitPrivate(info sources.Info, cfg sources.Config) (sources.Config, map[string]string) {
+	public := make(sources.Config, len(cfg))
+	for k, v := range cfg {
+		public[k] = v
+	}
+	private := map[string]string{}
+	for _, f := range info.PrivateURLFields {
+		pub, priv := sources.SplitPrivateURL(public[f])
+		public[f] = pub
+		if priv != "" {
+			private[f] = priv
+		}
+	}
+	return public, private
+}
+
+// sameConfig reports whether an existing source has exactly cfg, private
+// parts included.
+func (s *SourceService) sameConfig(ctx context.Context, r store.Source, info sources.Info, cfg sources.Config) (bool, error) {
+	var have sources.Config
+	if err := json.Unmarshal([]byte(r.Config), &have); err != nil {
+		return false, fmt.Errorf("read settings of source %d: %w", r.ID, err)
+	}
+	have, err := poller.WithPrivateParts(ctx, s.secrets, r.ID, info, have)
+	if err != nil {
+		return false, err
+	}
+	return maps.Equal(have, cfg), nil
 }
 
 // UpdateSource changes a source's settings and checks it again soon.
@@ -241,7 +297,33 @@ func (s *SourceService) UpdateSource(ctx context.Context, id int64, config map[s
 	if err != nil {
 		return Source{}, err
 	}
-	raw, err := json.Marshal(cfg)
+	var old sources.Config
+	if err := json.Unmarshal([]byte(row.Config), &old); err != nil {
+		return Source{}, fmt.Errorf("read settings of source %d: %w", id, err)
+	}
+	public, private := splitPrivate(a.Info(), cfg)
+	for _, f := range a.Info().PrivateURLFields {
+		switch {
+		case private[f] != "":
+			if err := s.secrets.Set(ctx, poller.PrivatePartName(id, f), private[f]); err != nil {
+				return Source{}, fmt.Errorf("save the private part of the address: %w", err)
+			}
+			public[poller.PrivateMarkKey(f)] = poller.NewPrivateMark()
+		case public[f] == old[f]:
+			if m := old[poller.PrivateMarkKey(f)]; m != "" {
+				public[poller.PrivateMarkKey(f)] = m
+			}
+		default:
+			// A new address without a private part: the old token
+			// belonged to the old address.
+			if err := s.secrets.Delete(ctx, poller.PrivatePartName(id, f)); err != nil {
+				return Source{}, fmt.Errorf("remove the old private part of the address: %w", err)
+			}
+		}
+		// The same address with nothing after "?" keeps its saved part, as
+		// a blank key field keeps a saved key.
+	}
+	raw, err := json.Marshal(public)
 	if err != nil {
 		return Source{}, fmt.Errorf("encode source settings: %w", err)
 	}
@@ -282,6 +364,11 @@ func (s *SourceService) RemoveSource(ctx context.Context, id int64) error {
 	for _, f := range a.Info().CredentialFields {
 		if err := s.secrets.Delete(ctx, poller.SecretName(id, f.Key)); err != nil {
 			return fmt.Errorf("remove %s: %w", f.Label, err)
+		}
+	}
+	for _, f := range a.Info().PrivateURLFields {
+		if err := s.secrets.Delete(ctx, poller.PrivatePartName(id, f)); err != nil {
+			return fmt.Errorf("remove the private part of the address: %w", err)
 		}
 	}
 	if err := s.q.DeleteSource(ctx, id); err != nil {
@@ -401,7 +488,7 @@ func (s *SourceService) checkSoon(ctx context.Context, row store.Source) error {
 }
 
 func (s *SourceService) view(ctx context.Context, r store.Source) (Source, error) {
-	out := Source{ID: r.ID, Kind: SourceKind(r.Kind), Name: r.Name, Enabled: r.Enabled == 1, Config: map[string]string{}}
+	out := Source{ID: r.ID, Kind: SourceKind(r.Kind), Name: r.Name, Enabled: r.Enabled == 1, Config: map[string]string{}, PrivateParts: []string{}}
 	if err := json.Unmarshal([]byte(r.Config), &out.Config); err != nil {
 		return Source{}, fmt.Errorf("read settings of source %d: %w", r.ID, err)
 	}
@@ -409,6 +496,14 @@ func (s *SourceService) view(ctx context.Context, r store.Source) (Source, error
 		out.NextCheckAt = rfc3339(r.NextRunAt.String)
 	}
 	if a, ok := s.registry.Get(sources.Kind(r.Kind)); ok {
+		for _, f := range a.Info().PrivateURLFields {
+			delete(out.Config, poller.PrivateMarkKey(f))
+			if _, err := s.secrets.Get(ctx, poller.PrivatePartName(r.ID, f)); err == nil {
+				out.PrivateParts = append(out.PrivateParts, f)
+			} else if !errors.Is(err, secrets.ErrNotFound) {
+				return Source{}, fmt.Errorf("read credential store: %w", err)
+			}
+		}
 		has := true
 		for _, f := range a.Info().CredentialFields {
 			if !f.Required {

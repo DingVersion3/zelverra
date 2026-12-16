@@ -1,0 +1,34 @@
+{
+  "id": "check-10",
+  "occupation": "cashiers",
+  "source_url": "https://example.com/jobs/check-10",
+  "input": {
+    "title": "Cashier - Store #214 - $13.75/hr",
+    "company": "Gladeberry Grocers",
+    "location": "Wichita, KS",
+    "text": "Gladeberry Grocers Store #214 (East Wichita) is hiring Cashiers!\n\nGladeberry is a neighborhood grocery store that has been serving Wichita families for over 30 years. Our cashiers are the friendly face of the store.\n\nWhat you'll do:\n- Ring up groceries quickly and accurately on our POS system\n- Handle cash, card, EBT and WIC payments\n- Bag groceries carefully and offer carry-out help\n- Keep your checkout lane clean and stocked\n- Help with returns, lottery and the customer service desk when needed\n\nWhat you need:\n- This is an entry-level job; no experience necessary\n- Basic math and cash handling skills\n- Friendly attitude and willingness to learn\n- Must be 18 or older to sell alcohol and lottery\n- Available weekends; part-time and full-time hours available\n\nPay is $13.75/hr. Perks include a 10% employee discount, paid time off after 90 days, and a free annual store-brand Thanksgiving turkey.\n\nApply at the customer service desk or on our website.\n"
+  },
+  "labels": {
+    "title": "Cashier",
+    "seniority": "entry",
+    "years_required": 0,
+    "stack": [
+      "POS system",
+      "Cash handling"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Wichita, KS"
+    ],
+    "salary": {
+      "min": 13.75,
+      "max": 13.75,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": []
+  },
+  "ci": false
+}

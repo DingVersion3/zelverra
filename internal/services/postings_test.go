@@ -45,6 +45,9 @@ func TestListAndGetPostings(t *testing.T) {
 	if d.Description != "Wrangle robots." || d.ApplyURL == "" || d.Facts.State != ExtractionPending {
 		t.Errorf("detail = %+v", d)
 	}
+	if again, err := e.postings.ReadPostingAgain(ctx, p.ID); err != nil || again.Summary.ID != p.ID {
+		t.Errorf("ReadPostingAgain = %+v, %v", again.Summary, err)
+	}
 	if len(d.Versions) != 1 || d.Versions[0].Kind != VersionFirstSeen || d.Versions[0].SeenAt == "" {
 		t.Errorf("versions = %+v", d.Versions)
 	}

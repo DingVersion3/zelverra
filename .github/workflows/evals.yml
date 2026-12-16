@@ -1,0 +1,148 @@
+name: Evals
+
+# Runs the private eval set through a small local model (Ollama on the CPU
+# runner) and fails when extraction scores below the pass mark.
+#
+# Setup (owner): the deploy key for DingVersion3/zelverra-evals goes in the
+# EVALS_DEPLOY_KEY secret; without it (forks, or before setup) the run is
+# skipped with a notice. The pass marks are repository variables, set from
+# the first real runs: EVAL_PASS_MARK (push and pull requests, the CI subset
+# on qwen3:1.7b) and EVAL_PASS_MARK_NIGHTLY (nightly, the full set on
+# qwen3:4b). Unset, they are 0 and the run only reports.
+#
+# This repository is public, so its run summaries and artifacts are too:
+# the run writes only aggregate scores to the summary, and the report
+# artifact is redacted to ids, field names and scores.
+
+on:
+  push:
+    branches: [main, "phase-*"]
+  pull_request:
+    branches: [main, "phase-*"]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to run
+        default: qwen3:1.7b
+      full:
+        description: Run the full set, not only the CI subset
+        type: boolean
+        default: false
+      pass_mark:
+        description: Overall score the run must reach, 0 to 1
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLLAMA_VERSION: v0.40.22
+  # sha256 of ollama-linux-amd64.tar.zst for that version (from the
+  # release's asset digest); change both together.
+  OLLAMA_SHA256: 6145ff43ff5238ad5ff4ddec271f45ab87e6f068dd6be8c288b95417e78c4bc2
+
+jobs:
+  evals:
+    name: Extraction evals
+    runs-on: ubuntu-24.04
+    # The CI subset takes about 16 minutes on a CPU runner (measured with
+    # qwen3:1.7b, thinking off). The nightly full set is 110 postings on
+    # qwen3:4b, a few times slower, so it gets 3 hours.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full) && 180 || 60 }}
+    env:
+      HAS_EVALS_KEY: ${{ secrets.EVALS_DEPLOY_KEY != '' }}
+      MODEL: ${{ inputs.model || (github.event_name == 'schedule' && 'qwen3:4b') || 'qwen3:1.7b' }}
+      FULL_SET: ${{ github.event_name == 'schedule' || inputs.full == true }}
+      PASS_MARK: ${{ (github.event_name == 'workflow_dispatch' && inputs.pass_mark) || (github.event_name == 'schedule' && vars.EVAL_PASS_MARK_NIGHTLY) || (github.event_name != 'schedule' && vars.EVAL_PASS_MARK) || '0' }}
+    steps:
+      - name: Skip without the eval set's deploy key
+        if: env.HAS_EVALS_KEY != 'true'
+        run: echo "::notice title=Evals skipped::EVALS_DEPLOY_KEY is not set (a fork, or the secret is not set up yet), so the private eval set cannot be checked out."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_EVALS_KEY == 'true'
+
+      - name: Check out the private eval set
+        if: env.HAS_EVALS_KEY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DingVersion3/zelverra-evals
+          ssh-key: ${{ secrets.EVALS_DEPLOY_KEY }}
+          path: evals-data
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.HAS_EVALS_KEY == 'true'
+        with:
+          go-version-file: go.mod
+
+      - name: Install Ollama
+        if: env.HAS_EVALS_KEY == 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ollama.tar.zst" \
+            "https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}/ollama-linux-amd64.tar.zst"
+          echo "${OLLAMA_SHA256}  $RUNNER_TEMP/ollama.tar.zst" | sha256sum -c -
+          zstd -dc "$RUNNER_TEMP/ollama.tar.zst" | sudo tar -x -C /usr/local
+          ollama --version
+
+      - name: Restore the model
+        if: env.HAS_EVALS_KEY == 'true'
+        id: model-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.MODEL }}
+
+      - name: Start Ollama
+        if: env.HAS_EVALS_KEY == 'true'
+        env:
+          # The default context is too short for a long posting plus the schema.
+          OLLAMA_CONTEXT_LENGTH: "8192"
+        run: |
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for _ in $(seq 60); do
+            if curl -fsS http://localhost:11434/api/version > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::Ollama did not start"; cat "$RUNNER_TEMP/ollama.log"; exit 1
+
+      - name: Pull the model
+        if: env.HAS_EVALS_KEY == 'true'
+        run: ollama pull "$MODEL"
+
+      - name: Save the model
+        if: env.HAS_EVALS_KEY == 'true' && steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.MODEL }}
+
+      - name: Run the evals
+        if: env.HAS_EVALS_KEY == 'true'
+        run: |
+          subset=(-subset)
+          if [ "$FULL_SET" = true ]; then subset=(); fi
+          go run ./tools/evals -set evals-data "${subset[@]}" \
+            -adapter openai -base-url http://localhost:11434/v1 -model "$MODEL" \
+            -pass-mark "$PASS_MARK" -redact -out eval-report.json -md eval-summary.md
+
+      # The redacted summary holds aggregate scores only: no posting text, no
+      # field values, no per-case lines.
+      - name: Write the run summary
+        if: always() && env.HAS_EVALS_KEY == 'true' && hashFiles('eval-summary.md') != ''
+        run: cat eval-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Anyone signed in to GitHub can download a public repository's
+      # artifacts, so the report is redacted to ids, field names and scores.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && env.HAS_EVALS_KEY == 'true' && hashFiles('eval-report.json') != ''
+        with:
+          name: eval-report-${{ github.run_id }}
+          path: eval-report.json
+          retention-days: 7

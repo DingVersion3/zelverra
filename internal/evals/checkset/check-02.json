@@ -1,0 +1,30 @@
+{
+  "id": "check-02",
+  "occupation": "home-health-aides",
+  "source_url": "https://example.com/jobs/check-02",
+  "input": {
+    "title": "Live-In Caregiver / Home Health Aide",
+    "company": "Wrenfield Companion Care",
+    "location": "Asheville, NC",
+    "text": "LIVE-IN HOME HEALTH AIDE -- Asheville and surrounding Buncombe County\n\nWrenfield Companion Care matches compassionate caregivers with families who want their loved ones to stay at home. We're looking for a dependable Home Health Aide for live-in assignments. You'll stay in the client's home for your assignment, with your own private bedroom and an 8-hour sleep break each night.\n\nResponsibilities\n* Personal care: bathing, dressing, mobility and transfers (Hoyer lift training provided)\n* Meal planning and cooking, including diabetic and low-sodium diets\n* Companionship, conversation, games and short walks\n* Medication reminders and keeping the family updated in our care log\n\nRequirements\n* Listed on the North Carolina Nurse Aide I Registry\n* CPR and First Aid certification\n* 1 year of caregiving experience preferred (family experience counts!)\n* Must pass a background check and TB test\n* Non-smoker; comfortable around pets\n\nShifts are 3 or 4 days in a row, live-in. Pay is discussed at interview and depends on the client's care level.\n\nWe offer flexible assignments, a referral bonus, and a supportive care coordinator on call 24/7. Apply online or send a short note to apply@example.com. Wrenfield Companion Care does not discriminate on any protected basis.\n"
+  },
+  "labels": {
+    "title": "Live-In Caregiver / Home Health Aide",
+    "seniority": "unknown",
+    "years_required": 1,
+    "stack": [
+      "Nurse Aide I certification",
+      "CPR certification",
+      "First Aid certification"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Asheville, NC"
+    ],
+    "salary": null,
+    "ambiguities": []
+  },
+  "ci": false
+}

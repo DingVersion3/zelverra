@@ -1,0 +1,36 @@
+{
+  "id": "check-06",
+  "occupation": "general-operations-managers",
+  "source_url": "https://example.com/jobs/check-06",
+  "input": {
+    "title": "Operations Manager - Distribution Center",
+    "company": "Copperwren Supply Co.",
+    "location": "Reno, NV",
+    "text": "About Copperwren Supply Co.\nCopperwren Supply Co. distributes plumbing and HVAC parts to contractors across the western United States. Our Reno distribution center ships more than 4,000 orders a day.\n\nThe role\nWe're hiring a senior-level Operations Manager to own day-to-day performance of the Reno DC: receiving, inventory control, picking, packing and shipping. You'll lead four supervisors and a team of about 80 associates across two shifts. This role is on-site five days a week at the distribution center.\n\nWhat you'll do\n- Set and hit daily targets for productivity, accuracy and on-time shipping\n- Build staffing plans and manage the labor budget\n- Run continuous-improvement projects using Lean methods\n- Keep the building safe and OSHA-compliant\n- Report weekly results to the Regional Director\n\nWhat you bring\n- 5+ years of distribution or warehouse operations experience, including at least 2 years managing supervisors\n- Hands-on experience with a warehouse management system (WMS)\n- Strong Microsoft Excel skills\n- Lean or Six Sigma Green Belt certification preferred\n- Bachelor's degree in supply chain or business, or equivalent experience\n\nCompensation\n$85,000 - $105,000 per year, plus an annual performance bonus, medical, dental and vision insurance, and a 401(k) with 4% match.\n"
+  },
+  "labels": {
+    "title": "Operations Manager - Distribution Center",
+    "seniority": "senior",
+    "years_required": 5,
+    "stack": [
+      "WMS",
+      "Microsoft Excel",
+      "Lean",
+      "Six Sigma Green Belt"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Reno, NV"
+    ],
+    "salary": {
+      "min": 85000,
+      "max": 105000,
+      "currency": "USD",
+      "period": "year"
+    },
+    "ambiguities": []
+  },
+  "ci": false
+}

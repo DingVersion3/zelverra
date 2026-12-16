@@ -3,13 +3,17 @@ package services
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/postings"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
@@ -67,10 +71,69 @@ const (
 type ExtractionState string
 
 const (
-	// ExtractionPending: not read yet. Facts are empty. AI extraction
-	// arrives in phase 3.
+	// ExtractionPending: waiting for an AI model to read it. Facts are empty.
 	ExtractionPending ExtractionState = "pending"
+	// ExtractionDone: the facts below were read from the current text.
+	ExtractionDone ExtractionState = "done"
+	// ExtractionFailed: every try failed; Error says why. Facts are empty.
+	ExtractionFailed ExtractionState = "failed"
+	// ExtractionSkipped: the user's rules filtered the posting out, or it
+	// closed, before any AI call, so it was not read. Facts are empty.
+	ExtractionSkipped ExtractionState = "skipped"
+	// ExtractionNoModel: no AI model is set up or none passed the check
+	// set, so nothing can read it yet. Facts are empty.
+	ExtractionNoModel ExtractionState = "no_model"
 )
+
+// Seniority is a seniority level read from a posting: intern, entry, mid,
+// senior, lead or director. Empty when the posting doesn't say.
+type Seniority string
+
+// SalaryPeriod is what a salary figure is paid per.
+type SalaryPeriod string
+
+const (
+	SalaryHour  SalaryPeriod = "hour"
+	SalaryDay   SalaryPeriod = "day"
+	SalaryWeek  SalaryPeriod = "week"
+	SalaryMonth SalaryPeriod = "month"
+	SalaryYear  SalaryPeriod = "year"
+)
+
+// SalaryFacts is the pay a posting states. Min and Max are equal for a
+// single figure; either may be missing ("up to $30 an hour").
+type SalaryFacts struct {
+	Min      *float64     `json:"min"`
+	Max      *float64     `json:"max"`
+	Currency string       `json:"currency"` // ISO 4217, such as USD
+	Period   SalaryPeriod `json:"period"`
+	// Text is the pay written out for display, such as "$25–$30 an hour".
+	Text string `json:"text"`
+}
+
+// FactField names a fact an ambiguity is about.
+type FactField string
+
+const (
+	FactSeniority FactField = "seniority"
+	FactYears     FactField = "years_required"
+	FactStack     FactField = "stack"
+	FactWorkModes FactField = "work_modes"
+	FactLocations FactField = "locations"
+	FactSalary    FactField = "salary"
+	FactOther     FactField = "other"
+)
+
+// Ambiguity is something the model found unclear instead of guessing. In
+// phase 5 each becomes a question in the review queue.
+type Ambiguity struct {
+	Field FactField `json:"field"`
+	// Phrase is the exact words from the posting, such as "backend-leaning
+	// generalist".
+	Phrase string `json:"phrase"`
+	// Question asks the user what it means for them, in plain words.
+	Question string `json:"question"`
+}
 
 // PostingQuery selects and orders the postings list. Empty filters mean no
 // filter, except that filtered-out postings are hidden unless Statuses asks
@@ -128,15 +191,33 @@ type PostingPage struct {
 	FilteredOut int `json:"filteredOut"`
 }
 
-// PostingFacts are the facts AI extraction reads from a posting.
+// PostingFacts are the facts AI extraction reads from a posting's current
+// text. Every list is empty, never null, and every fact is empty unless
+// State is done.
 type PostingFacts struct {
-	State         ExtractionState `json:"state"`
-	Seniority     string          `json:"seniority"`
-	YearsRequired *int            `json:"yearsRequired"`
-	Stack         []string        `json:"stack"`
-	WorkModes     []WorkMode      `json:"workModes"`
-	Locations     []string        `json:"locations"`
-	Salary        string          `json:"salary"`
+	State ExtractionState `json:"state"`
+	// Error says why extraction failed, in plain words; empty otherwise.
+	Error     string    `json:"error"`
+	Seniority Seniority `json:"seniority"`
+	// YearsRequired is the fewest years of experience the posting asks
+	// for, in years (6 months is 0.5). 0: the posting says no experience
+	// is required. null: it says nothing about experience.
+	YearsRequired *float64 `json:"yearsRequired"`
+	// YearsText is YearsRequired in words for display: "No experience
+	// required", "6 months", "3 years", or "Not stated". Empty unless
+	// State is done.
+	YearsText string `json:"yearsText"`
+	// Stack is the tools, skills, licenses and certifications it asks for.
+	Stack     []string   `json:"stack"`
+	WorkModes []WorkMode `json:"workModes"`
+	Locations []string   `json:"locations"`
+	// Salary is null when the posting states no pay (show "Salary not
+	// found"); the job board's own pay field counts as stated.
+	Salary      *SalaryFacts `json:"salary"`
+	Ambiguities []Ambiguity  `json:"ambiguities"`
+	// Model is the model that read it, and ExtractedAt when (RFC 3339).
+	Model       string `json:"model"`
+	ExtractedAt string `json:"extractedAt"`
 }
 
 // PostingVersion is one event in a posting's history, with the text as it
@@ -173,11 +254,13 @@ type PostingService struct {
 	q        *store.Queries
 	store    *postings.Store
 	registry *sources.Registry
+	worker   *extract.Worker
 }
 
-// NewPostingService returns the service.
-func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry) *PostingService {
-	return &PostingService{q: store.New(db), store: ps, registry: registry}
+// NewPostingService returns the service. worker is the extraction worker
+// that reads postings' facts; it may be nil, in tests.
+func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry, worker *extract.Worker) *PostingService {
+	return &PostingService{q: store.New(db), store: ps, registry: registry, worker: worker}
 }
 
 // ListPostings returns one page of postings.
@@ -239,10 +322,14 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	if err != nil {
 		return PostingDetail{}, err
 	}
+	facts, err := s.facts(ctx, r)
+	if err != nil {
+		return PostingDetail{}, err
+	}
 	d := PostingDetail{
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
-		Facts:    PostingFacts{State: ExtractionPending, Stack: []string{}, WorkModes: []WorkMode{}, Locations: []string{}},
+		Facts:    facts,
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {
@@ -252,6 +339,33 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 		d.Versions = append(d.Versions, PostingVersion{
 			ID: v.ID, Kind: VersionKind(v.Kind), Title: v.Title, Description: v.Description, SeenAt: rfc3339(v.SeenAt),
 		})
+	}
+	return d, nil
+}
+
+// ReadPostingAgain asks AI extraction to read a posting again, for one
+// whose extraction failed. It returns the posting with its facts pending.
+func (s *PostingService) ReadPostingAgain(ctx context.Context, id int64) (PostingDetail, error) {
+	r, err := s.store.Get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PostingDetail{}, fmt.Errorf("posting %d not found", id)
+	}
+	if err != nil {
+		return PostingDetail{}, err
+	}
+	if _, err := s.q.ResetFactsAttempts(ctx, store.ResetFactsAttemptsParams{ContentHash: r.ContentHash, SchemaVersion: extract.SchemaVersion}); err != nil {
+		return PostingDetail{}, fmt.Errorf("read posting %d again: %w", id, err)
+	}
+	if s.worker != nil {
+		s.worker.Wake()
+	}
+	d, err := s.GetPosting(ctx, id)
+	if err != nil {
+		return PostingDetail{}, err
+	}
+	switch d.Facts.State {
+	case ExtractionFailed, ExtractionNoModel:
+		d.Facts = emptyFacts(ExtractionPending)
 	}
 	return d, nil
 }
@@ -371,4 +485,139 @@ func summary(r postings.Row) PostingSummary {
 		out.PostedAt = rfc3339(r.PostedAt.String)
 	}
 	return out
+}
+
+// emptyFacts returns facts in the given state with every list empty.
+func emptyFacts(state ExtractionState) PostingFacts {
+	return PostingFacts{State: state, Stack: []string{}, WorkModes: []WorkMode{}, Locations: []string{}, Ambiguities: []Ambiguity{}}
+}
+
+// facts returns what extraction knows about a posting's current text.
+func (s *PostingService) facts(ctx context.Context, r postings.Row) (PostingFacts, error) {
+	row, err := s.q.GetPostingFacts(ctx, store.GetPostingFactsParams{ContentHash: r.ContentHash, SchemaVersion: extract.SchemaVersion})
+	switch {
+	case err == nil && row.State == extract.StateDone:
+		return doneFacts(row)
+	case err == nil && row.State == extract.StateFailed && row.Attempts >= extract.MaxAttempts:
+		f := emptyFacts(ExtractionFailed)
+		f.Error = row.Error
+		return f, nil
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return PostingFacts{}, fmt.Errorf("read facts of posting %d: %w", r.ID, err)
+	}
+	// Not read yet. Only open postings the rules let through are read.
+	switch {
+	case PostingStatus(r.Status) == StatusFilteredOut || r.ClosedAt.Valid:
+		return emptyFacts(ExtractionSkipped), nil
+	case s.worker != nil && s.worker.NoModel():
+		return emptyFacts(ExtractionNoModel), nil
+	}
+	return emptyFacts(ExtractionPending), nil
+}
+
+// doneFacts maps cached facts to the screen's shape.
+func doneFacts(row store.PostingFact) (PostingFacts, error) {
+	var x extract.Facts
+	if err := json.Unmarshal([]byte(row.Facts), &x); err != nil {
+		return PostingFacts{}, fmt.Errorf("read stored facts: %w", err)
+	}
+	f := emptyFacts(ExtractionDone)
+	if x.Seniority != "unknown" {
+		f.Seniority = Seniority(x.Seniority)
+	}
+	f.YearsRequired = x.YearsRequired
+	f.YearsText = yearsText(x.YearsRequired)
+	f.Stack = append(f.Stack, x.Stack...)
+	for _, m := range x.WorkModes {
+		f.WorkModes = append(f.WorkModes, WorkMode(m))
+	}
+	f.Locations = append(f.Locations, x.Locations...)
+	if sal := x.Salary; sal != nil {
+		f.Salary = &SalaryFacts{
+			Min: sal.Min, Max: sal.Max, Currency: sal.Currency, Period: SalaryPeriod(sal.Period),
+			Text: salaryText(sal.Min, sal.Max, sal.Currency, sal.Period),
+		}
+	}
+	for _, a := range x.Ambiguities {
+		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: a.Question})
+	}
+	f.Model = row.Model
+	f.ExtractedAt = rfc3339(row.ExtractedAt)
+	return f, nil
+}
+
+// currencySymbols are written before the amount; other currencies are
+// written as their code and a space ("CHF 90,000").
+var currencySymbols = map[string]string{"USD": "$", "EUR": "\u20ac", "GBP": "\u00a3", "JPY": "\u00a5", "INR": "\u20b9"}
+
+var periodWords = map[string]string{"hour": "an hour", "day": "a day", "week": "a week", "month": "a month", "year": "a year"}
+
+// salaryText writes pay out for display: "$24–$31.50 an hour", "Up to
+// $90,000 a year", "From $20 an hour" or "€40,000 a year".
+func salaryText(lo, hi *float64, currency, period string) string {
+	amount := func(v float64) string {
+		if sym, ok := currencySymbols[currency]; ok {
+			return sym + formatAmount(v)
+		}
+		return currency + " " + formatAmount(v)
+	}
+	var s string
+	switch {
+	case lo != nil && hi != nil && *lo == *hi:
+		s = amount(*lo)
+	case lo != nil && hi != nil:
+		s = amount(*lo) + "\u2013" + amount(*hi)
+	case hi != nil:
+		s = "Up to " + amount(*hi)
+	case lo != nil:
+		s = "From " + amount(*lo)
+	default:
+		return ""
+	}
+	if w, ok := periodWords[period]; ok {
+		s += " " + w
+	}
+	return s
+}
+
+// formatAmount writes a whole amount with thousands separators and any
+// other with two decimals: 90000 -> "90,000", 31.5 -> "31.50".
+func formatAmount(v float64) string {
+	whole := math.Floor(v)
+	cents := int64(math.Round((v - whole) * 100))
+	if cents == 100 {
+		whole, cents = whole+1, 0
+	}
+	digits := strconv.FormatFloat(whole, 'f', 0, 64)
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if cents != 0 {
+		fmt.Fprintf(&b, ".%02d", cents)
+	}
+	return b.String()
+}
+
+// yearsText writes years of experience out for display.
+func yearsText(y *float64) string {
+	switch {
+	case y == nil:
+		return "Not stated"
+	case *y == 0:
+		return "No experience required"
+	case *y < 1:
+		months := int(math.Round(*y * 12))
+		if months <= 1 {
+			return "1 month"
+		}
+		return strconv.Itoa(months) + " months"
+	case *y == 1:
+		return "1 year"
+	default:
+		return strconv.FormatFloat(*y, 'f', -1, 64) + " years"
+	}
 }

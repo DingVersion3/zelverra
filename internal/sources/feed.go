@@ -35,6 +35,8 @@ func (f *Feed) Info() Info {
 			{Key: "company", Label: "Company name",
 				Help: "Used when the feed doesn't name the company. Leave blank for feeds that list many companies."},
 		},
+		// A private feed's address can carry a token after "?".
+		PrivateURLFields: []string{"url"},
 	}
 }
 
@@ -48,6 +50,7 @@ func (f *Feed) Validate(cfg Config) (Config, string, error) {
 		// Content fetched over plain http can be altered on the way.
 		return nil, "", invalid("Zelverra only reads feeds over https: use the feed's https:// address")
 	}
+	u.ForceQuery = false // a bare "?" adds nothing
 	out := Config{"url": u.String()}
 	name := u.Host
 	if cfg["company"] != "" {

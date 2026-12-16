@@ -98,7 +98,7 @@ func newEnv(t *testing.T) *testEnv {
 	ps := postings.New(conn)
 	p := poller.New(conn, reg, ps, e.sec)
 	e.sources = NewSourceService(conn, reg, p, e.sec, func(name string, _ any) { e.events = append(e.events, name) })
-	e.postings = NewPostingService(conn, ps, reg)
+	e.postings = NewPostingService(conn, ps, reg, nil)
 	return e
 }
 

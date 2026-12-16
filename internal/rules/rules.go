@@ -73,6 +73,7 @@ const (
 	CodeTitleExclude   Code = "title_exclude"   // the title has an excluded word (RuleID, Detail = the word)
 	CodeTitleInclude   Code = "title_include"   // the title has none of the wanted words
 	CodeSeniority      Code = "seniority"       // the title's level is not wanted (Detail = the level)
+	CodeYears          Code = "years"           // it asks for more years than the user's maximum (Detail = the years)
 	CodeWhere          Code = "where"           // no work mode and location the user accepts
 	CodeKeywordExclude Code = "keyword_exclude" // the text has an excluded word (RuleID, Detail = the word)
 	CodeKeywordInclude Code = "keyword_include" // the text has none of the wanted words
@@ -88,7 +89,7 @@ type Rule struct {
 // Settings are the rules that are choices rather than lists of words.
 type Settings struct {
 	Levels           []Level            // accepted levels; empty accepts every level
-	MaxYearsRequired *int               // applied once postings carry extracted years (phase 3)
+	MaxYearsRequired *int               // the most years of experience a posting may ask for; nil accepts any
 	WorkModes        []sources.WorkMode // accepted work modes; empty accepts every mode
 }
 
@@ -113,6 +114,10 @@ type Posting struct {
 	Description string
 	Locations   []string
 	WorkModes   []sources.WorkMode
+	// YearsRequired is the fewest years of experience AI extraction read
+	// from the posting; nil until it has read it, or when the posting names
+	// none. Unknown years always pass.
+	YearsRequired *float64
 }
 
 // Verdict is what the rules decided about one posting.
@@ -176,6 +181,9 @@ func Evaluate(p Posting, s Set) Verdict {
 		if lvl, known := LevelOf(p.Title); known && !hasLevel(s.Settings.Levels, lvl) {
 			return fail(CodeSeniority, 0, string(lvl))
 		}
+	}
+	if max, years := s.Settings.MaxYearsRequired, p.YearsRequired; max != nil && years != nil && *years > float64(*max) {
+		return fail(CodeYears, 0, strconv.FormatFloat(*years, 'f', -1, 64))
 	}
 	if !Fits(p, s.Settings.WorkModes, values(byKind[KindLocation]), values(byKind[KindRemoteLocation])) {
 		return fail(CodeWhere, 0, "")

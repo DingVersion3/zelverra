@@ -124,6 +124,27 @@ type Info struct {
 	CredentialFields []Field
 	// SignupURL is where the user gets a key, if the source needs one.
 	SignupURL string
+	// PrivateURLFields are config fields holding a URL whose part after "?"
+	// may carry a secret, such as a private feed's token. That part is kept
+	// in the credential store, never in the saved settings, and joined back
+	// on just before a fetch.
+	PrivateURLFields []string
+}
+
+// SplitPrivateURL splits a URL at its first "?" into the part kept in the
+// settings and the private part kept in the credential store. private is
+// "" when there is nothing after "?". JoinPrivateURL undoes it exactly.
+func SplitPrivateURL(raw string) (public, private string) {
+	public, private, _ = strings.Cut(raw, "?")
+	return public, private
+}
+
+// JoinPrivateURL puts a URL split by SplitPrivateURL back together.
+func JoinPrivateURL(public, private string) string {
+	if private == "" {
+		return public
+	}
+	return public + "?" + private
 }
 
 // Adapter is one source.

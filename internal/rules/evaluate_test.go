@@ -77,6 +77,22 @@ func TestEvaluate(t *testing.T) {
 		{"seniority checked before where", base,
 			Set{Companies: on, Settings: Settings{Levels: []Level{LevelLead}, WorkModes: []sources.WorkMode{sources.WorkModeRemote}}},
 			Verdict{Tier: TierMidsizeSmall, Code: CodeSeniority, Detail: "senior"}},
+		{"years over the maximum", with(func(p *Posting) { p.YearsRequired = fp(6) }),
+			Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(5)}}, Verdict{Tier: TierMidsizeSmall, Code: CodeYears, Detail: "6"}},
+		{"years at the maximum", with(func(p *Posting) { p.YearsRequired = fp(5) }),
+			Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(5)}}, Verdict{Tier: TierMidsizeSmall}},
+		{"half a year over a maximum of 0", with(func(p *Posting) { p.YearsRequired = fp(0.5) }),
+			Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(0)}}, Verdict{Tier: TierMidsizeSmall, Code: CodeYears, Detail: "0.5"}},
+		{"zero maximum allows zero years", with(func(p *Posting) { p.YearsRequired = fp(0) }),
+			Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(0)}}, Verdict{Tier: TierMidsizeSmall}},
+		{"unknown years pass", base, Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(0)}}, Verdict{Tier: TierMidsizeSmall}},
+		{"no maximum accepts any years", with(func(p *Posting) { p.YearsRequired = fp(50) }), Set{Companies: on}, Verdict{Tier: TierMidsizeSmall}},
+		{"seniority checked before years", with(func(p *Posting) { p.YearsRequired = fp(9) }),
+			Set{Companies: on, Settings: Settings{Levels: []Level{LevelEntry}, MaxYearsRequired: intp(2)}},
+			Verdict{Tier: TierMidsizeSmall, Code: CodeSeniority, Detail: "senior"}},
+		{"years checked before where", with(func(p *Posting) { p.YearsRequired = fp(9) }),
+			Set{Companies: on, Settings: Settings{MaxYearsRequired: intp(2), WorkModes: []sources.WorkMode{sources.WorkModeRemote}}},
+			Verdict{Tier: TierMidsizeSmall, Code: CodeYears, Detail: "9"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,3 +106,7 @@ func TestEvaluate(t *testing.T) {
 		})
 	}
 }
+
+func intp(n int) *int { return &n }
+
+func fp(f float64) *float64 { return &f }

@@ -1,0 +1,41 @@
+{
+  "id": "check-11",
+  "occupation": "laborers-freight-movers",
+  "source_url": "https://example.com/jobs/check-11",
+  "input": {
+    "title": "Warehouse Associate - Forklift (2nd Shift) $18.25/hr",
+    "company": "Quillfeather Logistics",
+    "location": "Joliet, IL",
+    "text": "Quillfeather Logistics - Warehouse Associate / Forklift Operator\nSites: Joliet, IL and Romeoville, IL (you'll be assigned to one site)\n\nQuillfeather Logistics moves freight for retailers across the Midwest. We're hiring 2nd shift Warehouse Associates to load and unload trailers, move freight, and keep our docks running on time.\n\nJob duties\n- Load and unload trucks by hand and with a sit-down or stand-up forklift\n- Move pallets to and from storage racks\n- Scan freight with RF handheld scanners\n- Wrap and label outbound pallets\n- Keep work areas clean and safe\n\nRequirements\n- 1 year of warehouse experience required\n- Forklift certification, or able to get certified in our 2-week training\n- Able to lift 50 lbs repeatedly and work in a building that is not air-conditioned\n- Steel-toe boots required (we give you a $100 boot allowance)\n\nShift: Monday - Friday, 2:30pm - 11:00pm, with mandatory overtime during peak season.\n\nPay: $18.25/hr, plus a $1.50/hr shift differential and a $500 bonus after 90 days. Medical, dental and vision on day one.\n"
+  },
+  "labels": {
+    "title": "Warehouse Associate - Forklift",
+    "seniority": "unknown",
+    "years_required": 1,
+    "stack": [
+      "Forklift certification",
+      "RF scanner"
+    ],
+    "work_modes": [
+      "onsite"
+    ],
+    "locations": [
+      "Joliet, IL",
+      "Romeoville, IL"
+    ],
+    "salary": {
+      "min": 18.25,
+      "max": 18.25,
+      "currency": "USD",
+      "period": "hour"
+    },
+    "ambiguities": [
+      {
+        "field": "other",
+        "phrase": "mandatory overtime during peak season",
+        "question": "How many overtime hours a week are you willing to work during peak season?"
+      }
+    ]
+  },
+  "ci": false
+}

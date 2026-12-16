@@ -161,6 +161,59 @@ func (q *Queries) GetCompanyByNorm(ctx context.Context, normName string) (Compan
 	return i, err
 }
 
+const getPostingToFilter = `-- name: GetPostingToFilter :one
+SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
+       p.tier, p.filter_code, p.filter_rule_id, p.filter_detail,
+       CAST(COALESCE((SELECT v.description FROM posting_versions v
+                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description,
+       CAST(COALESCE((SELECT f.facts FROM posting_facts f
+                      WHERE f.content_hash = p.content_hash AND f.schema_version = ?1
+                        AND f.state = 'done'), '') AS TEXT) AS facts
+FROM postings p
+WHERE p.id = ?2
+`
+
+type GetPostingToFilterParams struct {
+	SchemaVersion int64
+	ID            int64
+}
+
+type GetPostingToFilterRow struct {
+	ID           int64
+	Company      string
+	Title        string
+	Locations    string
+	WorkModes    string
+	Status       string
+	Tier         string
+	FilterCode   string
+	FilterRuleID sql.NullInt64
+	FilterDetail string
+	Description  string
+	Facts        string
+}
+
+// One posting with what the rules read, as ListPostingsToFilter returns it.
+func (q *Queries) GetPostingToFilter(ctx context.Context, arg GetPostingToFilterParams) (GetPostingToFilterRow, error) {
+	row := q.db.QueryRowContext(ctx, getPostingToFilter, arg.SchemaVersion, arg.ID)
+	var i GetPostingToFilterRow
+	err := row.Scan(
+		&i.ID,
+		&i.Company,
+		&i.Title,
+		&i.Locations,
+		&i.WorkModes,
+		&i.Status,
+		&i.Tier,
+		&i.FilterCode,
+		&i.FilterRuleID,
+		&i.FilterDetail,
+		&i.Description,
+		&i.Facts,
+	)
+	return i, err
+}
+
 const getRule = `-- name: GetRule :one
 SELECT id, kind, value, norm_value, created_at, updated_at FROM rules WHERE id = ?
 `
@@ -216,16 +269,20 @@ const listPostingsToFilter = `-- name: ListPostingsToFilter :many
 SELECT p.id, p.company, p.title, p.locations, p.work_modes, p.status,
        p.tier, p.filter_code, p.filter_rule_id, p.filter_detail,
        CAST(COALESCE((SELECT v.description FROM posting_versions v
-                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description
+                      WHERE v.posting_id = p.id ORDER BY v.id DESC LIMIT 1), '') AS TEXT) AS description,
+       CAST(COALESCE((SELECT f.facts FROM posting_facts f
+                      WHERE f.content_hash = p.content_hash AND f.schema_version = ?1
+                        AND f.state = 'done'), '') AS TEXT) AS facts
 FROM postings p
-WHERE p.id > ?1
+WHERE p.id > ?2
 ORDER BY p.id
-LIMIT ?2
+LIMIT ?3
 `
 
 type ListPostingsToFilterParams struct {
-	AfterID int64
-	MaxRows int64
+	SchemaVersion int64
+	AfterID       int64
+	MaxRows       int64
 }
 
 type ListPostingsToFilterRow struct {
@@ -240,12 +297,14 @@ type ListPostingsToFilterRow struct {
 	FilterRuleID sql.NullInt64
 	FilterDetail string
 	Description  string
+	Facts        string
 }
 
 // A batch of postings after an id, with what the rules read: its newest
-// text included.
+// text, and the facts AI extraction read from it under this schema version
+// (” when there are none).
 func (q *Queries) ListPostingsToFilter(ctx context.Context, arg ListPostingsToFilterParams) ([]ListPostingsToFilterRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPostingsToFilter, arg.AfterID, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listPostingsToFilter, arg.SchemaVersion, arg.AfterID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +324,7 @@ func (q *Queries) ListPostingsToFilter(ctx context.Context, arg ListPostingsToFi
 			&i.FilterRuleID,
 			&i.FilterDetail,
 			&i.Description,
+			&i.Facts,
 		); err != nil {
 			return nil, err
 		}
