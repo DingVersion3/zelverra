@@ -25,6 +25,7 @@ import {
 } from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { cleanError } from "@/lib/errors";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PersonalDataLocked } from "@/components/PersonalDataLocked";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
@@ -38,7 +39,7 @@ import { EntryFormDialog } from "@/components/factbank/EntryFormDialog";
 import { ExperienceForm } from "@/components/factbank/ExperienceForm";
 import { ProjectForm } from "@/components/factbank/ProjectForm";
 
-type LoadState = "loading" | "error" | "ready";
+type LoadState = "loading" | "error" | "locked" | "ready";
 
 /** Which entry list is removing one of its rows. */
 type EntryKind = "experience" | "education" | "projects";
@@ -118,6 +119,10 @@ export function FactBankPage() {
   const load = useCallback(async () => {
     setLoadState("loading");
     try {
+      if (await FactBankService.IsLocked()) {
+        setLoadState("locked");
+        return;
+      }
       const next = await FactBankService.GetFactBank();
       setBank(next);
       setContact(next.contact);
@@ -247,6 +252,15 @@ export function FactBankPage() {
       <div className="p-6 md:p-8">
         {header}
         <LoadingSkeleton lines={6} className="max-w-3xl" />
+      </div>
+    );
+  }
+
+  if (loadState === "locked") {
+    return (
+      <div className="max-w-3xl p-6 md:p-8">
+        {header}
+        <PersonalDataLocked showErase onErased={() => load()} />
       </div>
     );
   }

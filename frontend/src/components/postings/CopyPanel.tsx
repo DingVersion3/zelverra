@@ -7,15 +7,18 @@ import { toast } from "sonner";
 import {
   CopyPanelService,
   CopySource,
+  FactBankService,
   type CopyPanel as CopyPanelData,
   type CopyGroup,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
+import { PersonalDataLocked } from "@/components/PersonalDataLocked";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type PanelState =
   | { status: "idle" }
   | { status: "loading" }
+  | { status: "locked" }
   | { status: "error" }
   | { status: "ready"; panel: CopyPanelData };
 
@@ -31,9 +34,18 @@ export function CopyPanel() {
 
   const load = useCallback(() => {
     setState({ status: "loading" });
-    CopyPanelService.GetCopyPanel()
-      .then((panel) => setState({ status: "ready", panel }))
-      .catch(() => setState({ status: "error" }));
+    void (async () => {
+      try {
+        if (await FactBankService.IsLocked()) {
+          setState({ status: "locked" });
+          return;
+        }
+        const panel = await CopyPanelService.GetCopyPanel();
+        setState({ status: "ready", panel });
+      } catch {
+        setState({ status: "error" });
+      }
+    })();
   }, []);
 
   const toggle = () => {
@@ -95,6 +107,10 @@ function PanelBody({
         Loading your details…
       </div>
     );
+  }
+
+  if (state.status === "locked") {
+    return <PersonalDataLocked className="my-1" />;
   }
 
   if (state.status === "error") {

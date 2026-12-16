@@ -24,6 +24,7 @@ import { Events } from "@wailsio/runtime";
 
 import {
   ConsentService,
+  FactBankService,
   FileFormat,
   FileKind,
   ImportService,
@@ -41,6 +42,7 @@ import {
 import { ImportReading } from "../../bindings/events";
 import { cleanError } from "@/lib/errors";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PersonalDataLocked } from "@/components/PersonalDataLocked";
 import { ErrorState } from "@/components/ErrorState";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/PageHeader";
@@ -59,7 +61,7 @@ import { ExperienceForm } from "@/components/factbank/ExperienceForm";
 import { ProjectForm } from "@/components/factbank/ProjectForm";
 import { StringChipsField } from "@/components/factbank/StringChipsField";
 
-type LoadState = "loading" | "error" | "ready";
+type LoadState = "loading" | "error" | "locked" | "ready";
 
 function kindLabel(kind: FileKind): string {
   return kind === FileKind.FileResume ? "Resume" : "Cover letter";
@@ -141,6 +143,10 @@ export function ImportPage() {
   const load = useCallback(async () => {
     setLoadState("loading");
     try {
+      if (await FactBankService.IsLocked()) {
+        setLoadState("locked");
+        return;
+      }
       const [nextStatus, nextConsent] = await Promise.all([
         ImportService.GetImport(),
         ConsentService.GetCloudConsent(),
@@ -360,6 +366,15 @@ export function ImportPage() {
       <div className="p-6 md:p-8">
         {header}
         <LoadingSkeleton lines={6} className="max-w-3xl" />
+      </div>
+    );
+  }
+
+  if (loadState === "locked") {
+    return (
+      <div className="max-w-3xl p-6 md:p-8">
+        {header}
+        <PersonalDataLocked showErase onErased={() => load()} />
       </div>
     );
   }
