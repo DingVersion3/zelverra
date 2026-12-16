@@ -208,6 +208,16 @@ func (s *PersonalStore) ConsentFor(ctx context.Context, c ai.SlotConfig) bool {
 
 // cleanField trims a value, drops control and invisible format characters
 // (keeping line breaks when multiline), and caps its length.
+// blankLetter reports whether r is a letter or symbol that draws nothing:
+// the Hangul fillers and the blank braille pattern.
+func blankLetter(r rune) bool {
+	switch r {
+	case '\u115f', '\u1160', '\u3164', '\uffa0', '\u2800':
+		return true
+	}
+	return false
+}
+
 func cleanField(s string, max int, multiline bool) string {
 	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
@@ -217,12 +227,15 @@ func cleanField(s string, max int, multiline bool) string {
 			b.WriteRune(r)
 		case r == '\t' || r == '\n' || r == '\r':
 			b.WriteRune(' ')
-		case unicode.IsControl(r), unicode.In(r, unicode.Cf) && r != '‍':
+		case unicode.IsControl(r), unicode.In(r, unicode.Cf) && r != '‍', blankLetter(r):
 		default:
 			b.WriteRune(r)
 		}
 	}
 	s = strings.TrimSpace(b.String())
+	if strings.Trim(s, "\u200d \n") == "" {
+		return "" // a joiner alone joins nothing
+	}
 	if !multiline {
 		s = strings.Join(strings.Fields(s), " ")
 	}
@@ -631,6 +644,13 @@ func (s *PersonalStore) chooseFiles(ctx context.Context, kind FileKind) ([]Impor
 
 // importOne reads one file, pulls out its text and stores both sealed.
 func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path string) (ImportedFile, error) {
+	// Check the kind of file before opening it: opening a named pipe or a
+	// device can block for good.
+	if info, err := os.Stat(path); err != nil {
+		return ImportedFile{}, errors.New("it could not be opened")
+	} else if !info.Mode().IsRegular() {
+		return ImportedFile{}, errors.New("it is not a regular file")
+	}
 	fh, err := os.Open(path)
 	if err != nil {
 		return ImportedFile{}, errors.New("it could not be opened")

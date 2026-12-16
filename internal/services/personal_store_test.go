@@ -588,3 +588,14 @@ func TestPersonalWebLinksOnly(t *testing.T) {
 		t.Errorf("draft = %+v", d)
 	}
 }
+
+func TestCleanFieldBlanks(t *testing.T) {
+	for _, in := range []string{"ㅤ", "ᅟᅠ", "⠀⠀", "ﾠ", "‍", " ‍‍ "} {
+		if got := cleanField(in, 300, false); got != "" {
+			t.Errorf("cleanField(%q) = %q, want empty", in, got)
+		}
+	}
+	if got := cleanField("Robin \U0001F469‍\U0001F373", 300, false); got != "Robin \U0001F469‍\U0001F373" {
+		t.Errorf("an emoji's joiner was dropped: %q", got)
+	}
+}

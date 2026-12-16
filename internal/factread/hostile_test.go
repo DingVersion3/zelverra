@@ -309,7 +309,6 @@ func ifNot(ok bool, msg string) string {
 // date range ("2017 - 2019") or cut the area code off the real one, and
 // Validate keeps it as if it were copied from the resume.
 func TestPhoneGroundingNeedsAWholeNumber(t *testing.T) {
-	t.Skip("BUG: phone grounding matches digit substrings across dates and line breaks; see the comment")
 	docs := []Doc{{Kind: KindResume, Text: "Avery Quinn\n(555) 010-0142\nLincoln Community College, 2017 - 2019\nSpringfield 62701\n555 0100"}}
 	for _, phone := range []string{
 		"201-720-19",     // the years 2017 - 2019
@@ -337,7 +336,6 @@ func TestPhoneGroundingNeedsAWholeNumber(t *testing.T) {
 // document's "kim@example.com" and is kept: the fact bank then holds an
 // address that differs from the real one and does not work.
 func TestEmailGroundingIgnoresOnlyCase(t *testing.T) {
-	t.Skip("BUG: email grounding accepts Unicode look-alikes that lower-case to the real address; see the comment")
 	docs := []Doc{{Kind: KindResume, Text: "Kim Avery\nkim.avery@example.com"}}
 	for _, email := range []string{"\u212aim.avery@example.com", "kim.avery@example.\u212a\u212a"} {
 		d, err := Validate(replyWith("", email, "", "", ""), docs)

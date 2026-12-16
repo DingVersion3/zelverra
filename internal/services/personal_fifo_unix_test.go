@@ -14,16 +14,9 @@ import (
 // TestImportNamedPipe: choosing a named pipe (FIFO) in the file picker
 // must fail fast with "it is not a regular file", not hang.
 //
-// BUG: importOne (personal_store.go) calls os.Open before checking that
-// the path is a regular file. Opening a FIFO for reading blocks until some
-// other process opens it for writing, so ChooseFiles hangs for good while
-// holding PersonalStore.mu, and every later ChooseFiles, RemoveFile,
-// ReadFiles and DiscardDraft call blocks behind it until the app is
-// restarted. Fix: os.Stat the path first and refuse anything that is not
-// a regular file, then open it (on Unix, with O_NONBLOCK) and check the
-// opened file's Stat again.
+// Opening a FIFO for reading blocks until a writer appears, so importOne
+// checks the kind of file with os.Stat before opening it.
 func TestImportNamedPipe(t *testing.T) {
-	t.Skip("BUG: importing a named pipe blocks forever holding the store's lock; see the comment")
 	e := newPersonalEnv(t)
 	fifo := filepath.Join(e.dir, "Robin Vale resume.txt")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {

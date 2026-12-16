@@ -39,6 +39,9 @@ func checkClean(t *testing.T, out string, max int, multiline bool) {
 		case unicode.Is(unicode.Cf, r) && r != '\u200d':
 			t.Errorf("keeps format character %U", r)
 			return
+		case blankLetter(r):
+			t.Errorf("keeps blank letter %U", r)
+			return
 		case !multiline && unicode.IsSpace(r) && r != ' ':
 			t.Errorf("keeps space %U in a one-line field", r)
 			return
@@ -156,7 +159,8 @@ func TestCleanFieldHostileUnicode(t *testing.T) {
 		{"a\nb\r\nc\rd", "a\nb \nc d", true},
 		{"a\u2028b\u2029c\u0085d", "a b cd", false}, // NEL is a control character: removed, not a space
 		{"a\u2028b", "a\u2028b", true},
-		{"\u3164", "\u3164", false}, // Hangul filler: invisible, but a letter (Lo)
+		{"\u3164", "", false},                     // Hangul filler: a letter (Lo) that draws nothing
+		{"Avery\u2800Quinn", "AveryQuinn", false}, // blank braille pattern
 	}
 	for _, tt := range tests {
 		if got := cleanField(tt.in, maxShortField, tt.multiline); got != tt.want {

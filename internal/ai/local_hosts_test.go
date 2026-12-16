@@ -226,14 +226,21 @@ func mustParse(t *testing.T, s string) *url.URL {
 // certificates, so a Funnel URL for someone else's model server counts as
 // local today and the user's resume goes there with no cloud opt-in.
 //
-// BUG: IsLocal (address.go) trusts the .ts.net suffix (and the other name
-// suffixes) without checking where the name resolves. Fix: for a name
-// rather than an address literal, resolve it when the request is made and
-// treat the slot as local only if every address is loopback, private,
-// link-local or 100.64.0.0/10, then dial only those addresses.
+// IsLocal goes by the name alone, so the router also resolves a name
+// that is local only by its suffix before personal data goes to it
+// (staysLocal), and refuses it unless every address is local.
 func TestIsLocalTailscaleFunnel(t *testing.T) {
-	t.Skip("BUG: IsLocal trusts *.ts.net names, which Tailscale Funnel serves publicly; see the comment")
-	if IsLocal(AdapterOpenAI, "https://free-llm.tail9f2c1.ts.net/v1") {
+	r := &Router{lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("203.0.113.40")}, nil // Funnel answers publicly
+	}}
+	cfg := SlotConfig{Adapter: AdapterOpenAI, BaseURL: "https://free-llm.tail9f2c1.ts.net/v1"}
+	if r.staysLocal(context.Background(), cfg) {
 		t.Error("a Funnel URL on someone else's tailnet counts as local")
+	}
+	r.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("100.88.1.9")}, nil
+	}
+	if !r.staysLocal(context.Background(), cfg) {
+		t.Error("a host on the user's own tailnet does not count as local")
 	}
 }
