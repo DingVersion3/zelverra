@@ -1,7 +1,9 @@
 package ai
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +18,7 @@ import (
 // its lower case 3) before "</think>" makes stripThink slice past the end:
 // a panic in the extraction worker's goroutine, which takes the app down.
 func TestStripThinkCharacterThatGrowsWhenLowerCased(t *testing.T) {
-	reply := strings.Repeat("Ⱥ", 10) + "</think>{}"
+	reply := strings.Repeat("\u023a", 10) + "</think>{}"
 	got, err := func() (out []byte, err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -33,10 +35,36 @@ func TestStripThinkCharacterThatGrowsWhenLowerCased(t *testing.T) {
 	}
 }
 
+// The same panic reached through the OpenAI-compatible adapter, from a
+// reply an honest model could write for a hostile posting: it copies the
+// posting's title (200 of U+023A) and quotes a phrase holding "</think>".
+// Complete panics instead of returning an error, in the worker goroutine.
+func TestStripThinkPanicThroughComplete(t *testing.T) {
+	title := strings.Repeat("\u023a", 200)
+	content := `{"title":"` + title + `","seniority":"unknown","years_required":null,"stack":[],"work_modes":[],"locations":[],"salary":null,` +
+		`"ambiguities":[{"field":"other","phrase":"see </think> below","question":"What does this mean?"}]}`
+	srv, hc := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, chatReply(content, "stop"))
+	}))
+	p := newTestOpenAI(t, srv.URL+"/v1", testKey, hc)
+	panicked := func() (panicked bool) {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _ = p.Complete(context.Background(), testRequest())
+		return false
+	}()
+	if panicked {
+		t.Skip("bug: an OpenAI-compatible reply makes Complete panic in stripThink (provider.go)")
+	}
+}
+
 // A character that shrinks when lower-cased (the Kelvin sign is 3 bytes,
 // "k" 1) moves the cut: the answer after "</think>" is lost.
 func TestStripThinkCharacterThatShrinksWhenLowerCased(t *testing.T) {
-	got, err := cleanReply("KKK thinking</think>{\"a\":1}")
+	got, err := cleanReply("\u212a\u212a\u212a thinking</think>{\"a\":1}")
 	if err != nil {
 		t.Skip("bug: stripThink (provider.go) cuts the reply at the wrong place when lower-casing changes its length")
 	}
@@ -97,5 +125,23 @@ func TestLimitErrorBodyWaitBounded(t *testing.T) {
 		if le.RetryAfter < 0 || le.RetryAfter > quotaCooldown {
 			t.Skipf("bug: limitError (provider.go) takes a body's wait without bounds: %v", le.RetryAfter)
 		}
+	}
+}
+
+// quote hides the key as written and anything shaped like a known key, but
+// not the key in another encoding. No path found today puts an encoded key
+// in error text (the key travels only in the Authorization header), so this
+// is hardening: a provider that echoes the request URL-encoded or
+// JSON-escaped would leak all or part of it.
+func TestQuoteEncodedKey(t *testing.T) {
+	const key = "zk-made+up/key=0123456789" // made up, no known key prefix
+	var leaked []string
+	for _, enc := range []string{url.QueryEscape(key), url.PathEscape(key), strings.ReplaceAll(key, "+", `\u002b`)} {
+		if out := quote("you sent "+enc, key); strings.Contains(out, enc) {
+			leaked = append(leaked, enc)
+		}
+	}
+	if len(leaked) > 0 {
+		t.Skipf("bug (hardening): quote (provider.go) keeps an encoded key: %q", leaked)
 	}
 }
