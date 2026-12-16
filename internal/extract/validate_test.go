@@ -89,10 +89,6 @@ func TestValidateRejects(t *testing.T) {
 		{"salary missing a key", edit("salary", `{"min": 16, "max": 18, "currency": "USD"}`), "salary has no period"},
 		{"salary with an extra key", edit("salary", `{"min": 16, "max": 18, "currency": "USD", "period": "hour", "bonus": 1}`), "keys the schema"},
 		{"salary as text", edit("salary", `"$16-$18"`), "salary is not an object"},
-		{"phrase not in the posting", edit("ambiguities", `[{"field": "salary", "phrase": "unlimited vacation", "question": "?"}]`), "not in the posting"},
-		{"reworded phrase", edit("ambiguities", `[{"field": "work_modes", "phrase": "some travel between stores", "question": "?"}]`), "not in the posting"},
-		{"empty phrase", edit("ambiguities", `[{"field": "other", "phrase": " ", "question": "?"}]`), "no phrase"},
-		{"empty question", edit("ambiguities", `[{"field": "other", "phrase": "Competitive benefits", "question": ""}]`), "no question"},
 		{"unknown ambiguity field", edit("ambiguities", `[{"field": "vibes", "phrase": "Competitive benefits", "question": "?"}]`), "field that does not exist"},
 		{"ambiguity missing a key", edit("ambiguities", `[{"field": "other", "phrase": "Competitive benefits"}]`), "no question"},
 		{"ambiguity not an object", edit("ambiguities", `["Competitive benefits"]`), "not an object"},
@@ -113,7 +109,6 @@ func TestValidateErrorsQuoteNothing(t *testing.T) {
 		`{"title": "SECRET-ONE"`,
 		string(edit("seniority", `"SECRET-ONE"`)),
 		string(edit("ambiguities", `[{"field": "SECRET-ONE", "phrase": "x", "question": "y"}]`)),
-		string(edit("ambiguities", `[{"field": "other", "phrase": "SECRET-ONE", "question": "y"}]`)),
 		string(edit("SECRET-ONE", `1`)),
 		string(edit("years_required", `"SECRET-ONE"`)),
 	} {
@@ -214,5 +209,25 @@ func TestCleanDropsInvisible(t *testing.T) {
 	}
 	if normPhrase("night\u202e shifts") != normPhrase("night shifts") {
 		t.Error("normPhrase keeps a direction override")
+	}
+}
+
+// TestValidateDropsUngroundedAmbiguities: an ambiguity quoting a phrase
+// that isn't in the posting, or asking nothing, is dropped; the reply and
+// its other ambiguities are kept.
+func TestValidateDropsUngroundedAmbiguities(t *testing.T) {
+	raw := edit("ambiguities", `[
+		{"field": "salary", "phrase": "unlimited vacation", "question": "Is it paid?"},
+		{"field": "work_modes", "phrase": "some travel between stores", "question": "How much?"},
+		{"field": "other", "phrase": " ", "question": "?"},
+		{"field": "other", "phrase": "Competitive benefits", "question": ""},
+		{"field": "other", "phrase": "Competitive benefits", "question": "Which benefits?"}
+	]`)
+	f, err := Validate(raw, sampleInput)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(f.Ambiguities) != 1 || f.Ambiguities[0].Question != "Which benefits?" {
+		t.Errorf("ambiguities = %+v, want only the grounded one", f.Ambiguities)
 	}
 }

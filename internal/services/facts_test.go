@@ -192,7 +192,10 @@ func TestYearsRuleReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum := summarize(c); sum.BySeniority != 1 {
+	// Both of the board's postings get the canned reply asking for 2
+	// years (its ambiguity quotes only the clerk's text and is dropped
+	// from the other), so both are hidden under seniority.
+	if sum := summarize(c); sum.BySeniority != 2 || sum.FilteredOut != 2 {
 		t.Errorf("summary = %+v", sum)
 	}
 }
