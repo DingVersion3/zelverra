@@ -9,6 +9,7 @@ import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
 import { FactBankPage } from "@/pages/FactBankPage";
+import { ImportPage } from "@/pages/ImportPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
@@ -23,6 +24,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/ai-providers": AiProvidersPage,
   "/postings": PostingsPage,
   "/fact-bank": FactBankPage,
+  "/import": ImportPage,
 };
 
 function AppShell() {
