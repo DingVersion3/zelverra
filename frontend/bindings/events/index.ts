@@ -9,6 +9,11 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "import:reading".
+ */
+export const ImportReading = "import:reading";
+
+/**
  * Name of the custom event "postings:facts".
  */
 export const PostingsFacts = "postings:facts";

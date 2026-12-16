@@ -34,6 +34,7 @@ func init() {
 	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
 	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
+	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -94,6 +95,9 @@ func main() {
 	routerService.Waiting = extractor.Waiting
 	routerService.SlotReady = extractor.Wake
 
+	// Personal data: made-up stub data until the encrypted store lands.
+	factBank, importer, consent, copyPanel := services.NewPersonalServices(emit)
+
 	app := application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
@@ -105,6 +109,10 @@ func main() {
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 			application.NewService(services.NewSystemService()),
+			application.NewService(factBank),
+			application.NewService(importer),
+			application.NewService(consent),
+			application.NewService(copyPanel),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

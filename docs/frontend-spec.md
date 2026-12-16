@@ -116,6 +116,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
   - A filtered-out row shows the backend's plain-words reason, for example "The title contains "senior"".
   - The tier column shows Tier 1, Big, Nonprofit or Mid-size and small as a neutral label, not a status colour. A blocked company only appears when filtered-out postings are shown.
 - **States:** a posting that has left its board is hidden unless the user turns on "Show closed". New postings found in the background appear as a quiet toast with a Refresh action; the list never reorders under the user.
+- **Page size (phase 4):** the list shows 25 postings a page by default. A picker beside the page controls offers 25, 50 or 100, sent as `PostingQuery.limit`. The choice is remembered between visits, and changing it returns to page 1.
 
 ### Posting detail
 
@@ -227,7 +228,7 @@ These five screens show the user's own details. OpenCode builds them against fak
 
 #### First-run resume import
 
-- **Shows:** a file picker for the resume and cover letters, then the fields pulled from them for the user to review and correct.
+- **Shows:** a file picker for the resume and cover letters (PDF, .docx, .txt or .md), then the fields pulled from them for the user to review and correct.
 - **Actions:** import files, correct fields, and confirm.
 - **States:** with a local model, fields fill automatically. Without one, the screen offers the cloud opt-in. With neither, it shows the resume's plain text and explains that the copy panel will use it.
 
@@ -243,7 +244,7 @@ These five screens show the user's own details. OpenCode builds them against fak
 
 #### Copy panel
 
-- **Shows:** fact bank fields beside a job in the tracker, or the resume's plain text when there is no fact bank.
+- **Shows:** fact bank fields beside a posting on posting detail (phase 4) and beside a job in the tracker (phase 5), or the resume's plain text when there is no fact bank.
 - **Actions:** copy any field with one click. The panel never fills a form.
 
 #### Alerts settings
