@@ -43,14 +43,12 @@ func NewProvider(cfg SlotConfig, hc *http.Client) (Provider, error) {
 
 // keyLike matches strings shaped like API keys, so a key the provider
 // echoes back is hidden even when it is not this slot's.
-var keyLike = regexp.MustCompile(`\b(sk|pk|rk|xai|gsk|csk|sk-ant|sk-or)-[A-Za-z0-9_\-]{8,}|\bAIza[0-9A-Za-z_\-]{20,}|(?i:bearer)\s+[A-Za-z0-9._\-]{8,}`)
+var keyLike = regexp.MustCompile(`\b(sk|pk|rk|xai|gsk|csk|sk-ant|sk-or)[-_][A-Za-z0-9_\-]{8,}|\bAIza[0-9A-Za-z_\-]{20,}|(?i:bearer)\s+[A-Za-z0-9._\-]{8,}`)
 
 // quote returns provider text safe to put in an error: the key removed,
 // control characters dropped, and at most maxQuoteBytes long.
 func quote(text, key string) string {
-	if key != "" {
-		text = strings.ReplaceAll(text, key, "[redacted]")
-	}
+	text = redactKey(text, key, "[redacted]")
 	text = keyLike.ReplaceAllString(text, "[redacted]")
 	text = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
@@ -70,6 +68,63 @@ func quote(text, key string) string {
 		text = text[:cut] + "…"
 	}
 	return text
+}
+
+// keyRun is the shortest run of a key's characters that redactKey hides:
+// long enough not to hide ordinary words, short enough to catch a key the
+// server cut short.
+const keyRun = 12
+
+// redactKey hides key in text, also when the server echoed it in another
+// case, cut short, or with invisible characters between its letters: any
+// run of keyRun or more of the key's characters (ignoring case) becomes
+// mask. Invisible format characters are dropped from the text first.
+func redactKey(text, key, mask string) string {
+	if strings.TrimSpace(key) == "" {
+		return text
+	}
+	// Characters that show nothing could split the key; drop them
+	// first, so the pieces can't join up again later.
+	text = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || r == utf8.RuneError ||
+			(unicode.IsControl(r) && r != '\n' && r != '\t') {
+			return -1
+		}
+		return r
+	}, text)
+	lk := []rune(strings.ToLower(key))
+	if len(lk) < keyRun {
+		return regexp.MustCompile(`(?i)`+regexp.QuoteMeta(key)).ReplaceAllLiteralString(text, mask)
+	}
+	windows := make(map[string]bool, len(lk))
+	for i := 0; i+keyRun <= len(lk); i++ {
+		windows[string(lk[i:i+keyRun])] = true
+	}
+	rs := []rune(text)
+	lower := []rune(strings.ToLower(text))
+	if len(lower) != len(rs) {
+		lower = rs // a case change altered the length: compare as is
+	}
+	hide := make([]bool, len(rs))
+	for i := 0; i+keyRun <= len(lower); i++ {
+		if windows[string(lower[i:i+keyRun])] {
+			for j := i; j < i+keyRun; j++ {
+				hide[j] = true
+			}
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(rs); i++ {
+		if !hide[i] {
+			b.WriteRune(rs[i])
+			continue
+		}
+		b.WriteString(mask)
+		for i+1 < len(rs) && hide[i+1] {
+			i++
+		}
+	}
+	return b.String()
 }
 
 // redactErr returns err's text with the key removed, as a new error.
@@ -162,7 +217,9 @@ func limitError(status int, h http.Header, body []byte, key string) error {
 	if wait == 0 {
 		if m := bodyRetry.FindSubmatch(body); m != nil {
 			if secs, err := strconv.ParseFloat(string(m[1]), 64); err == nil {
-				wait = time.Duration(secs * float64(time.Second)).Round(time.Second)
+				// Bounded like a header's wait; a huge number would
+				// overflow.
+				wait = time.Duration(min(max(secs, 0), quotaCooldown.Seconds()) * float64(time.Second)).Round(time.Second)
 			}
 		}
 	}
@@ -201,14 +258,17 @@ var thinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
 // stripThink removes reasoning blocks some models (Qwen3, DeepSeek R1) put
 // before their answer. When the opening tag was part of the prompt
 // template, only the closing tag appears, so everything up to it goes too.
+//
+// The cut is found in text itself, not in a lower-cased copy: lower-casing
+// changes some characters' byte length, and an offset from the copy could
+// cut in the wrong place or past the end.
 func stripThink(text string) string {
 	text = thinkBlock.ReplaceAllString(text, "")
-	lower := strings.ToLower(text)
-	if i := strings.LastIndex(lower, "</think>"); i >= 0 {
-		text = text[i+len("</think>"):]
-	}
-	return text
+	return upToThinkEnd.ReplaceAllString(text, "")
 }
+
+// upToThinkEnd matches everything up to the last closing think tag.
+var upToThinkEnd = regexp.MustCompile(`(?is)^.*</think>`)
 
 // transportError classifies an error from sending a request or reading its
 // reply. The caller's own cancellation is returned as is, so the router

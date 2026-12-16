@@ -76,6 +76,12 @@ func loadFS(fsys fs.FS, subsetOnly bool) ([]Case, error) {
 		if path.Ext(p) != ".json" {
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			// A link could pull in a file from outside the set, and a
+			// rejected label value would then show in the CI log.
+			errs = append(errs, fmt.Errorf("%s: not a regular file (links are not followed)", p))
+			return nil
+		}
 		data, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err

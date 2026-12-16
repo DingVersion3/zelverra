@@ -125,7 +125,9 @@ func (p *anthropicProvider) mapError(ctx context.Context, err error) error {
 			wait = quotaCooldown
 		}
 		return &LimitError{RetryAfter: wait, Err: msg}
-	case http.StatusBadRequest, http.StatusNotFound:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return &RejectedError{Err: msg}
+	case http.StatusNotFound:
 		return &ConfigError{Err: msg}
 	default: // 529 overloaded, other 5xx, anything unexpected
 		return &UnavailableError{Err: msg}

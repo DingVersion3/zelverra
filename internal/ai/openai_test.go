@@ -242,8 +242,8 @@ func TestOpenAIErrorMapping(t *testing.T) {
 		{"429 gemini per-minute quota", 429, nil, `{"error":{"message":"Quota exceeded for metric requests per minute. Please retry in 41.2s."}}`, "limit", 41 * time.Second},
 		{"402", 402, nil, `{"error":{"message":"Insufficient Balance"}}`, "limit", 24 * time.Hour},
 		{"404", 404, nil, `{"error":{"message":"model 'qwen9' not found"}}`, "config", 0},
-		{"400", 400, nil, `{"error":{"message":"prompt is too long"}}`, "config", 0},
-		{"422", 422, nil, `{"detail":"field required"}`, "config", 0},
+		{"400", 400, nil, `{"error":{"message":"prompt is too long"}}`, "rejected", 0},
+		{"422", 422, nil, `{"detail":"field required"}`, "rejected", 0},
 		{"500", 500, nil, `internal error`, "unavailable", 0},
 		{"502", 502, nil, `<html>bad gateway</html>`, "unavailable", 0},
 		{"503", 503, nil, ``, "unavailable", 0},
@@ -279,7 +279,7 @@ func TestOpenAIErrorMapping(t *testing.T) {
 }
 
 // TestOpenAIBadRequestTriesEachFormat: a 400 that no format change fixes is
-// a ConfigError after one try per format.
+// a RejectedError after one try per format.
 func TestOpenAIBadRequestTriesEachFormat(t *testing.T) {
 	var calls int
 	srv, hc := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -288,8 +288,8 @@ func TestOpenAIBadRequestTriesEachFormat(t *testing.T) {
 		io.WriteString(w, `{"error":{"message":"bad request"}}`)
 	}))
 	_, err := newTestOpenAI(t, srv.URL, "", hc).Complete(context.Background(), testRequest())
-	if kindOf(err) != "config" || calls != 3 {
-		t.Errorf("error = %v (%s) after %d calls; want config after 3", err, kindOf(err), calls)
+	if kindOf(err) != "rejected" || calls != 3 {
+		t.Errorf("error = %v (%s) after %d calls; want rejected after 3", err, kindOf(err), calls)
 	}
 }
 

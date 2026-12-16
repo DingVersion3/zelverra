@@ -332,6 +332,46 @@ func TestRouterServiceUpdateKeys(t *testing.T) {
 		t.Errorf("key after replacing = %q", k)
 	}
 
+	// Sending a slot somewhere else drops the saved key instead of sending
+	// it there; an Anthropic slot then needs a new one.
+	if _, err := e.svc.UpdateSlot(ctx, claude.ID, SlotInput{Adapter: SlotAdapterOpenAI, BaseURL: "https://elsewhere.example/v1", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if k, _ := e.key(claude.ID); k != "" {
+		t.Errorf("key after moving to another host = %q, want none", k)
+	}
+	cloud := e.addPassed(t, SlotInput{Adapter: SlotAdapterOpenAI, BaseURL: "https://one.example/v1", Model: "m", APIKey: "sk-test-5"})
+	// The same host with another path keeps the key.
+	if _, err := e.svc.UpdateSlot(ctx, cloud.ID, SlotInput{Adapter: SlotAdapterOpenAI, BaseURL: "https://ONE.example/api/v1", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor(t, cloud.ID, CheckPassed)
+	if k, _ := e.key(cloud.ID); k != "sk-test-5" {
+		t.Errorf("key after a path change = %q", k)
+	}
+	for _, in := range []SlotInput{
+		{Adapter: SlotAdapterOpenAI, BaseURL: "https://one.example:8443/api/v1", Model: "m"},
+		{Adapter: SlotAdapterOpenAI, BaseURL: "https://two.example/api/v1", Model: "m"},
+	} {
+		if _, err := e.svc.UpdateSlot(ctx, cloud.ID, in); err != nil {
+			t.Fatal(err)
+		}
+		e.waitFor(t, cloud.ID, CheckPassed)
+		if k, _ := e.key(cloud.ID); k != "" {
+			t.Errorf("key after moving to %s = %q, want none", in.BaseURL, k)
+		}
+		if err := e.svc.secrets.Set(ctx, ai.SlotKeyName(cloud.ID), "sk-test-6"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// To Anthropic with a blank key: refused, and the old key stays put.
+	if _, err := e.svc.UpdateSlot(ctx, cloud.ID, SlotInput{Adapter: SlotAdapterAnthropic, Model: "claude-test"}); err == nil {
+		t.Error("UpdateSlot to Anthropic reusing another address's key succeeded")
+	}
+	if k, _ := e.key(cloud.ID); k != "sk-test-6" {
+		t.Errorf("key after a refused move = %q", k)
+	}
+
 	// A keyless slot can't become Anthropic without a key.
 	local := e.addPassed(t, localInput)
 	if _, err := e.svc.UpdateSlot(ctx, local.ID, SlotInput{Adapter: SlotAdapterAnthropic, Model: "claude-test"}); err == nil {
@@ -622,4 +662,27 @@ func TestRouterServiceConcurrent(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestOrigin(t *testing.T) {
+	for a, b := range map[string]string{
+		"https://API.example.com/v1": "https://api.example.com:443/other",
+		"http://localhost:11434/v1":  "http://LOCALHOST:11434",
+		"http://[::1]:8080/v1":       "http://[::1]:8080/x",
+		"https://example.com":        "https://example.com/",
+	} {
+		if origin(a) != origin(b) {
+			t.Errorf("origin(%q) = %q, origin(%q) = %q", a, origin(a), b, origin(b))
+		}
+	}
+	for _, p := range [][2]string{
+		{"https://example.com", "http://example.com"},
+		{"https://example.com", "https://example.com:8443"},
+		{"https://one.example.com", "https://two.example.com"},
+		{"http://localhost:11434/v1", "http://localhost:11435/v1"},
+	} {
+		if a, b := p[0], p[1]; origin(a) == origin(b) {
+			t.Errorf("origin(%q) == origin(%q)", a, b)
+		}
+	}
 }

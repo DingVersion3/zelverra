@@ -123,9 +123,9 @@ func TestAnthropicReplies(t *testing.T) {
 		{"500", 500, nil, anthropicError("api_error", "Internal server error"), "unavailable", 0},
 		{"401", 401, nil, anthropicError("authentication_error", "invalid x-api-key"), "auth", 0},
 		{"403", 403, nil, anthropicError("permission_error", "no access"), "auth", 0},
-		{"400", 400, nil, anthropicError("invalid_request_error", "output_config.format.schema: unsupported keyword"), "config", 0},
+		{"400", 400, nil, anthropicError("invalid_request_error", "output_config.format.schema: unsupported keyword"), "rejected", 0},
 		{"404", 404, nil, anthropicError("not_found_error", "model: claude-nope"), "config", 0},
-		{"413", 413, nil, anthropicError("request_too_large", "too large"), "unavailable", 0},
+		{"413", 413, nil, anthropicError("request_too_large", "too large"), "rejected", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0

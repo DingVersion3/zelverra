@@ -60,7 +60,7 @@ func fmtMS(ms int64) string {
 
 // mdCell keeps a value on one line and out of the table's syntax.
 func mdCell(s string) string {
-	s = strings.NewReplacer("|", `\|`, "\n", " ", "\r", " ").Replace(s)
+	s = strings.NewReplacer("|", `\|`, "\n", " ", "\r", " ", "`", "'").Replace(s)
 	return s
 }
 

@@ -2,12 +2,14 @@ package ai
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"strings"
 )
+
+// maxBaseURL caps a base URL's length in bytes.
+const maxBaseURL = 2048
 
 // CheckBaseURL validates and tidies an OpenAI-compatible base URL. It must
 // be https, except plain http to this computer (localhost, 127.0.0.1, ::1):
@@ -18,14 +20,19 @@ func CheckBaseURL(raw string) (string, error) {
 	if raw == "" {
 		return "", errors.New("enter the provider's base URL")
 	}
+	if len(raw) > maxBaseURL {
+		return "", errors.New("the base URL is too long")
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("%q is not a web address", raw)
+	if err != nil || u.Hostname() == "" {
+		// The input isn't repeated: a key pasted into the wrong field
+		// would end up in the error.
+		return "", errors.New("that is not a web address: enter one like https://api.example.com/v1")
 	}
 	if u.User != nil {
 		return "", errors.New("put the API key in its own field, not in the address")
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.Contains(raw, "#") {
 		return "", errors.New("the base URL can't have a ? or # part")
 	}
 	switch u.Scheme {

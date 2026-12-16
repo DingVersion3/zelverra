@@ -1,6 +1,12 @@
 package ai
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+)
 
 func TestCheckBaseURL(t *testing.T) {
 	ok := map[string]string{
@@ -42,5 +48,31 @@ func TestIsLocal(t *testing.T) {
 	}
 	if IsLocal(AdapterAnthropic, "http://localhost") {
 		t.Error("an Anthropic slot is never local")
+	}
+}
+
+func TestCheckBaseURLLength(t *testing.T) {
+	long := "https://example.com/" + strings.Repeat("a", maxBaseURL)
+	if _, err := CheckBaseURL(long); err == nil {
+		t.Error("CheckBaseURL accepted a very long URL")
+	}
+	if _, err := CheckBaseURL("sk-abcdefghijk"); err == nil || strings.Contains(err.Error(), "sk-abc") {
+		t.Errorf("CheckBaseURL on a pasted key = %v, want an error that doesn't repeat it", err)
+	}
+}
+
+// TestDialLoopbackLocalhost: "localhost" is dialled as 127.0.0.1, then
+// ::1, with no lookup; other names pass through.
+func TestDialLoopbackLocalhost(t *testing.T) {
+	var got []string
+	dial := dialLoopbackLocalhost(func(_ context.Context, _, addr string) (net.Conn, error) {
+		got = append(got, addr)
+		return nil, errors.New("refused")
+	})
+	_, _ = dial(context.Background(), "tcp", "LocalHost.:11434")
+	_, _ = dial(context.Background(), "tcp", "api.example.com:443")
+	want := []string{"127.0.0.1:11434", "[::1]:11434", "api.example.com:443"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("dialled %v, want %v", got, want)
 	}
 }

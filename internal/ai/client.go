@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -53,7 +54,7 @@ func NewHTTPClient() *http.Client {
 // certificate pool; tests use it to trust an httptest TLS server.
 func newHTTPClient(roots *x509.CertPool) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	tr.DialContext = dialLoopbackLocalhost((&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext)
 	tr.TLSHandshakeTimeout = connectTimeout
 	tr.ForceAttemptHTTP2 = true
 	tr.MaxResponseHeaderBytes = 64 << 10
@@ -149,3 +150,29 @@ func hostKey(u *url.URL) string {
 
 // isTooLarge reports whether err comes from a reply over the size cap.
 func isTooLarge(err error) bool { return errors.Is(err, errReplyTooLarge) }
+
+type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// dialLoopbackLocalhost makes "localhost" always mean this computer. Plain
+// http is allowed only to localhost; looked up through the hosts file or
+// DNS, a broken setup could send that request, key and all, to another
+// machine. It dials 127.0.0.1, then ::1, without a lookup.
+func dialLoopbackLocalhost(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+			return dial(ctx, network, addr)
+		}
+		var firstErr error
+		for _, ip := range []string{"127.0.0.1", "::1"} {
+			c, err := dial(ctx, network, net.JoinHostPort(ip, port))
+			if err == nil {
+				return c, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		return nil, firstErr
+	}
+}

@@ -46,6 +46,7 @@ func kindOf(err error) string {
 		ue *UnavailableError
 		oe *OutputError
 		ce *ConfigError
+		re *RejectedError
 	)
 	switch {
 	case err == nil:
@@ -60,6 +61,8 @@ func kindOf(err error) string {
 		return "output"
 	case errors.As(err, &ce):
 		return "config"
+	case errors.As(err, &re):
+		return "rejected"
 	default:
 		return "other"
 	}

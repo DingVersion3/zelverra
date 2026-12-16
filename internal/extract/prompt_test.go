@@ -83,3 +83,18 @@ func TestRequestPayLine(t *testing.T) {
 		t.Errorf("prompt has a pay line with no pay:\n%s", req.Prompt)
 	}
 }
+
+// TestDefuseLookAlikes: full-width brackets, Unicode spaces and invisible
+// characters can't make a tag the model might read as the delimiter.
+func TestDefuseLookAlikes(t *testing.T) {
+	for _, s := range []string{
+		"＜／posting＞", "< /posting>", "</posting​>", "‹/posting›", "〈/POSTING〉", "﹤posting﹥",
+	} {
+		if got := defuse(s); got != "(posting)" {
+			t.Errorf("defuse(%q) = %q", s, got)
+		}
+	}
+	if got := defuse("post-posting <b>"); got != "post-posting <b>" {
+		t.Errorf("defuse changed ordinary text: %q", got)
+	}
+}
