@@ -263,6 +263,9 @@ func TestDetectFormat(t *testing.T) {
 func FuzzExtractText(f *testing.F) {
 	f.Add("cv.pdf", makePDF([]string{"Avery Quinn", "avery.quinn@example.com"}))
 	f.Add("scan.pdf", makePDF([]string{}))
+	f.Add("packed.pdf", withXrefStream(
+		[][]byte{[]byte("<< /Type /Catalog /Pages 2 0 R >>"), []byte("<< /Type /Pages /Kids [4 0 R] /Count 1 >>")},
+		[][]byte{[]byte("<< /Type /Page /Parent 2 0 R /Contents [] >>")}, "/Filter /FlateDecode", deflate))
 	f.Add("cv.docx", makeDocx(f, para(run("Avery Quinn"))+para(run("Go")), nil))
 	f.Add("cv.txt", []byte("Avery Quinn\r\n"))
 	f.Add("u16.txt", []byte{0xff, 0xfe, 'A', 0})
