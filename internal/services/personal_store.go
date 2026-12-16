@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,7 +85,12 @@ type PersonalStore struct {
 	now   func() time.Time
 	mu    sync.Mutex // one import or reading change at a time
 	reads sync.WaitGroup
+	// stop cancels the running reading; set while one runs, under mu.
+	stop context.CancelCauseFunc
 }
+
+// errConsentWithdrawn stops a reading when the cloud opt-in is withdrawn.
+var errConsentWithdrawn = errors.New("the reading was stopped because you withdrew the cloud opt-in. Read again to use a local model")
 
 // NewPersonalStore opens the personal-data store. A reading the app was
 // closed during is marked failed.
@@ -142,6 +150,33 @@ func cleanField(s string, max int, multiline bool) string {
 		s = strings.TrimSpace(string([]rune(s)[:max]))
 	}
 	return s
+}
+
+// errBadLink is returned when a link is not a web address.
+var errBadLink = errors.New("links must be web addresses: start them with https:// or http://, or write them plainly like github.com/you")
+
+// webLink reports whether a cleaned link is a web address: http(s), or a
+// plain address with no scheme at all. Anything else (javascript:, file:,
+// data: and the like) is refused.
+func webLink(u string) bool {
+	if u == "" {
+		return true
+	}
+	l := strings.ToLower(u)
+	if strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") {
+		return true
+	}
+	return !strings.ContainsAny(u, ":\\")
+}
+
+// contactLinksOK reports whether every link is a web address.
+func contactLinksOK(c Contact) bool {
+	for _, l := range c.Links {
+		if !webLink(l.URL) {
+			return false
+		}
+	}
+	return true
 }
 
 func cleanContact(c Contact) Contact {
@@ -308,6 +343,9 @@ func (s *PersonalStore) saveEntry(ctx context.Context, q *store.Queries, section
 
 func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
 	c = cleanContact(c)
+	if !contactLinksOK(c) {
+		return Contact{}, errBadLink
+	}
 	rows, err := s.q.ListFactEntries(ctx)
 	if err != nil {
 		return Contact{}, fmt.Errorf("save the contact details: %w", err)
@@ -348,6 +386,9 @@ func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, er
 	p = cleanProject(p)
 	if p.Name == "" && p.Summary == "" {
 		return Project{}, errEmptyEntry
+	}
+	if !webLink(p.URL) {
+		return Project{}, errBadLink
 	}
 	id, err := s.saveEntry(ctx, s.q, sectionProject, p.ID, withoutID(p))
 	p.ID = id
@@ -427,7 +468,17 @@ func (s *PersonalStore) importStatus(ctx context.Context) (ImportStatus, error) 
 	if err != nil {
 		return ImportStatus{}, fmt.Errorf("read the import state: %w", err)
 	}
-	st.Reading, st.Error, st.Model = ReadingState(row.State), row.Error, row.Model
+	st.Reading, st.Model = ReadingState(row.State), row.Model
+	if row.Error != "" {
+		// The error can quote a provider's reply, so it is sealed too.
+		st.Error = "The last reading failed."
+		if b, err := base64.StdEncoding.DecodeString(row.Error); err == nil {
+			var msg string
+			if s.open(b, "import_reading.error", &msg) == nil {
+				st.Error = msg
+			}
+		}
+	}
 	if st.Reading == ReadingDone && len(row.Draft) > 0 {
 		var d FactBank
 		if err := s.open(row.Draft, "import_reading.draft", &d); err != nil {
@@ -568,7 +619,15 @@ func (s *PersonalStore) saveReading(ctx context.Context, state ReadingState, msg
 			return fmt.Errorf("save the draft: %w", err)
 		}
 	}
-	if err := s.q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), Error: msg, Draft: sealed,
+	var sealedMsg string
+	if msg != "" {
+		b, err := s.seal(msg, "import_reading.error")
+		if err != nil {
+			return fmt.Errorf("save the import state: %w", err)
+		}
+		sealedMsg = base64.StdEncoding.EncodeToString(b)
+	}
+	if err := s.q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), Error: sealedMsg, Draft: sealed,
 		Model: model, UpdatedAt: dbtime.Format(s.now())}); err != nil {
 		return fmt.Errorf("save the import state: %w", err)
 	}
@@ -625,28 +684,34 @@ func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {
 		return ImportStatus{}, err
 	}
 	if state == ReadingRunning {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		s.stop = cancel
 		s.reads.Add(1)
-		go s.read(docs)
+		go s.read(ctx, docs)
 	}
 	return s.importStatus(ctx)
 }
 
 // read runs one reading in the background and records how it ended.
-func (s *PersonalStore) read(docs []PersonalDoc) {
+func (s *PersonalStore) read(parent context.Context, docs []PersonalDoc) {
 	defer s.reads.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	ctx, cancel := context.WithTimeout(parent, readTimeout)
 	defer cancel()
 	state, msg, model := ReadingDone, "", ""
 	draft, reply, err := s.safeRead(ctx, docs)
-	if err != nil {
+	switch {
+	case errors.Is(context.Cause(parent), errConsentWithdrawn):
+		state, msg = ReadingFailed, "The reading was stopped because you withdrew the cloud opt-in. Read again to use a local model."
+	case err != nil:
 		state, msg = ReadingFailed, ai.PlainError(err, "")
 		if errors.Is(err, ai.ErrNoSlot) {
 			msg = "No AI model could read your files right now. " + msg
 		}
-	} else {
+	default:
 		model = reply.Model
 	}
 	s.mu.Lock()
+	s.stop = nil
 	var d *FactBank
 	if state == ReadingDone {
 		d = &draft
@@ -675,6 +740,7 @@ func (s *PersonalStore) safeRead(ctx context.Context, docs []PersonalDoc) (fb Fa
 // entries left empty.
 func cleanDraft(fb FactBank) FactBank {
 	out := FactBank{Contact: cleanContact(fb.Contact), Experience: []Experience{}, Education: []Education{}, Projects: []Project{}, Skills: []Skill{}}
+	out.Contact.Links = slices.DeleteFunc(out.Contact.Links, func(l ContactLink) bool { return !webLink(l.URL) })
 	for _, e := range fb.Experience {
 		if e = cleanExperience(e); e.Title != "" || e.Company != "" || e.Summary != "" {
 			e.ID = 0
@@ -690,6 +756,9 @@ func cleanDraft(fb FactBank) FactBank {
 	for _, p := range fb.Projects {
 		if p = cleanProject(p); p.Name != "" || p.Summary != "" {
 			p.ID = 0
+			if !webLink(p.URL) {
+				p.URL = ""
+			}
 			out.Projects = append(out.Projects, p)
 		}
 	}
@@ -801,18 +870,50 @@ func (s *PersonalStore) cloudConsent(ctx context.Context) (CloudConsent, error) 
 		if sl.CheckState != ai.CheckPassed || ai.IsLocal(cfg.Adapter, cfg.BaseURL) {
 			continue
 		}
-		c.Models = append(c.Models, ConsentModel{SlotID: sl.ID, Name: ai.Describe(cfg), Covered: given[ai.Fingerprint(cfg)]})
+		fp := ai.Fingerprint(cfg)
+		c.Models = append(c.Models, ConsentModel{SlotID: sl.ID, Name: ai.Describe(cfg), Key: consentKey(fp), Covered: given[fp]})
 	}
 	return c, nil
 }
 
-func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
+// consentKey names a cloud model's opt-in to the frontend without the
+// address: it changes when the model, adapter or server changes.
+func consentKey(fingerprint string) string {
+	sum := sha256.Sum256([]byte(fingerprint))
+	return hex.EncodeToString(sum[:12])
+}
+
+// errConsentStale is returned when the models the user was shown are not
+// the cloud models there are now.
+var errConsentStale = errors.New("the cloud models changed since this list was shown. Look at the list again before opting in")
+
+// giveConsent opts in for exactly the cloud models the user was shown,
+// named by their keys from cloudConsent. If any of them changed or is
+// gone, or another cloud model is not covered and not shown, nothing is
+// recorded.
+func (s *PersonalStore) giveConsent(ctx context.Context, keys []string) (CloudConsent, error) {
+	if len(keys) == 0 {
+		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
+	}
 	c, err := s.cloudConsent(ctx)
 	if err != nil {
 		return CloudConsent{}, err
 	}
-	if len(c.Models) == 0 {
-		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
+	shown := map[string]bool{}
+	for _, k := range keys {
+		shown[k] = true
+	}
+	byKey := map[string]bool{}
+	for _, m := range c.Models {
+		byKey[m.Key] = true
+		if !m.Covered && !shown[m.Key] {
+			return CloudConsent{}, errConsentStale
+		}
+	}
+	for k := range shown {
+		if !byKey[k] {
+			return CloudConsent{}, errConsentStale
+		}
 	}
 	slots, err := s.q.ListSlots(ctx)
 	if err != nil {
@@ -820,10 +921,11 @@ func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 	}
 	now := dbtime.Format(s.now())
 	for _, sl := range slots {
-		if !slices.ContainsFunc(c.Models, func(m ConsentModel) bool { return m.SlotID == sl.ID }) {
+		fp := ai.Fingerprint(ai.ConfigOf(sl))
+		if !shown[consentKey(fp)] || sl.CheckState != ai.CheckPassed {
 			continue
 		}
-		if err := s.q.AddCloudConsent(ctx, store.AddCloudConsentParams{Fingerprint: ai.Fingerprint(ai.ConfigOf(sl)), GivenAt: now}); err != nil {
+		if err := s.q.AddCloudConsent(ctx, store.AddCloudConsentParams{Fingerprint: fp, GivenAt: now}); err != nil {
 			return CloudConsent{}, fmt.Errorf("save the cloud opt-in: %w", err)
 		}
 	}
@@ -831,8 +933,15 @@ func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 }
 
 func (s *PersonalStore) withdrawConsent(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.q.DeleteAllCloudConsent(ctx); err != nil {
 		return fmt.Errorf("withdraw the cloud opt-in: %w", err)
+	}
+	// A reading may already be sending to a cloud model: stop it. One on
+	// a local model stops too; the user can read again.
+	if s.stop != nil {
+		s.stop(errConsentWithdrawn)
 	}
 	return nil
 }

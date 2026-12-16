@@ -155,8 +155,11 @@ type CloudConsent struct {
 
 // ConsentModel is one cloud model personal data could go to.
 type ConsentModel struct {
-	SlotID  int64  `json:"slotId"`
-	Name    string `json:"name"`
+	SlotID int64  `json:"slotId"`
+	Name   string `json:"name"`
+	// Key names this model's opt-in. Pass the keys of the models shown to
+	// GiveCloudConsent; it changes when the model or its server changes.
+	Key     string `json:"key"`
 	Covered bool   `json:"covered"`
 }
 
@@ -208,7 +211,7 @@ type personalData interface {
 	discardDraft(ctx context.Context) error
 
 	cloudConsent(ctx context.Context) (CloudConsent, error)
-	giveConsent(ctx context.Context) (CloudConsent, error)
+	giveConsent(ctx context.Context, keys []string) (CloudConsent, error)
 	withdrawConsent(ctx context.Context) error
 
 	copyPanel(ctx context.Context) (CopyPanel, error)
@@ -316,9 +319,11 @@ func (s *ConsentService) GetCloudConsent(ctx context.Context) (CloudConsent, err
 }
 
 // GiveCloudConsent opts in to sending personal data to the cloud models
-// listed now. Models added later need a new opt-in.
-func (s *ConsentService) GiveCloudConsent(ctx context.Context) (CloudConsent, error) {
-	return s.d.giveConsent(ctx)
+// the user was shown, named by their keys from GetCloudConsent. If the
+// cloud models changed since, it records nothing and returns an error:
+// fetch the list again and show it. Models added later need a new opt-in.
+func (s *ConsentService) GiveCloudConsent(ctx context.Context, keys []string) (CloudConsent, error) {
+	return s.d.giveConsent(ctx, keys)
 }
 
 // WithdrawCloudConsent opts out: personal data goes to local models only.

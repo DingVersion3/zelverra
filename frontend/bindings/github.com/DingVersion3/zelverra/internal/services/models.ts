@@ -153,6 +153,12 @@ export enum CompanyTier {
 export interface ConsentModel {
     "slotId": number;
     "name": string;
+
+    /**
+     * Key names this model's opt-in. Pass the keys of the models shown to
+     * GiveCloudConsent; it changes when the model or its server changes.
+     */
+    "key": string;
     "covered": boolean;
 }
 
