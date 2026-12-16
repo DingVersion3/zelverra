@@ -90,7 +90,10 @@ jobs:
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          # The runner image lists third-party repositories (Microsoft's,
+          # for one) that sometimes fail; Ubuntu's own are enough here, and
+          # the install below fails clearly if they did not update.
+          sudo apt-get update || echo "::warning::apt-get update reported errors; trying the install anyway"
           sudo apt-get install -y pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
