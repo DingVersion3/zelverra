@@ -8,6 +8,7 @@ import { allNavItems } from "@/lib/navigation";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
+import { FactBankPage } from "@/pages/FactBankPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
@@ -21,6 +22,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/companies": CompaniesPage,
   "/settings/ai-providers": AiProvidersPage,
   "/postings": PostingsPage,
+  "/fact-bank": FactBankPage,
 };
 
 function AppShell() {
