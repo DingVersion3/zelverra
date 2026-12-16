@@ -241,6 +241,12 @@ func ambiguities(raws []json.RawMessage, in Input) ([]Ambiguity, error) {
 // normPhrase makes text comparable for the phrase check: lower case, one
 // kind of quote, dash and space.
 func normPhrase(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if invisible(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
 	s = phraseReplacer.Replace(strings.ToLower(s))
 	return strings.Join(strings.Fields(s), " ")
 }
@@ -252,14 +258,22 @@ var phraseReplacer = strings.NewReplacer(
 	"\u00ad", "", "\u200b", "", "\u2026", "...",
 )
 
-// clean removes control characters, collapses whitespace and cuts s to max
-// characters.
+// invisible reports characters that show nothing themselves: controls,
+// and format characters (Unicode Cf) such as text-direction overrides,
+// which could make model-written text display in a misleading order.
+// The emoji joiner U+200D is kept.
+func invisible(r rune) bool {
+	return unicode.IsControl(r) || (unicode.Is(unicode.Cf, r) && r != '\u200d')
+}
+
+// clean removes invisible characters, collapses whitespace and cuts s to
+// max characters.
 func clean(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
-		case unicode.IsControl(r) || r == '\u200b' || r == '\ufeff':
+		case invisible(r):
 			return -1
 		}
 		return r

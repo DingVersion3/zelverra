@@ -2,7 +2,6 @@ package ai
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -20,7 +19,9 @@ func CheckBaseURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("%q is not a web address", raw)
+		// The input isn't repeated: a key pasted into the wrong field
+		// would end up in the error.
+		return "", errors.New("that is not a web address: enter one like https://api.example.com/v1")
 	}
 	if u.User != nil {
 		return "", errors.New("put the API key in its own field, not in the address")

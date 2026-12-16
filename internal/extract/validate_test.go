@@ -201,3 +201,18 @@ func TestValidateCapsLists(t *testing.T) {
 		t.Errorf("repeated ambiguities = %+v, %v", f.Ambiguities, err)
 	}
 }
+
+// TestCleanDropsInvisible: text-direction overrides and other format
+// characters can't reorder what the model wrote; a phrase that quotes
+// posting text containing them still matches.
+func TestCleanDropsInvisible(t *testing.T) {
+	if got := clean("Go\u202e, SQL\u2066x\u2069\U000e0041", 100); got != "Go, SQLx" {
+		t.Errorf("clean = %q", got)
+	}
+	if got := clean("chef \U0001f468\u200d\U0001f373", 100); got != "chef \U0001f468\u200d\U0001f373" {
+		t.Errorf("clean dropped the emoji joiner: %q", got)
+	}
+	if normPhrase("night\u202e shifts") != normPhrase("night shifts") {
+		t.Error("normPhrase keeps a direction override")
+	}
+}

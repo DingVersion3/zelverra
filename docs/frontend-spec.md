@@ -204,7 +204,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 - **Actions:**
   - Reorder slots by dragging, with up and down buttons for the keyboard.
   - Add a slot: base URL, optional API key and model name, or API key and model name for Anthropic.
-  - Edit a slot: a blank key keeps the saved one.
+  - Edit a slot: a blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
   - Run the check set again, and remove a slot.
   - Key fields are masked and never shown again after saving.
   - The base URL must be https, except http to localhost for a model on this computer; the backend's error says so.

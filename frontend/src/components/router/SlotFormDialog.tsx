@@ -79,10 +79,20 @@ export function SlotFormDialog({
   }, [open, editing]);
 
   const showBaseUrl = adapter === SlotAdapter.SlotAdapterOpenAI;
-  // Anthropic always needs a key, except when editing a slot that has one saved.
+  // A saved key stays only while the slot keeps its adapter and address
+  // (scheme, host and port); the backend removes it otherwise, so it is
+  // never sent to a server it wasn't given for.
+  const moved =
+    editing !== null &&
+    editing !== undefined &&
+    (adapter !== editing.adapter ||
+      (showBaseUrl && originOf(baseUrl) !== originOf(editing.baseUrl)));
+  const keepsKey = (editing?.hasKey ?? false) && !moved;
+  const dropsKey = (editing?.hasKey ?? false) && moved;
+  // Anthropic always needs a key, except when keeping a saved one.
   const anthropicNeedsKey =
-    adapter === SlotAdapter.SlotAdapterAnthropic && !(editing?.hasKey ?? false);
-  const keyPlaceholder = editing?.hasKey
+    adapter === SlotAdapter.SlotAdapterAnthropic && !keepsKey;
+  const keyPlaceholder = keepsKey
     ? "Saved — leave blank to keep"
     : anthropicNeedsKey
       ? "Required"
@@ -113,7 +123,9 @@ export function SlotFormDialog({
     }
   };
 
-  const title = isEdit ? `Edit ${editing?.model ?? "provider"}` : "Add provider";
+  const title = isEdit
+    ? `Edit ${editing?.model ?? "provider"}`
+    : "Add provider";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -191,9 +203,15 @@ export function SlotFormDialog({
               placeholder={keyPlaceholder}
               onChange={(event) => setApiKey(event.target.value)}
             />
-            {editing?.hasKey ? (
+            {keepsKey ? (
               <p className="text-xs text-muted-foreground">
                 A key is saved. Leave blank to keep it.
+              </p>
+            ) : null}
+            {dropsKey ? (
+              <p className="text-xs text-muted-foreground">
+                The saved key was for the old address, so it will be removed.
+                Enter the key for this address if it needs one.
               </p>
             ) : null}
           </div>
@@ -229,4 +247,15 @@ export function SlotFormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+// originOf is a base URL's scheme, host and port, which decide who
+// receives the key. It mirrors origin in internal/services/router.go.
+function originOf(raw: string): string {
+  try {
+    const u = new URL(raw.trim());
+    return `${u.protocol}//${u.host.toLowerCase()}`;
+  } catch {
+    return raw.trim();
+  }
 }

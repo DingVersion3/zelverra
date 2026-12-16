@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"log"
+	"log/slog"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -107,6 +108,9 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		// Info, never Debug: at Debug, Wails logs every bound call's
+		// arguments, API keys included.
+		LogLevel: slog.LevelInfo,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -262,10 +264,14 @@ func (s *RouterService) AddSlot(ctx context.Context, in SlotInput) (Slot, error)
 	return s.startCheck(ctx, row.ID, true)
 }
 
-// UpdateSlot edits a slot. An empty APIKey keeps the saved key. The slot
-// gets a fresh start (no cooldown, no refused key) and a new check-set run.
+// UpdateSlot edits a slot. An empty APIKey keeps the saved key, unless
+// the edit sends the slot somewhere else (another adapter, or another
+// scheme, host or port): the saved key was given for the old address and
+// is removed rather than sent to the new one. The slot gets a fresh start
+// (no cooldown, no refused key) and a new check-set run.
 func (s *RouterService) UpdateSlot(ctx context.Context, id int64, in SlotInput) (Slot, error) {
-	if _, err := s.row(ctx, id); err != nil {
+	old, err := s.row(ctx, id)
+	if err != nil {
 		return Slot{}, err
 	}
 	hasKey, err := s.hasKey(ctx, id)
@@ -276,7 +282,13 @@ func (s *RouterService) UpdateSlot(ctx context.Context, id int64, in SlotInput) 
 	if err != nil {
 		return Slot{}, err
 	}
-	if err := s.saveKey(ctx, id, in.APIKey, false); err != nil {
+	moved := sl.Adapter != SlotAdapter(old.Adapter) || origin(sl.BaseURL) != origin(old.BaseUrl)
+	if moved && hasKey && strings.TrimSpace(in.APIKey) == "" {
+		if _, err := checkSlotInput(in, true); err != nil {
+			return Slot{}, fmt.Errorf("%w: the saved key was for the old address", err)
+		}
+	}
+	if err := s.saveKey(ctx, id, in.APIKey, moved); err != nil {
 		return Slot{}, err
 	}
 	if err := s.q.UpdateSlotSettings(ctx, store.UpdateSlotSettingsParams{
@@ -290,8 +302,28 @@ func (s *RouterService) UpdateSlot(ctx context.Context, id int64, in SlotInput) 
 	return s.startCheck(ctx, id, true)
 }
 
+// origin is the scheme, host and port of a base URL ("" for none), which
+// decide who receives the key.
+func origin(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host
+}
+
 // saveKey stores a slot's API key. A blank key keeps the saved one, or, on
-// a new slot, makes sure none is left under that name.
+// a new slot or one sent to a new address (fresh), makes sure none is left
+// under that name.
 func (s *RouterService) saveKey(ctx context.Context, id int64, raw string, fresh bool) error {
 	key := strings.TrimSpace(raw)
 	switch {
