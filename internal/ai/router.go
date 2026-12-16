@@ -97,7 +97,7 @@ type Router struct {
 
 	mu       sync.Mutex
 	now      func() time.Time
-	consent  func(context.Context) bool
+	consent  func(context.Context, SlotConfig) bool
 	onChange func(slotID int64)
 	// gen counts edits per slot. A failure is recorded only if the slot was
 	// not edited while the request ran: it belonged to the old settings.
@@ -139,9 +139,9 @@ func (r *Router) SetClock(now func() time.Time) {
 	r.now = now
 }
 
-// SetCloudConsent sets the question "may personal data go to a cloud
-// model?". Without it the answer is no.
-func (r *Router) SetCloudConsent(fn func(context.Context) bool) {
+// SetCloudConsent sets the question "may personal data go to this cloud
+// slot?". Without it the answer is no.
+func (r *Router) SetCloudConsent(fn func(context.Context, SlotConfig) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.consent = fn
@@ -164,11 +164,11 @@ func (r *Router) Now() time.Time {
 	return now()
 }
 
-func (r *Router) cloudConsent(ctx context.Context) bool {
+func (r *Router) cloudConsent(ctx context.Context, c SlotConfig) bool {
 	r.mu.Lock()
 	fn := r.consent
 	r.mu.Unlock()
-	return fn != nil && fn(ctx)
+	return fn != nil && fn(ctx, c)
 }
 
 func (r *Router) changed(id int64) {
@@ -201,7 +201,6 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 		return Reply{}, fmt.Errorf("%w: no AI model is set up", ErrNoSlot)
 	}
 	now := r.Now()
-	consent := req.Personal && r.cloudConsent(ctx)
 
 	var reasons []string
 	// badOutput is the last reply a slot gave that was not usable. When
@@ -226,8 +225,8 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			reasons = append(reasons, name+": cooling down")
 			continue
 		}
-		if req.Personal && !consent && !IsLocal(cfg.Adapter, cfg.BaseURL) {
-			reasons = append(reasons, name+": runs outside this computer, and the request holds personal data")
+		if req.Personal && !IsLocal(cfg.Adapter, cfg.BaseURL) && !r.cloudConsent(ctx, cfg) {
+			reasons = append(reasons, name+": runs outside this computer, and you have not opted in to sending it personal data")
 			continue
 		}
 		key, err := r.key(ctx, s.ID)

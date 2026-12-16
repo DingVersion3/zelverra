@@ -380,9 +380,18 @@ func TestRouterPersonal(t *testing.T) {
 	if rep, err := e.do(t, Request{}); err != nil || rep.SlotID != cloud {
 		t.Errorf("other request = %+v, %v", rep, err)
 	}
-	e.r.SetCloudConsent(func(context.Context) bool { return true })
-	if rep, err := e.do(t, Request{Personal: true}); err != nil || rep.SlotID != cloud {
-		t.Errorf("personal request with consent = %+v, %v", rep, err)
+	// Consent covers one slot's adapter, origin and model, not every cloud
+	// slot.
+	other := e.slot(t, AdapterOpenAI, "https://other.example.com/v1", "other")
+	e.r.SetCloudConsent(func(_ context.Context, c SlotConfig) bool {
+		return Fingerprint(c) == "openai|https://other.example.com|other"
+	})
+	if err := e.q.DeleteSlot(context.Background(), local); err != nil {
+		t.Fatal(err)
+	}
+	before := e.ai.count("cloud")
+	if rep, err := e.do(t, Request{Personal: true}); err != nil || rep.SlotID != other || e.ai.count("cloud") != before {
+		t.Errorf("personal request with consent for one slot = %+v, %v (cloud asked %d more times)", rep, err, e.ai.count("cloud")-before)
 	}
 }
 

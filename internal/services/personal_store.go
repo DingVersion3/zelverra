@@ -1,0 +1,865 @@
+package services
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/DingVersion3/zelverra/internal/ai"
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/vault"
+)
+
+// Errors from these services are logged by Wails when they reach the
+// frontend, so none of them may quote the user's details, a file's name or
+// anything read from a file.
+
+// Limits on what the fact bank holds.
+const (
+	maxEntriesPerSection = 200
+	maxShortField        = 300
+	maxLongField         = 4000
+	maxLinks             = 20
+	maxStack             = 50
+	maxImportFiles       = 20
+	// maxImportFileSize is the largest file imported: 10 MiB.
+	maxImportFileSize = 10 << 20
+	// extractTimeout bounds pulling text out of one file.
+	extractTimeout = 20 * time.Second
+	// readTimeout bounds one AI reading of the files.
+	readTimeout = 30 * time.Minute
+)
+
+// Fact bank sections as stored.
+const (
+	sectionContact    = "contact"
+	sectionExperience = "experience"
+	sectionEducation  = "education"
+	sectionProject    = "project"
+	sectionSkill      = "skill"
+)
+
+// PersonalDoc is one imported file's text, handed to the draft reader.
+type PersonalDoc struct {
+	Kind FileKind
+	Text string
+}
+
+// PersonalDeps are the parts the personal-data store stands on that live
+// in other packages.
+type PersonalDeps struct {
+	// PickFiles opens the system's file picker and returns the paths
+	// chosen; none when the user cancels.
+	PickFiles func(ctx context.Context) ([]string, error)
+	// ExtractText pulls plain text out of a file's bytes. It returns "" and
+	// no error when the file holds no text.
+	ExtractText func(ctx context.Context, name string, data []byte) (FileFormat, string, error)
+	// ReadDraft has a model read the docs into fact bank fields.
+	ReadDraft func(ctx context.Context, d ai.Doer, docs []PersonalDoc) (FactBank, ai.Reply, error)
+	// AI sends the reading request; the router, in the app.
+	AI ai.Doer
+}
+
+// PersonalStore keeps the fact bank, imported files, the reading and the
+// cloud consent in the database, sealed with the vault.
+type PersonalStore struct {
+	conn  *sql.DB
+	q     *store.Queries
+	v     *vault.Vault
+	deps  PersonalDeps
+	emit  func(name string, data any)
+	now   func() time.Time
+	mu    sync.Mutex // one import or reading change at a time
+	reads sync.WaitGroup
+}
+
+// NewPersonalStore opens the personal-data store. A reading the app was
+// closed during is marked failed.
+func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
+	s := &PersonalStore{conn: conn, q: store.New(conn), v: v, deps: deps, emit: emit, now: time.Now}
+	row, err := s.q.GetImportReading(ctx)
+	if err == nil && ReadingState(row.State) == ReadingRunning {
+		if err := s.saveReading(ctx, ReadingFailed, "the app closed before the reading finished: read the files again", nil, ""); err != nil {
+			return nil, err
+		}
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("read the import state: %w", err)
+	}
+	return s, nil
+}
+
+// NewPersonalServicesWith returns the four personal-data services backed
+// by the store.
+func NewPersonalServicesWith(d *PersonalStore) (*FactBankService, *ImportService, *ConsentService, *CopyPanelService) {
+	return &FactBankService{d}, &ImportService{d}, &ConsentService{d}, &CopyPanelService{d}
+}
+
+// ConsentFor reports whether personal data may go to a cloud slot: the
+// router's cloud-consent question.
+func (s *PersonalStore) ConsentFor(ctx context.Context, c ai.SlotConfig) bool {
+	rows, err := s.q.ListCloudConsent(ctx)
+	if err != nil {
+		return false
+	}
+	fp := ai.Fingerprint(c)
+	return slices.ContainsFunc(rows, func(r store.CloudConsent) bool { return r.Fingerprint == fp })
+}
+
+// --- cleaning ---
+
+// cleanField trims a value, drops control and invisible format characters
+// (keeping line breaks when multiline), and caps its length.
+func cleanField(s string, max int, multiline bool) string {
+	s = strings.ToValidUTF8(s, "")
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' && multiline:
+			b.WriteRune(r)
+		case r == '\t' || r == '\n' || r == '\r':
+			b.WriteRune(' ')
+		case unicode.IsControl(r), unicode.In(r, unicode.Cf) && r != '‍':
+		default:
+			b.WriteRune(r)
+		}
+	}
+	s = strings.TrimSpace(b.String())
+	if !multiline {
+		s = strings.Join(strings.Fields(s), " ")
+	}
+	if utf8.RuneCountInString(s) > max {
+		s = strings.TrimSpace(string([]rune(s)[:max]))
+	}
+	return s
+}
+
+func cleanContact(c Contact) Contact {
+	out := Contact{
+		FullName: cleanField(c.FullName, maxShortField, false),
+		Email:    cleanField(c.Email, maxShortField, false),
+		Phone:    cleanField(c.Phone, maxShortField, false),
+		Location: cleanField(c.Location, maxShortField, false),
+		Links:    []ContactLink{},
+	}
+	for _, l := range c.Links {
+		l = ContactLink{Label: cleanField(l.Label, maxShortField, false), URL: cleanField(l.URL, maxShortField, false)}
+		if l.URL != "" && len(out.Links) < maxLinks {
+			if l.Label == "" {
+				l.Label = "Link"
+			}
+			out.Links = append(out.Links, l)
+		}
+	}
+	return out
+}
+
+func cleanExperience(e Experience) Experience {
+	return Experience{ID: e.ID, Title: cleanField(e.Title, maxShortField, false), Company: cleanField(e.Company, maxShortField, false),
+		Location: cleanField(e.Location, maxShortField, false), Start: cleanField(e.Start, maxShortField, false),
+		End: cleanField(e.End, maxShortField, false), Summary: cleanField(e.Summary, maxLongField, true)}
+}
+
+func cleanEducation(e Education) Education {
+	return Education{ID: e.ID, School: cleanField(e.School, maxShortField, false), Degree: cleanField(e.Degree, maxShortField, false),
+		Field: cleanField(e.Field, maxShortField, false), Start: cleanField(e.Start, maxShortField, false), End: cleanField(e.End, maxShortField, false)}
+}
+
+func cleanProject(p Project) Project {
+	out := Project{ID: p.ID, Name: cleanField(p.Name, maxShortField, false), URL: cleanField(p.URL, maxShortField, false),
+		Summary: cleanField(p.Summary, maxLongField, true), Stack: []string{}}
+	for _, item := range p.Stack {
+		if item = cleanField(item, maxShortField, false); item != "" && len(out.Stack) < maxStack {
+			out.Stack = append(out.Stack, item)
+		}
+	}
+	return out
+}
+
+func cleanSkill(sk Skill) Skill {
+	return Skill{ID: sk.ID, Name: cleanField(sk.Name, maxShortField, false)}
+}
+
+var errEmptyEntry = errors.New("fill in at least one field")
+
+// --- fact bank ---
+
+func (s *PersonalStore) seal(v any, purpose string) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("encode: %w", err)
+	}
+	return s.v.Seal(b, purpose)
+}
+
+func (s *PersonalStore) open(sealed []byte, purpose string, v any) error {
+	b, err := s.v.Open(sealed, purpose)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("decode saved details: %w", err)
+	}
+	return nil
+}
+
+func entryPurpose(section string) string { return "fact_entries.data:" + section }
+
+func (s *PersonalStore) factBank(ctx context.Context) (FactBank, error) {
+	return s.factBankFrom(ctx, s.q)
+}
+
+func (s *PersonalStore) factBankFrom(ctx context.Context, q *store.Queries) (FactBank, error) {
+	rows, err := q.ListFactEntries(ctx)
+	if err != nil {
+		return FactBank{}, fmt.Errorf("read the fact bank: %w", err)
+	}
+	fb := FactBank{Contact: Contact{Links: []ContactLink{}}, Experience: []Experience{}, Projects: []Project{}, Skills: []Skill{}, Education: []Education{}}
+	for _, r := range rows {
+		var err error
+		switch r.Section {
+		case sectionContact:
+			err = s.open(r.Data, entryPurpose(r.Section), &fb.Contact)
+			if fb.Contact.Links == nil {
+				fb.Contact.Links = []ContactLink{}
+			}
+		case sectionExperience:
+			var e Experience
+			err = s.open(r.Data, entryPurpose(r.Section), &e)
+			e.ID = r.ID
+			fb.Experience = append(fb.Experience, e)
+		case sectionEducation:
+			var e Education
+			err = s.open(r.Data, entryPurpose(r.Section), &e)
+			e.ID = r.ID
+			fb.Education = append(fb.Education, e)
+		case sectionProject:
+			var p Project
+			err = s.open(r.Data, entryPurpose(r.Section), &p)
+			p.ID = r.ID
+			if p.Stack == nil {
+				p.Stack = []string{}
+			}
+			fb.Projects = append(fb.Projects, p)
+		case sectionSkill:
+			var sk Skill
+			err = s.open(r.Data, entryPurpose(r.Section), &sk)
+			sk.ID = r.ID
+			fb.Skills = append(fb.Skills, sk)
+		}
+		if err != nil {
+			return FactBank{}, fmt.Errorf("read the fact bank: %w", err)
+		}
+	}
+	return fb, nil
+}
+
+// saveEntry adds (id 0) or updates one entry. The ID is not stored inside
+// the sealed data; the row's id is the entry's ID.
+func (s *PersonalStore) saveEntry(ctx context.Context, q *store.Queries, section string, id int64, v any) (int64, error) {
+	data, err := s.seal(v, entryPurpose(section))
+	if err != nil {
+		return 0, fmt.Errorf("save the entry: %w", err)
+	}
+	now := dbtime.Format(s.now())
+	if id == 0 {
+		rows, err := q.ListFactEntries(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("save the entry: %w", err)
+		}
+		n := 0
+		for _, r := range rows {
+			if r.Section == section {
+				n++
+			}
+		}
+		if n >= maxEntriesPerSection {
+			return 0, fmt.Errorf("a section holds at most %d entries", maxEntriesPerSection)
+		}
+		pos, err := q.NextFactPosition(ctx, section)
+		if err != nil {
+			return 0, fmt.Errorf("save the entry: %w", err)
+		}
+		row, err := q.CreateFactEntry(ctx, store.CreateFactEntryParams{Section: section, Position: pos, Data: data, UpdatedAt: now})
+		if err != nil {
+			return 0, fmt.Errorf("save the entry: %w", err)
+		}
+		return row.ID, nil
+	}
+	n, err := q.UpdateFactEntry(ctx, store.UpdateFactEntryParams{Data: data, UpdatedAt: now, ID: id, Section: section})
+	if err != nil {
+		return 0, fmt.Errorf("save the entry: %w", err)
+	}
+	if n == 0 {
+		return 0, errors.New("that entry no longer exists")
+	}
+	return id, nil
+}
+
+func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
+	c = cleanContact(c)
+	rows, err := s.q.ListFactEntries(ctx)
+	if err != nil {
+		return Contact{}, fmt.Errorf("save the contact details: %w", err)
+	}
+	var id int64
+	for _, r := range rows {
+		if r.Section == sectionContact {
+			id = r.ID
+		}
+	}
+	if _, err := s.saveEntry(ctx, s.q, sectionContact, id, c); err != nil {
+		return Contact{}, err
+	}
+	return c, nil
+}
+
+func (s *PersonalStore) saveExperience(ctx context.Context, e Experience) (Experience, error) {
+	e = cleanExperience(e)
+	if e.Title == "" && e.Company == "" && e.Summary == "" {
+		return Experience{}, errEmptyEntry
+	}
+	id, err := s.saveEntry(ctx, s.q, sectionExperience, e.ID, withoutID(e))
+	e.ID = id
+	return e, err
+}
+
+func (s *PersonalStore) saveEducation(ctx context.Context, e Education) (Education, error) {
+	e = cleanEducation(e)
+	if e.School == "" && e.Degree == "" && e.Field == "" {
+		return Education{}, errEmptyEntry
+	}
+	id, err := s.saveEntry(ctx, s.q, sectionEducation, e.ID, withoutID(e))
+	e.ID = id
+	return e, err
+}
+
+func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, error) {
+	p = cleanProject(p)
+	if p.Name == "" && p.Summary == "" {
+		return Project{}, errEmptyEntry
+	}
+	id, err := s.saveEntry(ctx, s.q, sectionProject, p.ID, withoutID(p))
+	p.ID = id
+	return p, err
+}
+
+func (s *PersonalStore) saveSkill(ctx context.Context, sk Skill) (Skill, error) {
+	sk = cleanSkill(sk)
+	if sk.Name == "" {
+		return Skill{}, errors.New("enter the skill")
+	}
+	id, err := s.saveEntry(ctx, s.q, sectionSkill, sk.ID, withoutID(sk))
+	sk.ID = id
+	return sk, err
+}
+
+// withoutID zeroes an entry's ID before it is sealed.
+func withoutID[T Experience | Education | Project | Skill](v T) T {
+	switch x := any(&v).(type) {
+	case *Experience:
+		x.ID = 0
+	case *Education:
+		x.ID = 0
+	case *Project:
+		x.ID = 0
+	case *Skill:
+		x.ID = 0
+	}
+	return v
+}
+
+func (s *PersonalStore) deleteEntry(ctx context.Context, section string, id int64) error {
+	switch section {
+	case sectionExperience, sectionEducation, sectionProject, sectionSkill:
+	default:
+		return fmt.Errorf("unknown fact bank section %q", section)
+	}
+	n, err := s.q.DeleteFactEntry(ctx, store.DeleteFactEntryParams{ID: id, Section: section})
+	if err != nil {
+		return fmt.Errorf("delete the entry: %w", err)
+	}
+	if n == 0 {
+		return errors.New("that entry no longer exists")
+	}
+	return nil
+}
+
+// --- imported files ---
+
+func (s *PersonalStore) files(ctx context.Context) ([]ImportedFile, error) {
+	rows, err := s.q.ListPersonalFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list imported files: %w", err)
+	}
+	out := make([]ImportedFile, 0, len(rows))
+	for _, r := range rows {
+		name, err := s.v.Open(r.Name, "personal_files.name")
+		if err != nil {
+			return nil, fmt.Errorf("list imported files: %w", err)
+		}
+		out = append(out, ImportedFile{ID: r.ID, Kind: FileKind(r.Kind), Name: string(name), Format: FileFormat(r.Format),
+			Size: r.Size, ImportedAt: r.ImportedAt, TextFound: r.TextFound != 0})
+	}
+	return out, nil
+}
+
+func (s *PersonalStore) importStatus(ctx context.Context) (ImportStatus, error) {
+	files, err := s.files(ctx)
+	if err != nil {
+		return ImportStatus{}, err
+	}
+	st := ImportStatus{Files: files, Reading: ReadingIdle}
+	row, err := s.q.GetImportReading(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, nil
+	}
+	if err != nil {
+		return ImportStatus{}, fmt.Errorf("read the import state: %w", err)
+	}
+	st.Reading, st.Error, st.Model = ReadingState(row.State), row.Error, row.Model
+	if st.Reading == ReadingDone && len(row.Draft) > 0 {
+		var d FactBank
+		if err := s.open(row.Draft, "import_reading.draft", &d); err != nil {
+			return ImportStatus{}, fmt.Errorf("read the draft: %w", err)
+		}
+		st.Draft = &d
+	}
+	return st, nil
+}
+
+func (s *PersonalStore) chooseFiles(ctx context.Context, kind FileKind) ([]ImportedFile, error) {
+	if kind != FileResume && kind != FileCoverLetter {
+		return nil, fmt.Errorf("unknown file kind %q", kind)
+	}
+	if s.deps.PickFiles == nil || s.deps.ExtractText == nil {
+		return nil, errors.New("importing files is not available")
+	}
+	paths, err := s.deps.PickFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("open the file picker: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.q.ListPersonalFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list imported files: %w", err)
+	}
+	if len(rows)+len(paths) > maxImportFiles {
+		return nil, fmt.Errorf("import at most %d files", maxImportFiles)
+	}
+	out := []ImportedFile{}
+	for i, path := range paths {
+		f, err := s.importOne(ctx, kind, path)
+		if err != nil {
+			// Never the file's name: it may hold the user's.
+			return out, fmt.Errorf("file %d of %d was not imported: %w", i+1, len(paths), err)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// importOne reads one file, pulls out its text and stores both sealed.
+func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path string) (ImportedFile, error) {
+	fh, err := os.Open(path)
+	if err != nil {
+		return ImportedFile{}, errors.New("it could not be opened")
+	}
+	defer fh.Close()
+	info, err := fh.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ImportedFile{}, errors.New("it is not a regular file")
+	}
+	if info.Size() > maxImportFileSize {
+		return ImportedFile{}, errors.New("the file is larger than 10 MB")
+	}
+	data, err := io.ReadAll(io.LimitReader(fh, maxImportFileSize+1))
+	if err != nil {
+		return ImportedFile{}, errors.New("it could not be read")
+	}
+	if len(data) > maxImportFileSize {
+		return ImportedFile{}, errors.New("the file is larger than 10 MB")
+	}
+	name := cleanField(info.Name(), maxShortField, false)
+	xctx, cancel := context.WithTimeout(ctx, extractTimeout)
+	format, text, err := s.deps.ExtractText(xctx, name, data)
+	cancel()
+	if err != nil {
+		return ImportedFile{}, err
+	}
+	sealedName, err := s.v.Seal([]byte(name), "personal_files.name")
+	if err != nil {
+		return ImportedFile{}, err
+	}
+	sealedContent, err := s.v.Seal(data, "personal_files.content")
+	if err != nil {
+		return ImportedFile{}, err
+	}
+	sealedText, err := s.v.Seal([]byte(text), "personal_files.text")
+	if err != nil {
+		return ImportedFile{}, err
+	}
+	found := strings.TrimSpace(text) != ""
+	now := dbtime.Format(s.now())
+	id, err := s.q.CreatePersonalFile(ctx, store.CreatePersonalFileParams{Kind: string(kind), Name: sealedName, Format: string(format),
+		Size: int64(len(data)), Content: sealedContent, Text: sealedText, TextFound: boolInt(found), ImportedAt: now})
+	if err != nil {
+		return ImportedFile{}, fmt.Errorf("save it: %w", err)
+	}
+	return ImportedFile{ID: id, Kind: kind, Name: name, Format: format, Size: int64(len(data)), ImportedAt: now, TextFound: found}, nil
+}
+
+func (s *PersonalStore) removeFile(ctx context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.q.DeletePersonalFile(ctx, id)
+	if err != nil {
+		return fmt.Errorf("remove the file: %w", err)
+	}
+	if n == 0 {
+		return errors.New("that file is no longer imported")
+	}
+	return nil
+}
+
+// docs returns the imported files' text, resumes first.
+func (s *PersonalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
+	rows, err := s.q.ListPersonalFileTexts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the imported files: %w", err)
+	}
+	var resumes, letters []PersonalDoc
+	for _, r := range rows {
+		if r.TextFound == 0 {
+			continue
+		}
+		text, err := s.v.Open(r.Text, "personal_files.text")
+		if err != nil {
+			return nil, fmt.Errorf("read the imported files: %w", err)
+		}
+		d := PersonalDoc{Kind: FileKind(r.Kind), Text: string(text)}
+		if d.Kind == FileResume {
+			resumes = append(resumes, d)
+		} else {
+			letters = append(letters, d)
+		}
+	}
+	return append(resumes, letters...), nil
+}
+
+// --- reading ---
+
+func (s *PersonalStore) saveReading(ctx context.Context, state ReadingState, msg string, draft *FactBank, model string) error {
+	var sealed []byte
+	if draft != nil {
+		var err error
+		if sealed, err = s.seal(draft, "import_reading.draft"); err != nil {
+			return fmt.Errorf("save the draft: %w", err)
+		}
+	}
+	if err := s.q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), Error: msg, Draft: sealed,
+		Model: model, UpdatedAt: dbtime.Format(s.now())}); err != nil {
+		return fmt.Errorf("save the import state: %w", err)
+	}
+	return nil
+}
+
+// route says whether a model can read personal data now: a local slot,
+// or a cloud slot the user opted in to. Otherwise it says whether an
+// opt-in would help.
+func (s *PersonalStore) route(ctx context.Context) (ReadingState, error) {
+	slots, err := s.q.ListSlots(ctx)
+	if err != nil {
+		return "", fmt.Errorf("list AI models: %w", err)
+	}
+	now := s.now()
+	uncovered := false
+	for _, sl := range slots {
+		if ai.StateOf(sl, now) != ai.StateAvailable {
+			continue
+		}
+		cfg := ai.ConfigOf(sl)
+		if ai.IsLocal(cfg.Adapter, cfg.BaseURL) || s.ConsentFor(ctx, cfg) {
+			return ReadingRunning, nil
+		}
+		uncovered = true
+	}
+	if uncovered {
+		return ReadingNeedsConsent, nil
+	}
+	return ReadingNoModel, nil
+}
+
+func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {
+	if s.deps.ReadDraft == nil || s.deps.AI == nil {
+		return ImportStatus{}, errors.New("reading files is not available")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, err := s.importStatus(ctx); err != nil || st.Reading == ReadingRunning {
+		return st, err
+	}
+	docs, err := s.docs(ctx)
+	if err != nil {
+		return ImportStatus{}, err
+	}
+	if len(docs) == 0 {
+		return ImportStatus{}, errors.New("import a resume or cover letter with text in it first")
+	}
+	state, err := s.route(ctx)
+	if err != nil {
+		return ImportStatus{}, err
+	}
+	if err := s.saveReading(ctx, state, "", nil, ""); err != nil {
+		return ImportStatus{}, err
+	}
+	if state == ReadingRunning {
+		s.reads.Add(1)
+		go s.read(docs)
+	}
+	return s.importStatus(ctx)
+}
+
+// read runs one reading in the background and records how it ended.
+func (s *PersonalStore) read(docs []PersonalDoc) {
+	defer s.reads.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	state, msg, model := ReadingDone, "", ""
+	draft, reply, err := s.safeRead(ctx, docs)
+	if err != nil {
+		state, msg = ReadingFailed, ai.PlainError(err, "")
+		if errors.Is(err, ai.ErrNoSlot) {
+			msg = "No AI model could read your files right now. " + msg
+		}
+	} else {
+		model = reply.Model
+	}
+	s.mu.Lock()
+	var d *FactBank
+	if state == ReadingDone {
+		d = &draft
+	}
+	serr := s.saveReading(context.Background(), state, msg, d, model)
+	s.mu.Unlock()
+	if serr != nil {
+		state, msg = ReadingFailed, "the reading could not be saved"
+	}
+	if s.emit != nil {
+		s.emit(EventImportReading, ImportReadingEvent{State: state, Error: msg})
+	}
+}
+
+func (s *PersonalStore) safeRead(ctx context.Context, docs []PersonalDoc) (fb FactBank, reply ai.Reply, err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("an internal error stopped your files being read")
+		}
+	}()
+	fb, reply, err = s.deps.ReadDraft(ctx, s.deps.AI, docs)
+	return cleanDraft(fb), reply, err
+}
+
+// cleanDraft applies the fact bank's own cleaning to a draft and drops
+// entries left empty.
+func cleanDraft(fb FactBank) FactBank {
+	out := FactBank{Contact: cleanContact(fb.Contact), Experience: []Experience{}, Education: []Education{}, Projects: []Project{}, Skills: []Skill{}}
+	for _, e := range fb.Experience {
+		if e = cleanExperience(e); e.Title != "" || e.Company != "" || e.Summary != "" {
+			e.ID = 0
+			out.Experience = append(out.Experience, e)
+		}
+	}
+	for _, e := range fb.Education {
+		if e = cleanEducation(e); e.School != "" || e.Degree != "" || e.Field != "" {
+			e.ID = 0
+			out.Education = append(out.Education, e)
+		}
+	}
+	for _, p := range fb.Projects {
+		if p = cleanProject(p); p.Name != "" || p.Summary != "" {
+			p.ID = 0
+			out.Projects = append(out.Projects, p)
+		}
+	}
+	for _, sk := range fb.Skills {
+		if sk = cleanSkill(sk); sk.Name != "" {
+			sk.ID = 0
+			out.Skills = append(out.Skills, sk)
+		}
+	}
+	return out
+}
+
+func (s *PersonalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank, error) {
+	fb = cleanDraft(fb)
+	for name, n := range map[string]int{"jobs": len(fb.Experience), "schools": len(fb.Education), "projects": len(fb.Projects), "skills": len(fb.Skills)} {
+		if n > maxEntriesPerSection {
+			return FactBank{}, fmt.Errorf("the fact bank holds at most %d %s", maxEntriesPerSection, name)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return FactBank{}, fmt.Errorf("save the fact bank: %w", err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if err := q.DeleteAllFactEntries(ctx); err != nil {
+		return FactBank{}, fmt.Errorf("save the fact bank: %w", err)
+	}
+	if _, err := s.saveEntry(ctx, q, sectionContact, 0, fb.Contact); err != nil {
+		return FactBank{}, err
+	}
+	for _, e := range fb.Experience {
+		if _, err := s.saveEntry(ctx, q, sectionExperience, 0, e); err != nil {
+			return FactBank{}, err
+		}
+	}
+	for _, e := range fb.Education {
+		if _, err := s.saveEntry(ctx, q, sectionEducation, 0, e); err != nil {
+			return FactBank{}, err
+		}
+	}
+	for _, p := range fb.Projects {
+		if _, err := s.saveEntry(ctx, q, sectionProject, 0, p); err != nil {
+			return FactBank{}, err
+		}
+	}
+	for _, sk := range fb.Skills {
+		if _, err := s.saveEntry(ctx, q, sectionSkill, 0, sk); err != nil {
+			return FactBank{}, err
+		}
+	}
+	if err := s.saveReadingWith(ctx, q, ReadingIdle); err != nil {
+		return FactBank{}, err
+	}
+	saved, err := s.factBankFrom(ctx, q)
+	if err != nil {
+		return FactBank{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return FactBank{}, fmt.Errorf("save the fact bank: %w", err)
+	}
+	return saved, nil
+}
+
+func (s *PersonalStore) saveReadingWith(ctx context.Context, q *store.Queries, state ReadingState) error {
+	if err := q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), UpdatedAt: dbtime.Format(s.now())}); err != nil {
+		return fmt.Errorf("save the import state: %w", err)
+	}
+	return nil
+}
+
+func (s *PersonalStore) discardDraft(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.importStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if st.Reading == ReadingRunning {
+		return errors.New("wait for the reading to finish")
+	}
+	return s.saveReadingWith(ctx, s.q, ReadingIdle)
+}
+
+// --- consent ---
+
+func (s *PersonalStore) cloudConsent(ctx context.Context) (CloudConsent, error) {
+	rows, err := s.q.ListCloudConsent(ctx)
+	if err != nil {
+		return CloudConsent{}, fmt.Errorf("read the cloud opt-in: %w", err)
+	}
+	given := map[string]bool{}
+	c := CloudConsent{Models: []ConsentModel{}}
+	for _, r := range rows {
+		given[r.Fingerprint] = true
+		c.Given = true
+		if r.GivenAt > c.GivenAt {
+			c.GivenAt = r.GivenAt
+		}
+	}
+	slots, err := s.q.ListSlots(ctx)
+	if err != nil {
+		return CloudConsent{}, fmt.Errorf("list AI models: %w", err)
+	}
+	for _, sl := range slots {
+		cfg := ai.ConfigOf(sl)
+		if sl.CheckState != ai.CheckPassed || ai.IsLocal(cfg.Adapter, cfg.BaseURL) {
+			continue
+		}
+		c.Models = append(c.Models, ConsentModel{SlotID: sl.ID, Name: ai.Describe(cfg), Covered: given[ai.Fingerprint(cfg)]})
+	}
+	return c, nil
+}
+
+func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
+	c, err := s.cloudConsent(ctx)
+	if err != nil {
+		return CloudConsent{}, err
+	}
+	if len(c.Models) == 0 {
+		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
+	}
+	slots, err := s.q.ListSlots(ctx)
+	if err != nil {
+		return CloudConsent{}, fmt.Errorf("list AI models: %w", err)
+	}
+	now := dbtime.Format(s.now())
+	for _, sl := range slots {
+		if !slices.ContainsFunc(c.Models, func(m ConsentModel) bool { return m.SlotID == sl.ID }) {
+			continue
+		}
+		if err := s.q.AddCloudConsent(ctx, store.AddCloudConsentParams{Fingerprint: ai.Fingerprint(ai.ConfigOf(sl)), GivenAt: now}); err != nil {
+			return CloudConsent{}, fmt.Errorf("save the cloud opt-in: %w", err)
+		}
+	}
+	return s.cloudConsent(ctx)
+}
+
+func (s *PersonalStore) withdrawConsent(ctx context.Context) error {
+	if err := s.q.DeleteAllCloudConsent(ctx); err != nil {
+		return fmt.Errorf("withdraw the cloud opt-in: %w", err)
+	}
+	return nil
+}
+
+// --- copy panel ---
+
+func (s *PersonalStore) copyPanel(ctx context.Context) (CopyPanel, error) {
+	fb, err := s.factBank(ctx)
+	if err != nil {
+		return CopyPanel{}, err
+	}
+	docs, err := s.docs(ctx)
+	if err != nil {
+		return CopyPanel{}, err
+	}
+	text := ""
+	// The latest resume with text; a cover letter only when there is none.
+	for _, d := range docs {
+		if d.Kind == FileResume {
+			text = d.Text
+		}
+	}
+	if text == "" && len(docs) > 0 {
+		text = docs[len(docs)-1].Text
+	}
+	return copyPanelOf(fb, text), nil
+}
+
+// wait blocks until background readings end; for tests.
+func (s *PersonalStore) wait() { s.reads.Wait() }
