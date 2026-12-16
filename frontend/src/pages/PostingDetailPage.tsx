@@ -31,6 +31,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { StatusChip } from "@/components/StatusChip";
 import { HiddenByRulesNotice } from "@/components/postings/HiddenByRulesNotice";
 import { FactsPanel } from "@/components/postings/FactsPanel";
+import { CopyPanel } from "@/components/postings/CopyPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -229,6 +230,8 @@ export function PostingDetailPage() {
               </Button>
             ) : null}
           </div>
+
+          <CopyPanel />
 
           <section className="space-y-3 rounded-lg border border-border p-4">
             <h2 className="text-base font-semibold text-foreground">Facts</h2>

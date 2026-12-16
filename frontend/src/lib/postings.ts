@@ -7,8 +7,16 @@ import {
   type PostingQuery,
 } from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
 
-/** How many postings the list shows per page. */
-export const PAGE_SIZE = 100;
+/** The postings list's page sizes the picker offers. */
+export const POSTINGS_PAGE_SIZES = [25, 50, 100] as const;
+
+/** The postings list's page size until the user picks one. */
+export const DEFAULT_PAGE_SIZE = 25;
+
+/** True when a value is one of the allowed postings page sizes. */
+export function isPageSize(value: number): boolean {
+  return (POSTINGS_PAGE_SIZES as readonly number[]).includes(value);
+}
 
 /** Every status in pipeline order, for filter menus. */
 export const POSTING_STATUSES: PostingStatus[] = [
@@ -215,7 +223,7 @@ export function paramsFromListState(state: ListState): URLSearchParams {
 }
 
 /** Build the PostingQuery the backend expects from a ListState. */
-export function toQuery(state: ListState): PostingQuery {
+export function toQuery(state: ListState, pageSize: number): PostingQuery {
   return {
     statuses: state.statuses.length > 0 ? state.statuses : null,
     workModes: state.workModes.length > 0 ? state.workModes : null,
@@ -224,8 +232,8 @@ export function toQuery(state: ListState): PostingQuery {
     sort: state.sort,
     descending: state.descending,
     includeClosed: state.includeClosed,
-    limit: PAGE_SIZE,
-    offset: (state.page - 1) * PAGE_SIZE,
+    limit: pageSize,
+    offset: (state.page - 1) * pageSize,
   };
 }
 
