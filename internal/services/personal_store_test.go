@@ -25,7 +25,7 @@ type personalEnv struct {
 	conn   *sql.DB
 	q      *store.Queries
 	sec    *memSecrets
-	s      *personalStore
+	s      *PersonalStore
 	fb     *FactBankService
 	im     *ImportService
 	cs     *ConsentService

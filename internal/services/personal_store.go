@@ -71,9 +71,9 @@ type PersonalDeps struct {
 	AI ai.Doer
 }
 
-// personalStore keeps the fact bank, imported files, the reading and the
+// PersonalStore keeps the fact bank, imported files, the reading and the
 // cloud consent in the database, sealed with the vault.
-type personalStore struct {
+type PersonalStore struct {
 	conn  *sql.DB
 	q     *store.Queries
 	v     *vault.Vault
@@ -86,8 +86,8 @@ type personalStore struct {
 
 // NewPersonalStore opens the personal-data store. A reading the app was
 // closed during is marked failed.
-func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps PersonalDeps, emit func(string, any)) (*personalStore, error) {
-	s := &personalStore{conn: conn, q: store.New(conn), v: v, deps: deps, emit: emit, now: time.Now}
+func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
+	s := &PersonalStore{conn: conn, q: store.New(conn), v: v, deps: deps, emit: emit, now: time.Now}
 	row, err := s.q.GetImportReading(ctx)
 	if err == nil && ReadingState(row.State) == ReadingRunning {
 		if err := s.saveReading(ctx, ReadingFailed, "the app closed before the reading finished: read the files again", nil, ""); err != nil {
@@ -101,13 +101,13 @@ func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps Pe
 
 // NewPersonalServicesWith returns the four personal-data services backed
 // by the store.
-func NewPersonalServicesWith(d *personalStore) (*FactBankService, *ImportService, *ConsentService, *CopyPanelService) {
+func NewPersonalServicesWith(d *PersonalStore) (*FactBankService, *ImportService, *ConsentService, *CopyPanelService) {
 	return &FactBankService{d}, &ImportService{d}, &ConsentService{d}, &CopyPanelService{d}
 }
 
 // ConsentFor reports whether personal data may go to a cloud slot: the
 // router's cloud-consent question.
-func (s *personalStore) ConsentFor(ctx context.Context, c ai.SlotConfig) bool {
+func (s *PersonalStore) ConsentFor(ctx context.Context, c ai.SlotConfig) bool {
 	rows, err := s.q.ListCloudConsent(ctx)
 	if err != nil {
 		return false
@@ -194,7 +194,7 @@ var errEmptyEntry = errors.New("fill in at least one field")
 
 // --- fact bank ---
 
-func (s *personalStore) seal(v any, purpose string) ([]byte, error) {
+func (s *PersonalStore) seal(v any, purpose string) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
@@ -202,7 +202,7 @@ func (s *personalStore) seal(v any, purpose string) ([]byte, error) {
 	return s.v.Seal(b, purpose)
 }
 
-func (s *personalStore) open(sealed []byte, purpose string, v any) error {
+func (s *PersonalStore) open(sealed []byte, purpose string, v any) error {
 	b, err := s.v.Open(sealed, purpose)
 	if err != nil {
 		return err
@@ -215,11 +215,11 @@ func (s *personalStore) open(sealed []byte, purpose string, v any) error {
 
 func entryPurpose(section string) string { return "fact_entries.data:" + section }
 
-func (s *personalStore) factBank(ctx context.Context) (FactBank, error) {
+func (s *PersonalStore) factBank(ctx context.Context) (FactBank, error) {
 	return s.factBankFrom(ctx, s.q)
 }
 
-func (s *personalStore) factBankFrom(ctx context.Context, q *store.Queries) (FactBank, error) {
+func (s *PersonalStore) factBankFrom(ctx context.Context, q *store.Queries) (FactBank, error) {
 	rows, err := q.ListFactEntries(ctx)
 	if err != nil {
 		return FactBank{}, fmt.Errorf("read the fact bank: %w", err)
@@ -266,7 +266,7 @@ func (s *personalStore) factBankFrom(ctx context.Context, q *store.Queries) (Fac
 
 // saveEntry adds (id 0) or updates one entry. The ID is not stored inside
 // the sealed data; the row's id is the entry's ID.
-func (s *personalStore) saveEntry(ctx context.Context, q *store.Queries, section string, id int64, v any) (int64, error) {
+func (s *PersonalStore) saveEntry(ctx context.Context, q *store.Queries, section string, id int64, v any) (int64, error) {
 	data, err := s.seal(v, entryPurpose(section))
 	if err != nil {
 		return 0, fmt.Errorf("save the entry: %w", err)
@@ -306,7 +306,7 @@ func (s *personalStore) saveEntry(ctx context.Context, q *store.Queries, section
 	return id, nil
 }
 
-func (s *personalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
+func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
 	c = cleanContact(c)
 	rows, err := s.q.ListFactEntries(ctx)
 	if err != nil {
@@ -324,7 +324,7 @@ func (s *personalStore) saveContact(ctx context.Context, c Contact) (Contact, er
 	return c, nil
 }
 
-func (s *personalStore) saveExperience(ctx context.Context, e Experience) (Experience, error) {
+func (s *PersonalStore) saveExperience(ctx context.Context, e Experience) (Experience, error) {
 	e = cleanExperience(e)
 	if e.Title == "" && e.Company == "" && e.Summary == "" {
 		return Experience{}, errEmptyEntry
@@ -334,7 +334,7 @@ func (s *personalStore) saveExperience(ctx context.Context, e Experience) (Exper
 	return e, err
 }
 
-func (s *personalStore) saveEducation(ctx context.Context, e Education) (Education, error) {
+func (s *PersonalStore) saveEducation(ctx context.Context, e Education) (Education, error) {
 	e = cleanEducation(e)
 	if e.School == "" && e.Degree == "" && e.Field == "" {
 		return Education{}, errEmptyEntry
@@ -344,7 +344,7 @@ func (s *personalStore) saveEducation(ctx context.Context, e Education) (Educati
 	return e, err
 }
 
-func (s *personalStore) saveProject(ctx context.Context, p Project) (Project, error) {
+func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, error) {
 	p = cleanProject(p)
 	if p.Name == "" && p.Summary == "" {
 		return Project{}, errEmptyEntry
@@ -354,7 +354,7 @@ func (s *personalStore) saveProject(ctx context.Context, p Project) (Project, er
 	return p, err
 }
 
-func (s *personalStore) saveSkill(ctx context.Context, sk Skill) (Skill, error) {
+func (s *PersonalStore) saveSkill(ctx context.Context, sk Skill) (Skill, error) {
 	sk = cleanSkill(sk)
 	if sk.Name == "" {
 		return Skill{}, errors.New("enter the skill")
@@ -379,7 +379,7 @@ func withoutID[T Experience | Education | Project | Skill](v T) T {
 	return v
 }
 
-func (s *personalStore) deleteEntry(ctx context.Context, section string, id int64) error {
+func (s *PersonalStore) deleteEntry(ctx context.Context, section string, id int64) error {
 	switch section {
 	case sectionExperience, sectionEducation, sectionProject, sectionSkill:
 	default:
@@ -397,7 +397,7 @@ func (s *personalStore) deleteEntry(ctx context.Context, section string, id int6
 
 // --- imported files ---
 
-func (s *personalStore) files(ctx context.Context) ([]ImportedFile, error) {
+func (s *PersonalStore) files(ctx context.Context) ([]ImportedFile, error) {
 	rows, err := s.q.ListPersonalFiles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list imported files: %w", err)
@@ -414,7 +414,7 @@ func (s *personalStore) files(ctx context.Context) ([]ImportedFile, error) {
 	return out, nil
 }
 
-func (s *personalStore) importStatus(ctx context.Context) (ImportStatus, error) {
+func (s *PersonalStore) importStatus(ctx context.Context) (ImportStatus, error) {
 	files, err := s.files(ctx)
 	if err != nil {
 		return ImportStatus{}, err
@@ -438,7 +438,7 @@ func (s *personalStore) importStatus(ctx context.Context) (ImportStatus, error) 
 	return st, nil
 }
 
-func (s *personalStore) chooseFiles(ctx context.Context, kind FileKind) ([]ImportedFile, error) {
+func (s *PersonalStore) chooseFiles(ctx context.Context, kind FileKind) ([]ImportedFile, error) {
 	if kind != FileResume && kind != FileCoverLetter {
 		return nil, fmt.Errorf("unknown file kind %q", kind)
 	}
@@ -471,7 +471,7 @@ func (s *personalStore) chooseFiles(ctx context.Context, kind FileKind) ([]Impor
 }
 
 // importOne reads one file, pulls out its text and stores both sealed.
-func (s *personalStore) importOne(ctx context.Context, kind FileKind, path string) (ImportedFile, error) {
+func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path string) (ImportedFile, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		return ImportedFile{}, errors.New("it could not be opened")
@@ -520,7 +520,7 @@ func (s *personalStore) importOne(ctx context.Context, kind FileKind, path strin
 	return ImportedFile{ID: id, Kind: kind, Name: name, Format: format, Size: int64(len(data)), ImportedAt: now, TextFound: found}, nil
 }
 
-func (s *personalStore) removeFile(ctx context.Context, id int64) error {
+func (s *PersonalStore) removeFile(ctx context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, err := s.q.DeletePersonalFile(ctx, id)
@@ -534,7 +534,7 @@ func (s *personalStore) removeFile(ctx context.Context, id int64) error {
 }
 
 // docs returns the imported files' text, resumes first.
-func (s *personalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
+func (s *PersonalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
 	rows, err := s.q.ListPersonalFileTexts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the imported files: %w", err)
@@ -560,7 +560,7 @@ func (s *personalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
 
 // --- reading ---
 
-func (s *personalStore) saveReading(ctx context.Context, state ReadingState, msg string, draft *FactBank, model string) error {
+func (s *PersonalStore) saveReading(ctx context.Context, state ReadingState, msg string, draft *FactBank, model string) error {
 	var sealed []byte
 	if draft != nil {
 		var err error
@@ -578,7 +578,7 @@ func (s *personalStore) saveReading(ctx context.Context, state ReadingState, msg
 // route says whether a model can read personal data now: a local slot,
 // or a cloud slot the user opted in to. Otherwise it says whether an
 // opt-in would help.
-func (s *personalStore) route(ctx context.Context) (ReadingState, error) {
+func (s *PersonalStore) route(ctx context.Context) (ReadingState, error) {
 	slots, err := s.q.ListSlots(ctx)
 	if err != nil {
 		return "", fmt.Errorf("list AI models: %w", err)
@@ -601,7 +601,7 @@ func (s *personalStore) route(ctx context.Context) (ReadingState, error) {
 	return ReadingNoModel, nil
 }
 
-func (s *personalStore) readFiles(ctx context.Context) (ImportStatus, error) {
+func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {
 	if s.deps.ReadDraft == nil || s.deps.AI == nil {
 		return ImportStatus{}, errors.New("reading files is not available")
 	}
@@ -632,7 +632,7 @@ func (s *personalStore) readFiles(ctx context.Context) (ImportStatus, error) {
 }
 
 // read runs one reading in the background and records how it ended.
-func (s *personalStore) read(docs []PersonalDoc) {
+func (s *PersonalStore) read(docs []PersonalDoc) {
 	defer s.reads.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
@@ -661,7 +661,7 @@ func (s *personalStore) read(docs []PersonalDoc) {
 	}
 }
 
-func (s *personalStore) safeRead(ctx context.Context, docs []PersonalDoc) (fb FactBank, reply ai.Reply, err error) {
+func (s *PersonalStore) safeRead(ctx context.Context, docs []PersonalDoc) (fb FactBank, reply ai.Reply, err error) {
 	defer func() {
 		if recover() != nil {
 			err = errors.New("an internal error stopped your files being read")
@@ -702,7 +702,7 @@ func cleanDraft(fb FactBank) FactBank {
 	return out
 }
 
-func (s *personalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank, error) {
+func (s *PersonalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank, error) {
 	fb = cleanDraft(fb)
 	for name, n := range map[string]int{"jobs": len(fb.Experience), "schools": len(fb.Education), "projects": len(fb.Projects), "skills": len(fb.Skills)} {
 		if n > maxEntriesPerSection {
@@ -756,14 +756,14 @@ func (s *personalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank
 	return saved, nil
 }
 
-func (s *personalStore) saveReadingWith(ctx context.Context, q *store.Queries, state ReadingState) error {
+func (s *PersonalStore) saveReadingWith(ctx context.Context, q *store.Queries, state ReadingState) error {
 	if err := q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), UpdatedAt: dbtime.Format(s.now())}); err != nil {
 		return fmt.Errorf("save the import state: %w", err)
 	}
 	return nil
 }
 
-func (s *personalStore) discardDraft(ctx context.Context) error {
+func (s *PersonalStore) discardDraft(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.importStatus(ctx)
@@ -778,7 +778,7 @@ func (s *personalStore) discardDraft(ctx context.Context) error {
 
 // --- consent ---
 
-func (s *personalStore) cloudConsent(ctx context.Context) (CloudConsent, error) {
+func (s *PersonalStore) cloudConsent(ctx context.Context) (CloudConsent, error) {
 	rows, err := s.q.ListCloudConsent(ctx)
 	if err != nil {
 		return CloudConsent{}, fmt.Errorf("read the cloud opt-in: %w", err)
@@ -806,7 +806,7 @@ func (s *personalStore) cloudConsent(ctx context.Context) (CloudConsent, error) 
 	return c, nil
 }
 
-func (s *personalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
+func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 	c, err := s.cloudConsent(ctx)
 	if err != nil {
 		return CloudConsent{}, err
@@ -830,7 +830,7 @@ func (s *personalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 	return s.cloudConsent(ctx)
 }
 
-func (s *personalStore) withdrawConsent(ctx context.Context) error {
+func (s *PersonalStore) withdrawConsent(ctx context.Context) error {
 	if err := s.q.DeleteAllCloudConsent(ctx); err != nil {
 		return fmt.Errorf("withdraw the cloud opt-in: %w", err)
 	}
@@ -839,7 +839,7 @@ func (s *personalStore) withdrawConsent(ctx context.Context) error {
 
 // --- copy panel ---
 
-func (s *personalStore) copyPanel(ctx context.Context) (CopyPanel, error) {
+func (s *PersonalStore) copyPanel(ctx context.Context) (CopyPanel, error) {
 	fb, err := s.factBank(ctx)
 	if err != nil {
 		return CopyPanel{}, err
@@ -862,4 +862,4 @@ func (s *personalStore) copyPanel(ctx context.Context) (CopyPanel, error) {
 }
 
 // wait blocks until background readings end; for tests.
-func (s *personalStore) wait() { s.reads.Wait() }
+func (s *PersonalStore) wait() { s.reads.Wait() }

@@ -189,8 +189,8 @@ type CopyField struct {
 	Value string `json:"value"`
 }
 
-// personalData is what the personal-data services stand on. The stub
-// below serves made-up data until the real store lands.
+// personalData is what the personal-data services stand on: the
+// encrypted store in personal_store.go.
 type personalData interface {
 	factBank(ctx context.Context) (FactBank, error)
 	saveContact(ctx context.Context, c Contact) (Contact, error)
@@ -333,11 +333,4 @@ type CopyPanelService struct{ d personalData }
 // plain text when the fact bank is empty.
 func (s *CopyPanelService) GetCopyPanel(ctx context.Context) (CopyPanel, error) {
 	return s.d.copyPanel(ctx)
-}
-
-// NewPersonalServices returns the four personal-data services, sharing one
-// store. Until the real store lands they serve made-up data.
-func NewPersonalServices(emit func(name string, data any)) (*FactBankService, *ImportService, *ConsentService, *CopyPanelService) {
-	d := newPersonalStub(emit)
-	return &FactBankService{d}, &ImportService{d}, &ConsentService{d}, &CopyPanelService{d}
 }
