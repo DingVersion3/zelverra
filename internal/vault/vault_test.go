@@ -26,7 +26,7 @@ func (s *memSecrets) Backend() secrets.Backend                        { return s
 func TestVault(t *testing.T) {
 	ctx := context.Background()
 	store := &memSecrets{m: map[string]string{}}
-	v, err := Open(ctx, store)
+	v, check, err := Open(ctx, store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestVault(t *testing.T) {
 	}
 
 	// Reopening with the saved key reads it.
-	v2, err := Open(ctx, store)
+	v2, _, err := Open(ctx, store, check)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,14 +66,53 @@ func TestVault(t *testing.T) {
 	if _, err := v2.Open(sealed[:5], "fact_entries.data"); !errors.Is(err, ErrLocked) {
 		t.Errorf("short = %v", err)
 	}
-	other, _ := Open(ctx, &memSecrets{m: map[string]string{}})
+	other, _, _ := Open(ctx, &memSecrets{m: map[string]string{}}, nil)
 	if _, err := other.Open(sealed, "fact_entries.data"); !errors.Is(err, ErrLocked) {
 		t.Errorf("other key = %v", err)
 	}
 	// A damaged key is refused rather than replaced.
 	store.m[KeyName] = "not base64!"
-	if _, err := Open(ctx, store); err == nil {
+	if _, _, err := Open(ctx, store, check); err == nil {
 		t.Error("damaged key accepted")
+	}
+}
+
+// TestVaultKeyCheck: a missing or different key is never silently
+// replaced once data was sealed.
+func TestVaultKeyCheck(t *testing.T) {
+	ctx := context.Background()
+	store := &memSecrets{m: map[string]string{}}
+	_, check, err := Open(ctx, store, nil)
+	if err != nil || len(check) == 0 {
+		t.Fatalf("check = %x, %v", check, err)
+	}
+	key := store.m[KeyName]
+
+	// The key goes missing (say the keyring is locked and the fallback
+	// store is used): no new key is made.
+	delete(store.m, KeyName)
+	if _, _, err := Open(ctx, store, check); !errors.Is(err, ErrKeyMissing) {
+		t.Errorf("missing key = %v", err)
+	}
+	if store.m[KeyName] != "" {
+		t.Error("a new key was made while data exists")
+	}
+	// A different key does not open the check.
+	other := &memSecrets{m: map[string]string{}}
+	Open(ctx, other, nil)
+	store.m[KeyName] = other.m[KeyName]
+	if _, _, err := Open(ctx, store, check); !errors.Is(err, ErrLocked) {
+		t.Errorf("other key = %v", err)
+	}
+	// The right key back: unlocked again.
+	store.m[KeyName] = key
+	if _, got, err := Open(ctx, store, check); err != nil || !bytes.Equal(got, check) {
+		t.Errorf("key back = %v", err)
+	}
+	// Reset makes a new key and check.
+	_, check2, err := Reset(ctx, store)
+	if err != nil || store.m[KeyName] == key || bytes.Equal(check2, check) {
+		t.Errorf("reset = %v", err)
 	}
 }
 

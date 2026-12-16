@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/vault"
 )
 
@@ -77,14 +79,15 @@ type PersonalDeps struct {
 // PersonalStore keeps the fact bank, imported files, the reading and the
 // cloud consent in the database, sealed with the vault.
 type PersonalStore struct {
-	conn  *sql.DB
-	q     *store.Queries
-	v     *vault.Vault
-	deps  PersonalDeps
-	emit  func(name string, data any)
-	now   func() time.Time
-	mu    sync.Mutex // one import or reading change at a time
-	reads sync.WaitGroup
+	conn    *sql.DB
+	q       *store.Queries
+	vault   atomic.Pointer[vault.Vault] // nil while locked
+	secrets secrets.Store               // set by OpenPersonalStore; erasing needs it
+	deps    PersonalDeps
+	emit    func(name string, data any)
+	now     func() time.Time
+	mu      sync.Mutex // one import or reading change at a time
+	reads   sync.WaitGroup
 	// stop cancels the running reading; set while one runs, under mu.
 	stop context.CancelCauseFunc
 }
@@ -92,10 +95,87 @@ type PersonalStore struct {
 // errConsentWithdrawn stops a reading when the cloud opt-in is withdrawn.
 var errConsentWithdrawn = errors.New("the reading was stopped because you withdrew the cloud opt-in. Read again to use a local model")
 
+// keyCheckSetting holds the vault's key check, which shows whether the key
+// in the credential store is the one the data was sealed with.
+const keyCheckSetting = "personal.key_check"
+
+// OpenPersonalStore opens the data key and the store. A missing or
+// different key does not stop the app: the store opens locked, every read
+// or write of personal data says so, and the user can erase it.
+func OpenPersonalStore(ctx context.Context, conn *sql.DB, sec secrets.Store, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
+	q := store.New(conn)
+	var check []byte
+	saved, err := q.GetSetting(ctx, keyCheckSetting)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("read the personal data key check: %w", err)
+	default:
+		if check, err = base64.StdEncoding.DecodeString(saved); err != nil {
+			return nil, errors.New("the personal data key check is damaged")
+		}
+	}
+	v, check, verr := vault.Open(ctx, sec, check)
+	if verr == nil {
+		if err := q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
+			return nil, fmt.Errorf("save the personal data key check: %w", err)
+		}
+	}
+	s, err := NewPersonalStore(ctx, conn, v, deps, emit)
+	if err != nil {
+		return nil, err
+	}
+	s.secrets = sec
+	return s, nil
+}
+
+// locked reports whether the personal data can't be unlocked.
+func (s *PersonalStore) locked() bool { return s.vault.Load() == nil }
+
+// erase deletes all personal data and the cloud opt-in, and starts again
+// with a new key. It works when the data is locked.
+func (s *PersonalStore) erase(ctx context.Context) error {
+	if s.secrets == nil {
+		return errors.New("erasing personal data is not available")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stop != nil {
+		s.stop(errors.New("personal data erased"))
+	}
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	for _, del := range []func(context.Context) error{q.DeleteAllFactEntries, q.DeleteAllPersonalFiles, q.DeleteImportReading, q.DeleteAllCloudConsent} {
+		if err := del(ctx); err != nil {
+			return fmt.Errorf("erase personal data: %w", err)
+		}
+	}
+	if err := q.DeleteSetting(ctx, keyCheckSetting); err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	v, check, err := vault.Reset(ctx, s.secrets)
+	if err != nil {
+		return err
+	}
+	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
+		return fmt.Errorf("save the personal data key check: %w", err)
+	}
+	s.vault.Store(v)
+	return nil
+}
+
 // NewPersonalStore opens the personal-data store. A reading the app was
 // closed during is marked failed.
 func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
-	s := &PersonalStore{conn: conn, q: store.New(conn), v: v, deps: deps, emit: emit, now: time.Now}
+	s := &PersonalStore{conn: conn, q: store.New(conn), deps: deps, emit: emit, now: time.Now}
+	s.vault.Store(v)
 	row, err := s.q.GetImportReading(ctx)
 	if err == nil && ReadingState(row.State) == ReadingRunning {
 		if err := s.saveReading(ctx, ReadingFailed, "the app closed before the reading finished: read the files again", nil, ""); err != nil {
@@ -229,16 +309,44 @@ var errEmptyEntry = errors.New("fill in at least one field")
 
 // --- fact bank ---
 
+// errLockedOut is what every sealed read and write returns while the data
+// key is missing or wrong.
+var errLockedOut = errors.New("your saved details can't be unlocked: their key is missing from your system's credential store or is a different one. If your keyring is locked, unlock it and restart Zelverra; otherwise erase your personal data to start again")
+
+func (s *PersonalStore) sealRaw(b []byte, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
+	return vt.Seal(b, purpose)
+}
+
+func (s *PersonalStore) openRaw(sealed []byte, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
+	return vt.Open(sealed, purpose)
+}
+
 func (s *PersonalStore) seal(v any, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
-	return s.v.Seal(b, purpose)
+	return vt.Seal(b, purpose)
 }
 
 func (s *PersonalStore) open(sealed []byte, purpose string, v any) error {
-	b, err := s.v.Open(sealed, purpose)
+	vt := s.vault.Load()
+	if vt == nil {
+		return errLockedOut
+	}
+	b, err := vt.Open(sealed, purpose)
 	if err != nil {
 		return err
 	}
@@ -445,7 +553,7 @@ func (s *PersonalStore) files(ctx context.Context) ([]ImportedFile, error) {
 	}
 	out := make([]ImportedFile, 0, len(rows))
 	for _, r := range rows {
-		name, err := s.v.Open(r.Name, "personal_files.name")
+		name, err := s.openRaw(r.Name, "personal_files.name")
 		if err != nil {
 			return nil, fmt.Errorf("list imported files: %w", err)
 		}
@@ -549,15 +657,15 @@ func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path strin
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedName, err := s.v.Seal([]byte(name), "personal_files.name")
+	sealedName, err := s.sealRaw([]byte(name), "personal_files.name")
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedContent, err := s.v.Seal(data, "personal_files.content")
+	sealedContent, err := s.sealRaw(data, "personal_files.content")
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedText, err := s.v.Seal([]byte(text), "personal_files.text")
+	sealedText, err := s.sealRaw([]byte(text), "personal_files.text")
 	if err != nil {
 		return ImportedFile{}, err
 	}
@@ -595,7 +703,7 @@ func (s *PersonalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
 		if r.TextFound == 0 {
 			continue
 		}
-		text, err := s.v.Open(r.Text, "personal_files.text")
+		text, err := s.openRaw(r.Text, "personal_files.text")
 		if err != nil {
 			return nil, fmt.Errorf("read the imported files: %w", err)
 		}
@@ -620,7 +728,7 @@ func (s *PersonalStore) saveReading(ctx context.Context, state ReadingState, msg
 		}
 	}
 	var sealedMsg string
-	if msg != "" {
+	if msg != "" && s.vault.Load() != nil {
 		b, err := s.seal(msg, "import_reading.error")
 		if err != nil {
 			return fmt.Errorf("save the import state: %w", err)
@@ -780,6 +888,11 @@ func (s *PersonalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A draft is saved only as the end of a finished reading; saving one
+	// while another reading runs would let that reading land afterwards.
+	if row, err := s.q.GetImportReading(ctx); err == nil && ReadingState(row.State) == ReadingRunning {
+		return FactBank{}, errors.New("wait for the reading to finish")
+	}
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return FactBank{}, fmt.Errorf("save the fact bank: %w", err)

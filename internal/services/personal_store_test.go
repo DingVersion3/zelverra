@@ -58,10 +58,6 @@ func newPersonalEnv(t *testing.T) *personalEnv {
 func (e *personalEnv) open(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	v, err := vault.Open(ctx, e.sec)
-	if err != nil {
-		t.Fatal(err)
-	}
 	deps := PersonalDeps{
 		PickFiles: func(context.Context) ([]string, error) { return e.picked, nil },
 		ExtractText: func(_ context.Context, name string, data []byte) (FileFormat, string, error) {
@@ -92,7 +88,7 @@ func (e *personalEnv) open(t *testing.T) {
 			e.mu.Unlock()
 		}
 	}
-	s, err := NewPersonalStore(ctx, e.conn, v, deps, emit)
+	s, err := OpenPersonalStore(ctx, e.conn, e.sec, deps, emit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,11 +212,56 @@ func TestPersonalFactBank(t *testing.T) {
 		t.Error("an education ID deleted a job")
 	}
 
-	// A lost key locks the data rather than handing out garbage.
+	// A lost key locks the data: no new key is made, nothing opens, and
+	// nothing can be added under another key.
+	key := e.sec.m[vault.KeyName]
 	delete(e.sec.m, vault.KeyName)
 	e.open(t)
-	if _, err := e.fb.GetFactBank(ctx); !errors.Is(err, vault.ErrLocked) {
-		t.Errorf("with a new key: %v", err)
+	if locked, _ := e.fb.IsLocked(ctx); !locked || e.sec.m[vault.KeyName] != "" {
+		t.Fatalf("locked = %v, key made = %v", locked, e.sec.m[vault.KeyName] != "")
+	}
+	if _, err := e.fb.GetFactBank(ctx); !errors.Is(err, errLockedOut) {
+		t.Errorf("locked GetFactBank: %v", err)
+	}
+	if _, err := e.fb.SaveSkill(ctx, Skill{Name: "Rust"}); !errors.Is(err, errLockedOut) {
+		t.Errorf("locked SaveSkill: %v", err)
+	}
+	if _, err := e.cp.GetCopyPanel(ctx); err == nil {
+		t.Error("locked copy panel opened")
+	}
+	// A different key: locked too.
+	other := &memSecrets{m: map[string]string{}}
+	vault.Open(ctx, other, nil)
+	e.sec.m[vault.KeyName] = other.m[vault.KeyName]
+	e.open(t)
+	if locked, _ := e.fb.IsLocked(ctx); !locked {
+		t.Error("a different key unlocked")
+	}
+	// The key back (keyring unlocked again): everything opens.
+	e.sec.m[vault.KeyName] = key
+	e.open(t)
+	if fb, err := e.fb.GetFactBank(ctx); err != nil || fb.Contact.FullName == "" {
+		t.Fatalf("key back = %+v, %v", fb.Contact, err)
+	}
+	// Erasing works while locked and starts again empty.
+	delete(e.sec.m, vault.KeyName)
+	e.open(t)
+	if err := e.fb.ErasePersonalData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if locked, _ := e.fb.IsLocked(ctx); locked {
+		t.Error("still locked after erasing")
+	}
+	fb, err = e.fb.GetFactBank(ctx)
+	if err != nil || fb.Contact.FullName != "" || len(fb.Skills) != 0 {
+		t.Errorf("after erasing = %+v, %v", fb, err)
+	}
+	if _, err := e.fb.SaveSkill(ctx, Skill{Name: "Rust"}); err != nil {
+		t.Errorf("save after erasing: %v", err)
+	}
+	e.open(t) // the new key and check persist
+	if fb, err := e.fb.GetFactBank(ctx); err != nil || len(fb.Skills) != 1 {
+		t.Errorf("after restart = %+v, %v", fb, err)
 	}
 }
 
@@ -487,6 +528,9 @@ func TestPersonalWithdrawStopsReading(t *testing.T) {
 		t.Fatalf("read = %+v, %v", st, err)
 	}
 	<-started
+	if _, err := e.im.ConfirmDraft(ctx, FactBank{Contact: Contact{FullName: "Robin Vale"}}); err == nil {
+		t.Error("a draft was saved while a reading runs")
+	}
 	if err := e.cs.WithdrawCloudConsent(ctx); err != nil {
 		t.Fatal(err)
 	}
