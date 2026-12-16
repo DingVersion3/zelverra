@@ -88,7 +88,9 @@ func prompt(in Input) string {
 
 // tagLike matches anything that could pass for the posting delimiters, so a
 // posting cannot close its own data block and add instructions after it.
-var tagLike = regexp.MustCompile(`(?i)<\s*/?\s*posting\s*>`)
+// Full-width and small-form brackets and slashes, Unicode spaces and
+// invisible format characters count too.
+var tagLike = regexp.MustCompile(`(?i)[<\x{FF1C}\x{FE64}\x{2039}\x{3008}][\s\p{Z}\p{Cf}]*[/\x{FF0F}\x{2215}\x{2044}]?[\s\p{Z}\p{Cf}]*posting[\s\p{Z}\p{Cf}]*[>\x{FF1E}\x{FE65}\x{203A}\x{3009}]`)
 
 func defuse(s string) string { return tagLike.ReplaceAllString(s, "(posting)") }
 

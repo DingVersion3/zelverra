@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// maxBaseURL caps a base URL's length in bytes.
+const maxBaseURL = 2048
+
 // CheckBaseURL validates and tidies an OpenAI-compatible base URL. It must
 // be https, except plain http to this computer (localhost, 127.0.0.1, ::1):
 // Ollama speaks only plain http, and that traffic never leaves the machine.
@@ -16,6 +19,9 @@ func CheckBaseURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", errors.New("enter the provider's base URL")
+	}
+	if len(raw) > maxBaseURL {
+		return "", errors.New("the base URL is too long")
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
