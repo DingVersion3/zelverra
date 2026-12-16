@@ -180,6 +180,16 @@ func NewRouterService(db *sql.DB, sec secrets.Store, emit Emitter, router *ai.Ro
 		base: base, stop: stop, runs: map[int64]*checkRun{},
 	}
 	router.SetOnChange(s.slotChanged)
+	if checker != nil {
+		// A slot that keeps refusing requests gets its check set run
+		// again: a pass means the postings were the trouble, a fail
+		// takes the slot out of use until it is edited.
+		router.OnRefusals(func(id int64) {
+			if _, err := s.CheckSlot(context.Background(), id); err != nil {
+				log.Printf("router: check slot %d again: %v", id, err)
+			}
+		})
+	}
 	return s
 }
 

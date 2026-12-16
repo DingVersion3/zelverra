@@ -43,14 +43,12 @@ func NewProvider(cfg SlotConfig, hc *http.Client) (Provider, error) {
 
 // keyLike matches strings shaped like API keys, so a key the provider
 // echoes back is hidden even when it is not this slot's.
-var keyLike = regexp.MustCompile(`\b(sk|pk|rk|xai|gsk|csk|sk-ant|sk-or)-[A-Za-z0-9_\-]{8,}|\bAIza[0-9A-Za-z_\-]{20,}|(?i:bearer)\s+[A-Za-z0-9._\-]{8,}`)
+var keyLike = regexp.MustCompile(`\b(sk|pk|rk|xai|gsk|csk|sk-ant|sk-or)[-_][A-Za-z0-9_\-]{8,}|\bAIza[0-9A-Za-z_\-]{20,}|(?i:bearer)\s+[A-Za-z0-9._\-]{8,}`)
 
 // quote returns provider text safe to put in an error: the key removed,
 // control characters dropped, and at most maxQuoteBytes long.
 func quote(text, key string) string {
-	if key != "" {
-		text = strings.ReplaceAll(text, key, "[redacted]")
-	}
+	text = redactKey(text, key, "[redacted]")
 	text = keyLike.ReplaceAllString(text, "[redacted]")
 	text = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
@@ -70,6 +68,60 @@ func quote(text, key string) string {
 		text = text[:cut] + "…"
 	}
 	return text
+}
+
+// keyRun is the shortest run of a key's characters that redactKey hides:
+// long enough not to hide ordinary words, short enough to catch a key the
+// server cut short.
+const keyRun = 12
+
+// redactKey hides key in text, also when the server echoed it in another
+// case, cut short, or with invisible characters between its letters: any
+// run of keyRun or more of the key's characters (ignoring case) becomes
+// mask. Invisible format characters are dropped from the text first.
+func redactKey(text, key, mask string) string {
+	if strings.TrimSpace(key) == "" {
+		return text
+	}
+	text = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, text)
+	lk := []rune(strings.ToLower(key))
+	if len(lk) < keyRun {
+		return regexp.MustCompile(`(?i)`+regexp.QuoteMeta(key)).ReplaceAllLiteralString(text, mask)
+	}
+	windows := make(map[string]bool, len(lk))
+	for i := 0; i+keyRun <= len(lk); i++ {
+		windows[string(lk[i:i+keyRun])] = true
+	}
+	rs := []rune(text)
+	lower := []rune(strings.ToLower(text))
+	if len(lower) != len(rs) {
+		lower = rs // a case change altered the length: compare as is
+	}
+	hide := make([]bool, len(rs))
+	for i := 0; i+keyRun <= len(lower); i++ {
+		if windows[string(lower[i:i+keyRun])] {
+			for j := i; j < i+keyRun; j++ {
+				hide[j] = true
+			}
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(rs); i++ {
+		if !hide[i] {
+			b.WriteRune(rs[i])
+			continue
+		}
+		b.WriteString(mask)
+		for i+1 < len(rs) && hide[i+1] {
+			i++
+		}
+	}
+	return b.String()
 }
 
 // redactErr returns err's text with the key removed, as a new error.

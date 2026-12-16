@@ -294,8 +294,10 @@ func (p *openAI) statusError(status int, h http.Header, body []byte) error {
 		return &AuthError{Err: msg}
 	case status == http.StatusTooManyRequests || status == http.StatusPaymentRequired:
 		return limitError(status, h, body, p.key)
-	case status == http.StatusBadRequest || status == http.StatusNotFound ||
-		status == http.StatusMethodNotAllowed || status == http.StatusUnprocessableEntity:
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity ||
+		status == http.StatusRequestEntityTooLarge:
+		return &RejectedError{Err: msg}
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		return &ConfigError{Err: msg}
 	default:
 		return &UnavailableError{Err: msg}

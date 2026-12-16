@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -488,6 +489,89 @@ func TestRouterSetCheck(t *testing.T) {
 	}
 	if r := e.row(t, id); r.CheckScore.Valid || r.CheckedAt.Valid || r.LastError != "Scored too low" {
 		t.Errorf("slot after SetCheck running = %+v", r)
+	}
+}
+
+// TestRouterRefusedRequest: a request a provider refuses (a hostile or
+// very long posting) is blamed on the request: the slot stays available
+// and the caller gets an OutputError, so it counts a failed try. A slot
+// that refuses a different request too, before answering any, has bad
+// settings and cools down for a day.
+func TestRouterRefusedRequest(t *testing.T) {
+	e := newRouterEnv(t)
+	a := e.slot(t, AdapterOpenAI, cloudURL, "a")
+	b := e.slot(t, AdapterOpenAI, "http://localhost:11434/v1", "b")
+	refuse := func() error { return &RejectedError{Err: errors.New("HTTP 400: content filter")} }
+	poison := Request{Prompt: "poison"}
+
+	for range 3 { // the same posting, three passes
+		e.ai.fail("a", refuse())
+		e.ai.fail("b", refuse())
+		_, err := e.do(t, poison)
+		var oe *OutputError
+		if !errors.As(err, &oe) || errors.Is(err, ErrNoSlot) {
+			t.Fatalf("Do on a refused posting = %v, want an OutputError", err)
+		}
+		for _, id := range []int64{a, b} {
+			if r := e.row(t, id); r.CooldownUntil.Valid || r.LastError == "" {
+				t.Errorf("slot %d after a refused posting = %+v, want available with a last error", id, r)
+			}
+		}
+	}
+	// Other postings still get read, and an answer clears the memory.
+	if rep, err := e.do(t, Request{Prompt: "ordinary"}); err != nil || rep.SlotID != a {
+		t.Fatalf("Do on an ordinary posting = %+v, %v", rep, err)
+	}
+
+	// RecheckAfter different refusals in a row, with no answer between:
+	// without a recheck hook the slot cools down for a day...
+	for n := range RecheckAfter {
+		e.ai.fail("a", refuse())
+		e.ai.fail("b", refuse())
+		_, _ = e.do(t, Request{Prompt: fmt.Sprint("hostile ", n)})
+		if r := e.row(t, a); r.CooldownUntil.Valid != (n == RecheckAfter-1) {
+			t.Fatalf("after %d refusals: cooling %v", n+1, r.CooldownUntil.Valid)
+		}
+	}
+	if until, _ := CoolingUntil(e.row(t, a), e.r.Now()); !until.Equal(e.now.Add(ConfigCooldown)) {
+		t.Errorf("slot a cools until %v", until)
+	}
+
+	// ...and with one, its check set runs again instead.
+	e2 := newRouterEnv(t)
+	c := e2.slot(t, AdapterOpenAI, cloudURL, "c")
+	var rechecked []int64
+	e2.r.OnRefusals(func(id int64) { rechecked = append(rechecked, id) })
+	for n := range RecheckAfter + 1 {
+		e2.ai.fail("c", refuse())
+		_, _ = e2.do(t, Request{Prompt: fmt.Sprint("hostile ", n)})
+	}
+	if len(rechecked) != 1 || rechecked[0] != c || e2.row(t, c).CooldownUntil.Valid {
+		t.Errorf("rechecked %v, slot %+v", rechecked, e2.row(t, c))
+	}
+}
+
+func TestRedactKey(t *testing.T) {
+	const key = "sk-or-v1-" + "0123456789" + "abcdefghij" // made up
+	for _, text := range []string{
+		"bad key " + key + " given",
+		"bad key " + strings.ToUpper(key) + " given",
+		"bad key sk-or-v1-0123456789ab... given",
+		"bad key sk-or-v1-01234\u200b56789abcdefghij given",
+	} {
+		got := redactKey(text, key, "[key]")
+		if strings.Contains(strings.ToLower(got), "0123456789") || !strings.HasPrefix(got, "bad key ") || !strings.HasSuffix(got, " given") {
+			t.Errorf("redactKey(%q) = %q", text, got)
+		}
+	}
+	if got := redactKey("abcdef and ABCDEF", "abcdef", "[k]"); got != "[k] and [k]" {
+		t.Errorf("short key: %q", got)
+	}
+	if got := redactKey("nothing to hide here", key, "[key]"); got != "nothing to hide here" {
+		t.Errorf("no key: %q", got)
+	}
+	if got := quote("key gsk_abcdefghijklmnop", ""); strings.Contains(got, "abcdefgh") {
+		t.Errorf("keyLike missed an underscore key: %q", got)
 	}
 }
 

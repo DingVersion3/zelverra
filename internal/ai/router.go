@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -101,7 +102,24 @@ type Router struct {
 	// gen counts edits per slot. A failure is recorded only if the slot was
 	// not edited while the request ran: it belonged to the old settings.
 	gen map[int64]uint64
+	// refused holds, per slot, hashes of the different requests it has
+	// refused (RejectedError) since it last answered.
+	refused map[int64]map[[32]byte]bool
+	// recheck, if set, starts a new check-set run on a slot.
+	recheck func(slotID int64)
 }
+
+// RecheckAfter is how many different requests in a row a slot may refuse
+// before its check set runs again. Refusals usually come from the request
+// (a content filter, an over-long posting); hostile postings must not be
+// able to take a working slot out of use, and a slot whose settings went
+// bad must not fail every posting.
+const RecheckAfter = 3
+
+// OnRefusals sets what starts a new check-set run on a slot after
+// RecheckAfter refused requests. Without it the slot cools down for
+// ConfigCooldown instead. Call it before the router is used.
+func (r *Router) OnRefusals(recheck func(slotID int64)) { r.recheck = recheck }
 
 // NewRouter returns a router over the provider_slots table. A nil factory
 // makes every slot fail with a ConfigError.
@@ -111,7 +129,7 @@ func NewRouter(db *sql.DB, sec secrets.Store, factory ProviderFactory) *Router {
 			return nil, errors.New("this build has no AI adapters")
 		}
 	}
-	return &Router{q: store.New(db), sec: sec, factory: factory, now: time.Now, gen: map[int64]uint64{}}
+	return &Router{q: store.New(db), sec: sec, factory: factory, now: time.Now, gen: map[int64]uint64{}, refused: map[int64]map[[32]byte]bool{}}
 }
 
 // SetClock replaces the clock; for tests.
@@ -227,8 +245,22 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			// Cancelled, not the slot's fault: record nothing.
 			return Reply{}, fmt.Errorf("ask %s: %w", name, cerr)
 		}
-		var oe *OutputError
-		if errors.As(err, &oe) {
+		var (
+			oe *OutputError
+			rj *RejectedError
+		)
+		refused := errors.As(err, &rj)
+		if refused && r.noteRefusal(s.ID, req) {
+			if r.recheck != nil {
+				r.recheck(s.ID)
+			} else {
+				err = &ConfigError{Err: rj.Err}
+			}
+		}
+		if errors.As(err, &oe) || refused {
+			// The request itself may be the problem (a hostile or very
+			// long posting): the caller counts a failed try rather than
+			// waiting for a model that will never take it.
 			badOutput = &OutputError{Err: errors.New(PlainError(err, key))}
 		}
 		reasons = append(reasons, name+": "+r.failed(ctx, s, gens[s.ID], err, key))
@@ -286,8 +318,31 @@ func check(out json.RawMessage, validate Validator) error {
 	return nil
 }
 
+// noteRefusal records that slot id refused req, and reports whether that
+// makes RecheckAfter different refused requests since it last answered
+// (and then starts the count again).
+func (r *Router) noteRefusal(id int64, req Request) bool {
+	h := sha256.Sum256([]byte(req.System + "\x00" + req.Prompt))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := r.refused[id]
+	if seen == nil {
+		seen = map[[32]byte]bool{}
+		r.refused[id] = seen
+	}
+	seen[h] = true
+	if len(seen) < RecheckAfter {
+		return false
+	}
+	delete(r.refused, id)
+	return true
+}
+
 // succeeded clears a slot's last error and any old cooldown.
 func (r *Router) succeeded(ctx context.Context, s store.ProviderSlot) {
+	r.mu.Lock()
+	delete(r.refused, s.ID)
+	r.mu.Unlock()
 	if s.LastError == "" && !s.CooldownUntil.Valid {
 		return
 	}
@@ -308,6 +363,7 @@ func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, e
 		auth  *AuthError
 		conf  *ConfigError
 		out   *OutputError
+		rej   *RejectedError
 	)
 	r.mu.Lock()
 	if r.gen[s.ID] != gen {
@@ -320,12 +376,12 @@ func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, e
 	switch {
 	case errors.As(err, &auth):
 		werr = r.q.SetSlotKeyRefused(ctx, store.SetSlotKeyRefusedParams{KeyRefused: 1, LastError: msg, ID: s.ID})
-	case errors.As(err, &out):
+	case errors.As(err, &conf):
+		werr = r.coolDown(ctx, s.ID, now.Add(ConfigCooldown), msg)
+	case errors.As(err, &out), errors.As(err, &rej):
 		werr = r.q.SetSlotLastError(ctx, store.SetSlotLastErrorParams{LastError: msg, ID: s.ID})
 	case errors.As(err, &limit):
 		werr = r.coolDown(ctx, s.ID, now.Add(LimitCooldown(limit.RetryAfter)), msg)
-	case errors.As(err, &conf):
-		werr = r.coolDown(ctx, s.ID, now.Add(ConfigCooldown), msg)
 	default:
 		// UnavailableError, or an error of no known kind.
 		werr = r.coolDown(ctx, s.ID, now.Add(UnavailableCooldown), msg)
@@ -358,10 +414,7 @@ func LimitCooldown(retryAfter time.Duration) time.Duration {
 // PlainError turns an error into a short sentence for the screen, with the
 // key, if it appears, blanked out.
 func PlainError(err error, key string) string {
-	msg := strings.TrimSpace(err.Error())
-	if key != "" {
-		msg = strings.ReplaceAll(msg, key, "[key]")
-	}
+	msg := strings.TrimSpace(redactKey(err.Error(), key, "[key]"))
 	const max = 300
 	if utf8.RuneCountInString(msg) > max {
 		msg = string([]rune(msg)[:max]) + "…"
@@ -382,6 +435,7 @@ func (r *Router) ResetSlot(ctx context.Context, id int64) error {
 		return fmt.Errorf("reset slot %d: %w", id, err)
 	}
 	r.gen[id]++
+	delete(r.refused, id)
 	return nil
 }
 

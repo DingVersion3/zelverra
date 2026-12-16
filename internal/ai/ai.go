@@ -87,8 +87,18 @@ type UnavailableError struct{ Err error }
 func (e *UnavailableError) Error() string { return "the provider is unavailable: " + e.Err.Error() }
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
-// ConfigError: the provider rejected the slot's settings (a 400 or 404: an
-// unknown model or a wrong address). The router cools the slot down for a
+// RejectedError: the provider refused this one request (a 400, 413 or
+// 422): a content filter, a prompt longer than the model's context, or a
+// parameter it does not take. The router blames the request, not the
+// slot; after RecheckAfter different refused requests in a row it has the
+// slot's check set run again to tell bad settings from bad postings.
+type RejectedError struct{ Err error }
+
+func (e *RejectedError) Error() string { return "the provider refused the request: " + e.Err.Error() }
+func (e *RejectedError) Unwrap() error { return e.Err }
+
+// ConfigError: the provider rejected the slot's settings (a 404: an
+// unknown model or a wrong address, or repeated refusals). The router cools the slot down for a
 // day; editing the slot ends that.
 type ConfigError struct{ Err error }
 
