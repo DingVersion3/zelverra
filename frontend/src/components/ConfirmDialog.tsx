@@ -21,6 +21,10 @@ interface ConfirmDialogProps {
    * acts on, for example "Remove Acme Robotics" for a button showing "Remove".
    */
   triggerAriaLabel?: string;
+  /** The trigger button's visual style; a primary action can override the ghost default. */
+  triggerVariant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+  /** The trigger button's size. */
+  triggerSize?: "default" | "sm" | "lg" | "icon";
   /** The dialog heading, usually an action like "Remove source". */
   title: string;
   /** Names what will be removed, in plain words. */
@@ -43,6 +47,8 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({
   triggerLabel,
   triggerAriaLabel,
+  triggerVariant = "ghost",
+  triggerSize = "sm",
   title,
   description,
   confirmLabel = "Remove",
@@ -72,8 +78,8 @@ export function ConfirmDialog({
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
         <Button
-          variant="ghost"
-          size="sm"
+          variant={triggerVariant}
+          size={triggerSize}
           aria-label={triggerAriaLabel}
           className={
             destructive
