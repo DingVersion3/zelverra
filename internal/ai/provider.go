@@ -83,8 +83,11 @@ func redactKey(text, key, mask string) string {
 	if strings.TrimSpace(key) == "" {
 		return text
 	}
+	// Characters that show nothing could split the key; drop them
+	// first, so the pieces can't join up again later.
 	text = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
+		if unicode.Is(unicode.Cf, r) || r == utf8.RuneError ||
+			(unicode.IsControl(r) && r != '\n' && r != '\t') {
 			return -1
 		}
 		return r
@@ -214,7 +217,9 @@ func limitError(status int, h http.Header, body []byte, key string) error {
 	if wait == 0 {
 		if m := bodyRetry.FindSubmatch(body); m != nil {
 			if secs, err := strconv.ParseFloat(string(m[1]), 64); err == nil {
-				wait = time.Duration(secs * float64(time.Second)).Round(time.Second)
+				// Bounded like a header's wait; a huge number would
+				// overflow.
+				wait = time.Duration(min(max(secs, 0), quotaCooldown.Seconds()) * float64(time.Second)).Round(time.Second)
 			}
 		}
 	}
@@ -253,14 +258,17 @@ var thinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
 // stripThink removes reasoning blocks some models (Qwen3, DeepSeek R1) put
 // before their answer. When the opening tag was part of the prompt
 // template, only the closing tag appears, so everything up to it goes too.
+//
+// The cut is found in text itself, not in a lower-cased copy: lower-casing
+// changes some characters' byte length, and an offset from the copy could
+// cut in the wrong place or past the end.
 func stripThink(text string) string {
 	text = thinkBlock.ReplaceAllString(text, "")
-	lower := strings.ToLower(text)
-	if i := strings.LastIndex(lower, "</think>"); i >= 0 {
-		text = text[i+len("</think>"):]
-	}
-	return text
+	return upToThinkEnd.ReplaceAllString(text, "")
 }
+
+// upToThinkEnd matches everything up to the last closing think tag.
+var upToThinkEnd = regexp.MustCompile(`(?is)^.*</think>`)
 
 // transportError classifies an error from sending a request or reading its
 // reply. The caller's own cancellation is returned as is, so the router

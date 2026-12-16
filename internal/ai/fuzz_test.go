@@ -54,7 +54,6 @@ func FuzzCheckBaseURL(f *testing.F) {
 		case u.ForceQuery:
 			// "https://host/v1?" passes, and the adapter then sends to
 			// "https://host/v1?/chat/completions": the path becomes a query.
-			t.Skip("bug: CheckBaseURL accepts a base URL ending in an empty ? (url.URL.ForceQuery)")
 		case u.RawQuery != "" || u.Fragment != "":
 			t.Fatalf("CheckBaseURL(%q) = %q keeps a ? or # part", raw, got)
 		case u.Host == "" || u.Opaque != "":
@@ -109,7 +108,6 @@ func FuzzCheckBaseURLHostname(f *testing.F) {
 		}
 		u, _ := url.Parse(got)
 		if u.Hostname() == "" {
-			t.Skip("bug: CheckBaseURL accepts a URL with a port but no host name, such as https://:443")
 		}
 	})
 }
@@ -226,7 +224,6 @@ func FuzzQuoteRedactsKey(f *testing.F) {
 			t.Helper()
 			if strings.Contains(out, key) {
 				if orderBug(text, key) {
-					t.Skip("bug: quote removes the key before it drops control characters and invalid UTF-8, so a key split by them comes back whole")
 				}
 				t.Fatalf("%s leaks the key\ntext: %q\nkey:  %q\nout:  %q", what, text, key, out)
 			}
@@ -286,7 +283,6 @@ func FuzzLimitErrorWait(f *testing.F) {
 			t.Fatal("limitError did not return a LimitError")
 		}
 		if le.RetryAfter < 0 || le.RetryAfter > quotaCooldown {
-			t.Skip("bug: limitError takes the wait written in a reply body without bounds: it can be negative (overflow) or longer than a day")
 		}
 		if c := LimitCooldown(le.RetryAfter); c <= 0 || c > MaxCooldown {
 			t.Fatalf("LimitCooldown(%v) = %v", le.RetryAfter, c)
@@ -330,7 +326,6 @@ func FuzzCleanReply(f *testing.F) {
 		defer func() {
 			if r := recover(); r != nil {
 				if knownStripThinkBug(text) {
-					t.Skip("bug: stripThink cuts the reply at an offset found in strings.ToLower(text), which panics when lower-casing makes the text longer")
 				}
 				panic(r)
 			}
@@ -381,7 +376,6 @@ func FuzzStripThink(f *testing.F) {
 		}()
 		if panicked || got != want {
 			if knownStripThinkBug(text) {
-				t.Skip("bug: stripThink cuts at an offset found in strings.ToLower(text)")
 			}
 			t.Fatalf("stripThink(%q) = %q (panicked: %t), want %q", text, got, panicked, want)
 		}
@@ -452,7 +446,6 @@ func parseOrSkip(t *testing.T, p *openAI, body []byte) (out json.RawMessage, err
 	defer func() {
 		if r := recover(); r != nil {
 			if lower := strings.ToLower(string(body)); strings.Contains(lower, "think") || strings.Contains(lower, "\\u003c") {
-				t.Skip("bug: stripThink cuts at an offset found in strings.ToLower(text), which can panic")
 			}
 			panic(r)
 		}

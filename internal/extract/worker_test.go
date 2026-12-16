@@ -396,3 +396,19 @@ func TestWorkerRunWakes(t *testing.T) {
 func sqlNow() sql.NullString {
 	return sql.NullString{String: "2026-12-15T00:00:00.000Z", Valid: true}
 }
+
+// TestWorkerSurvivesPanic: a posting that trips a bug counts a failed try
+// instead of crashing the app (and again at every start).
+func TestWorkerSurvivesPanic(t *testing.T) {
+	e, q := newEnv(t)
+	ctx := context.Background()
+	e.doer.replies = func(string) []string { panic("a bug") }
+	e.ingest(t, posting("rss:a:1", "Cashier", "Run the till."))
+	if n, err := e.w.ReadWaiting(ctx); err != nil || n != 1 {
+		t.Fatalf("read %d, %v", n, err)
+	}
+	f, _ := e.facts(t, q(), "rss:a:1")
+	if f.State != extract.StateFailed || f.Attempts != 1 || f.Error == "" {
+		t.Errorf("stored %+v", f)
+	}
+}

@@ -99,7 +99,7 @@ func shortField(s string) string {
 // invisible character inside the tag, or an attribute.
 var tagLookAlike = regexp.MustCompile(`(?i)<[\s\x{00a0}\x{2000}-\x{200b}\x{3000}\x{feff}\x{0b}]*/[\s\x{00a0}\x{2000}-\x{200b}\x{3000}\x{feff}\x{0b}]*posting(?:[^<>a-z0-9][^<>]*)?>`)
 
-// TestPromptCloseTagLookAlikes documents closing tags that get past defuse.
+// TestPromptCloseTagLookAlikes: closing-tag look-alikes are defused.
 // Weak on its own (the reply is validated and quoted phrases must be in the
 // posting), but the system prompt promises the block can't be closed.
 func TestPromptCloseTagLookAlikes(t *testing.T) {
@@ -119,7 +119,7 @@ func TestPromptCloseTagLookAlikes(t *testing.T) {
 		}
 	}
 	if len(leaked) > 0 {
-		t.Skipf("bug: defuse lets these closing-tag look-alikes through into the prompt: %q", leaked)
+		t.Errorf("defuse lets these closing-tag look-alikes through into the prompt: %q", leaked)
 	}
 }
 

@@ -190,7 +190,6 @@ func FuzzMarkdown(f *testing.F) {
 			for _, line := range strings.Split(md, "\n") {
 				if strings.Count(line, "`")%2 != 0 {
 					if strings.Contains(id+occupation, "`") {
-						t.Skip("bug: mdCell leaves backticks in a case's id or occupation, which pair with the error's code span and let the error text render as Markdown")
 					}
 					t.Fatalf("a code span is broken on line %q", line)
 				}

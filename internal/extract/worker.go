@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -154,7 +155,7 @@ func (w *Worker) readOne(ctx context.Context, r store.ListPostingsToExtractRow) 
 		return fmt.Errorf("read cached facts: %w", err)
 	}
 
-	facts, reply, err := Extract(ctx, w.doer, inputOf(r))
+	facts, reply, err := safeExtract(ctx, w.doer, inputOf(r))
 	switch {
 	case errors.Is(err, ai.ErrNoSlot):
 		w.noModel.Store(true)
@@ -232,4 +233,17 @@ func PlainError(err error) string {
 		return prefix + "the model took too long to answer."
 	}
 	return "Every AI model failed to read this posting."
+}
+
+// safeExtract runs Extract and turns a panic into an error, so a posting
+// that trips a bug counts a failed try instead of crashing the app (and
+// crashing it again at every start, since it would still be waiting).
+func safeExtract(ctx context.Context, doer ai.Doer, in Input) (facts Facts, reply ai.Reply, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("extract: recovered from a panic: %v\n%s", p, debug.Stack())
+			err = errors.New("an internal error stopped this posting being read")
+		}
+	}()
+	return Extract(ctx, doer, in)
 }
