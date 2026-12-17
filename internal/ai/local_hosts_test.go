@@ -131,7 +131,7 @@ func TestRouterNeverSendsPersonalToOddHosts(t *testing.T) {
 	}
 	// Consent for one origin does not cover another.
 	e.r.SetCloudConsent(func(_ context.Context, c SlotConfig) bool {
-		return Fingerprint(c) == "openai|https://8.8.8.8|odd"
+		return Fingerprint(c) == "openai|https://8.8.8.8/v1|odd"
 	})
 	if rep, err := e.do(t, Request{Personal: true}); err != nil || e.row(t, rep.SlotID).BaseUrl != "https://8.8.8.8/v1" {
 		t.Errorf("with consent for one slot = %+v, %v", rep, err)
