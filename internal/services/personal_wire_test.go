@@ -61,4 +61,30 @@ func TestPersonalEndToEnd(t *testing.T) {
 		len(d.Experience) != 1 || len(d.Skills) != 2 {
 		t.Errorf("draft = %+v", d)
 	}
+
+	// Phase 4 is done when an imported resume fills the copy panel.
+	if _, err := e.im.ConfirmDraft(ctx, *d); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.cp.GetCopyPanel(ctx)
+	if err != nil || p.Source != CopyFromFactBank {
+		t.Fatalf("copy panel = %+v, %v", p, err)
+	}
+	got := map[string]string{}
+	for _, g := range p.Groups {
+		for _, f := range g.Fields {
+			got[g.Title+" / "+f.Label] = f.Value
+		}
+	}
+	for k, v := range map[string]string{
+		"Contact / First name":             "Robin",
+		"Contact / Last name":              "Vale",
+		"Contact / Email":                  "robin.vale@example.com",
+		"Contact / Phone":                  "(555) 010-0199",
+		"Baker · Made-up Bakery / Company": "Made-up Bakery",
+	} {
+		if got[k] != v {
+			t.Errorf("copy panel %q = %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
 }

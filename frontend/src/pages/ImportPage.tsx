@@ -24,11 +24,13 @@ import { Events } from "@wailsio/runtime";
 
 import {
   ConsentService,
+  FactBankService,
   FileFormat,
   FileKind,
   ImportService,
   ReadingState,
   type CloudConsent,
+  type ConsentModel,
   type Contact,
   type Education,
   type Experience,
@@ -40,6 +42,7 @@ import {
 import { ImportReading } from "../../bindings/events";
 import { cleanError } from "@/lib/errors";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PersonalDataLocked } from "@/components/PersonalDataLocked";
 import { ErrorState } from "@/components/ErrorState";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/PageHeader";
@@ -58,7 +61,7 @@ import { ExperienceForm } from "@/components/factbank/ExperienceForm";
 import { ProjectForm } from "@/components/factbank/ProjectForm";
 import { StringChipsField } from "@/components/factbank/StringChipsField";
 
-type LoadState = "loading" | "error" | "ready";
+type LoadState = "loading" | "error" | "locked" | "ready";
 
 function kindLabel(kind: FileKind): string {
   return kind === FileKind.FileResume ? "Resume" : "Cover letter";
@@ -125,6 +128,7 @@ export function ImportPage() {
   const [discarding, setDiscarding] = useState(false);
 
   const [consentOpen, setConsentOpen] = useState(false);
+  const [consentModels, setConsentModels] = useState<ConsentModel[]>([]);
   const [consentBusy, setConsentBusy] = useState(false);
   const declineRef = useRef<HTMLButtonElement | null>(null);
 
@@ -139,6 +143,10 @@ export function ImportPage() {
   const load = useCallback(async () => {
     setLoadState("loading");
     try {
+      if (await FactBankService.IsLocked()) {
+        setLoadState("locked");
+        return;
+      }
       const [nextStatus, nextConsent] = await Promise.all([
         ImportService.GetImport(),
         ConsentService.GetCloudConsent(),
@@ -189,6 +197,29 @@ export function ImportPage() {
     await reload();
   };
 
+  const uncoveredModels = (fresh: CloudConsent) =>
+    (fresh.models ?? []).filter((model) => !model.covered);
+
+  // Fetch consent fresh every time before showing the dialog. The dialog only
+  // lists models not yet covered; if there are none, read again instead.
+  const promptForConsent = async () => {
+    try {
+      const fresh = await ConsentService.GetCloudConsent();
+      setConsent(fresh);
+      const uncovered = uncoveredModels(fresh);
+      if (uncovered.length === 0) {
+        setConsentModels([]);
+        setConsentOpen(false);
+        setStatus(await ImportService.ReadFiles());
+        return;
+      }
+      setConsentModels(uncovered);
+      setConsentOpen(true);
+    } catch (err) {
+      toast.error(cleanError(err));
+    }
+  };
+
   const readFiles = async () => {
     if (reading) return;
     setReading(true);
@@ -196,7 +227,7 @@ export function ImportPage() {
       const next = await ImportService.ReadFiles();
       setStatus(next);
       if (next.reading === ReadingState.ReadingNeedsConsent) {
-        setConsentOpen(true);
+        await promptForConsent();
       }
     } catch (err) {
       toast.error(cleanError(err));
@@ -205,19 +236,72 @@ export function ImportPage() {
     }
   };
 
+  const openConsent = async () => {
+    if (reading) return;
+    setReading(true);
+    try {
+      await promptForConsent();
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const declineConsent = async () => {
+    setConsentOpen(false);
+    setConsentModels([]);
+    // Make sure any consent that was recorded is visible, never hidden.
+    try {
+      setConsent(await ConsentService.GetCloudConsent());
+    } catch (err) {
+      toast.error(cleanError(err));
+    }
+  };
+
   const giveConsent = async () => {
     setConsentBusy(true);
+    let optInRecorded = false;
     try {
-      await ConsentService.GiveCloudConsent();
-      setConsent(await ConsentService.GetCloudConsent());
+      const keys = consentModels.map((model) => model.key);
+      const updated = await ConsentService.GiveCloudConsent(keys);
+      optInRecorded = true;
+      setConsent(updated);
       setConsentOpen(false);
+      setConsentModels([]);
       // Read again now that consent is given.
       const next = await ImportService.ReadFiles();
       setStatus(next);
       if (next.reading === ReadingState.ReadingNeedsConsent) {
-        setConsentOpen(true);
+        await promptForConsent();
       }
     } catch (err) {
+      if (optInRecorded) {
+        // The opt-in was saved before something else failed: reload consent
+        // so the "Stop sending to cloud models" control shows.
+        try {
+          setConsent(await ConsentService.GetCloudConsent());
+        } catch {
+          // Keep the original error below; the control stays hidden only if
+          // the backend cannot be reached to confirm consent.
+        }
+      } else {
+        // The models may have changed; show the fresh list and let the user
+        // decide again. Nothing was recorded.
+        try {
+          const fresh = await ConsentService.GetCloudConsent();
+          setConsent(fresh);
+          const uncovered = uncoveredModels(fresh);
+          if (uncovered.length > 0) {
+            setConsentModels(uncovered);
+            setConsentOpen(true);
+          } else {
+            setConsentModels([]);
+            setConsentOpen(false);
+            setStatus(await ImportService.ReadFiles());
+          }
+        } catch {
+          // Keep the original error below.
+        }
+      }
       toast.error(cleanError(err));
     } finally {
       setConsentBusy(false);
@@ -225,10 +309,15 @@ export function ImportPage() {
   };
 
   const withdrawConsent = async () => {
+    const wasReading = status?.reading === ReadingState.ReadingRunning;
     try {
       await ConsentService.WithdrawCloudConsent();
       setConsent(await ConsentService.GetCloudConsent());
-      toast.success("Stopped sending to cloud models.");
+      toast.success(
+        wasReading
+          ? "Stopped sending to cloud models. A reading in progress was stopped."
+          : "Stopped sending to cloud models.",
+      );
     } catch (err) {
       toast.error(cleanError(err));
     }
@@ -277,6 +366,15 @@ export function ImportPage() {
       <div className="p-6 md:p-8">
         {header}
         <LoadingSkeleton lines={6} className="max-w-3xl" />
+      </div>
+    );
+  }
+
+  if (loadState === "locked") {
+    return (
+      <div className="max-w-3xl p-6 md:p-8">
+        {header}
+        <PersonalDataLocked showErase onErased={() => load()} />
       </div>
     );
   }
@@ -404,7 +502,7 @@ export function ImportPage() {
             status={status}
             reading={reading}
             onRead={() => void readFiles()}
-            onOpenConsent={() => setConsentOpen(true)}
+            onOpenConsent={() => void openConsent()}
             onPatchDraft={patchDraft}
             onSave={() => confirmDraft()}
             onDiscard={() => discardDraft()}
@@ -417,12 +515,12 @@ export function ImportPage() {
       <ConsentDialog
         open={consentOpen}
         onOpenChange={(open) => {
-          if (!open && !consentBusy) setConsentOpen(false);
+          if (!open && !consentBusy) void declineConsent();
         }}
-        models={consent?.models ?? []}
+        models={consentModels}
         busy={consentBusy}
         declineRef={declineRef}
-        onDecline={() => setConsentOpen(false)}
+        onDecline={() => void declineConsent()}
         onOptIn={() => void giveConsent()}
       />
     </div>
@@ -722,7 +820,7 @@ function DraftEditor({
 interface ConsentDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  models: { slotId: number; name: string; covered: boolean }[];
+  models: ConsentModel[];
   busy: boolean;
   declineRef: RefObject<HTMLButtonElement | null>;
   onDecline: () => void;
@@ -765,8 +863,8 @@ function ConsentDialog({
           </ul>
         ) : null}
         <p className="text-sm text-muted-foreground">
-          Declining keeps your data on this computer; a local model would be
-          needed to read your files.
+          Declining keeps your data on this computer and your own network; a
+          model there would be needed to read your files.
         </p>
         <DialogFooter>
           <Button

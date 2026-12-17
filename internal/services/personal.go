@@ -155,8 +155,11 @@ type CloudConsent struct {
 
 // ConsentModel is one cloud model personal data could go to.
 type ConsentModel struct {
-	SlotID  int64  `json:"slotId"`
-	Name    string `json:"name"`
+	SlotID int64  `json:"slotId"`
+	Name   string `json:"name"`
+	// Key names this model's opt-in. Pass the keys of the models shown to
+	// GiveCloudConsent; it changes when the model or its server changes.
+	Key     string `json:"key"`
 	Covered bool   `json:"covered"`
 }
 
@@ -208,8 +211,10 @@ type personalData interface {
 	discardDraft(ctx context.Context) error
 
 	cloudConsent(ctx context.Context) (CloudConsent, error)
-	giveConsent(ctx context.Context) (CloudConsent, error)
+	giveConsent(ctx context.Context, keys []string) (CloudConsent, error)
 	withdrawConsent(ctx context.Context) error
+	erase(ctx context.Context) error
+	locked() bool
 
 	copyPanel(ctx context.Context) (CopyPanel, error)
 }
@@ -268,6 +273,21 @@ func (s *FactBankService) DeleteEducation(ctx context.Context, id int64) error {
 	return s.d.deleteEntry(ctx, "education", id)
 }
 
+// IsLocked reports whether the saved personal data can't be unlocked:
+// its key is missing from the system's credential store or is a different
+// one. Every read or write then fails until the key is back (unlock the
+// keyring and restart) or the data is erased.
+func (s *FactBankService) IsLocked(ctx context.Context) (bool, error) {
+	return s.d.locked(), nil
+}
+
+// ErasePersonalData deletes the fact bank, the imported files, any draft
+// and the cloud opt-in, and starts again with a new key. It works while
+// the data is locked. It cannot be undone.
+func (s *FactBankService) ErasePersonalData(ctx context.Context) error {
+	return s.d.erase(ctx)
+}
+
 // ImportService imports resumes and cover letters and has them read.
 type ImportService struct{ d personalData }
 
@@ -316,9 +336,11 @@ func (s *ConsentService) GetCloudConsent(ctx context.Context) (CloudConsent, err
 }
 
 // GiveCloudConsent opts in to sending personal data to the cloud models
-// listed now. Models added later need a new opt-in.
-func (s *ConsentService) GiveCloudConsent(ctx context.Context) (CloudConsent, error) {
-	return s.d.giveConsent(ctx)
+// the user was shown, named by their keys from GetCloudConsent. If the
+// cloud models changed since, it records nothing and returns an error:
+// fetch the list again and show it. Models added later need a new opt-in.
+func (s *ConsentService) GiveCloudConsent(ctx context.Context, keys []string) (CloudConsent, error) {
+	return s.d.giveConsent(ctx, keys)
 }
 
 // WithdrawCloudConsent opts out: personal data goes to local models only.

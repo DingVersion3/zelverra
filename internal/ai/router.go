@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +108,8 @@ type Router struct {
 	// refused holds, per slot, hashes of the different requests it has
 	// refused (RejectedError) since it last answered.
 	refused map[int64]map[[32]byte]bool
+	// lookup resolves host names; net.DefaultResolver in the app.
+	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// recheck, if set, starts a new check-set run on a slot.
 	recheck func(slotID int64)
 }
@@ -129,7 +134,10 @@ func NewRouter(db *sql.DB, sec secrets.Store, factory ProviderFactory) *Router {
 			return nil, errors.New("this build has no AI adapters")
 		}
 	}
-	return &Router{q: store.New(db), sec: sec, factory: factory, now: time.Now, gen: map[int64]uint64{}, refused: map[int64]map[[32]byte]bool{}}
+	return &Router{q: store.New(db), sec: sec, factory: factory, now: time.Now, gen: map[int64]uint64{}, refused: map[int64]map[[32]byte]bool{},
+		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}}
 }
 
 // SetClock replaces the clock; for tests.
@@ -225,8 +233,8 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			reasons = append(reasons, name+": cooling down")
 			continue
 		}
-		if req.Personal && !IsLocal(cfg.Adapter, cfg.BaseURL) && !r.cloudConsent(ctx, cfg) {
-			reasons = append(reasons, name+": runs outside this computer, and you have not opted in to sending it personal data")
+		if req.Personal && !r.staysLocal(ctx, cfg) && !r.cloudConsent(ctx, cfg) {
+			reasons = append(reasons, name+": runs outside this computer and your network, and you have not opted in to sending it personal data")
 			continue
 		}
 		key, err := r.key(ctx, s.ID)
@@ -260,9 +268,9 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			// The request itself may be the problem (a hostile or very
 			// long posting): the caller counts a failed try rather than
 			// waiting for a model that will never take it.
-			badOutput = &OutputError{Err: errors.New(PlainError(err, key))}
+			badOutput = &OutputError{Err: errors.New(plainFor(req, err, key))}
 		}
-		reasons = append(reasons, name+": "+r.failed(ctx, s, gens[s.ID], err, key))
+		reasons = append(reasons, name+": "+r.failed(ctx, s, gens[s.ID], err, key, req.Personal))
 	}
 	if badOutput != nil {
 		return Reply{}, fmt.Errorf("every AI model that answered gave an unusable reply (%s): %w", strings.Join(reasons, "; "), badOutput)
@@ -353,8 +361,8 @@ func (r *Router) succeeded(ctx context.Context, s store.ProviderSlot) {
 }
 
 // failed records a slot's failure and returns it in plain words.
-func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, err error, key string) string {
-	msg := PlainError(err, key)
+func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, err error, key string, personal bool) string {
+	msg := plainFor(Request{Personal: personal}, err, key)
 	ctx = context.WithoutCancel(ctx)
 
 	var (
@@ -411,6 +419,75 @@ func LimitCooldown(retryAfter time.Duration) time.Duration {
 		return MaxCooldown
 	}
 	return retryAfter
+}
+
+// plainFor is PlainError, except that for a personal request the
+// provider's own words are left out: a provider error can quote the
+// request, and the message is saved and shown. Only the kind of failure
+// is kept. Our own validator's messages never quote the reply.
+func plainFor(req Request, err error, key string) string {
+	if !req.Personal {
+		return PlainError(err, key)
+	}
+	var (
+		limit *LimitError
+		auth  *AuthError
+		conf  *ConfigError
+		out   *OutputError
+		rej   *RejectedError
+		unav  *UnavailableError
+	)
+	switch {
+	case errors.As(err, &out):
+		return PlainError(err, key)
+	case errors.As(err, &auth):
+		return "The provider refused the key"
+	case errors.As(err, &conf):
+		return "The provider rejected the settings (check the model name and address)"
+	case errors.As(err, &rej):
+		return "The provider refused the request"
+	case errors.As(err, &limit):
+		return "The provider's rate limit was reached"
+	case errors.As(err, &unav):
+		return "The provider is unavailable"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "The model gave no answer in time"
+	default:
+		return "The request to the model failed"
+	}
+}
+
+// staysLocal reports whether a slot's traffic stays on this computer or
+// the user's own network. A host that is local only by its name (such as
+// a .ts.net or .lan name) must also resolve to local addresses only:
+// a Tailscale Funnel name, for one, resolves to a public address.
+func (r *Router) staysLocal(ctx context.Context, cfg SlotConfig) bool {
+	if !IsLocal(cfg.Adapter, cfg.BaseURL) {
+		return false
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if isLoopback(host) {
+		return true
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true // a local address, as IsLocal said
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := r.lookup(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if !localAddr(a) {
+			return false
+		}
+	}
+	return true
 }
 
 // PlainError turns an error into a short sentence for the screen, with the

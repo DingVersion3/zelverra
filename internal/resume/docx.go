@@ -21,16 +21,19 @@ const (
 	maxDocumentXML = 20 << 20
 	// maxXMLDepth caps element nesting. Real documents nest a few dozen
 	// levels deep at most.
-	maxXMLDepth = 1000
+	maxXMLDepth = 256
+	// maxXMLAttrs caps the attributes of one element, namespace
+	// declarations included. Word's root element has about 40.
+	maxXMLAttrs = 256
+	// maxXMLTag caps one tag, comment, CDATA section or processing
+	// instruction, in bytes, and maxXMLText one run of text between tags.
+	// The XML decoder holds each of these whole, with its attributes, so
+	// without these one tag the size of the file could use hundreds of
+	// megabytes.
+	maxXMLTag  = 64 << 10
+	maxXMLText = 1 << 20
 	// documentPart is the part holding the document's body.
 	documentPart = "word/document.xml"
-)
-
-// XML namespaces used in word/document.xml.
-const (
-	nsWord       = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-	nsWordStrict = "http://purl.oclc.org/ooxml/wordprocessingml/main"
-	nsMarkup     = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 )
 
 // openZip opens data as a ZIP archive with at most maxZipEntries entries.
@@ -115,8 +118,15 @@ func extractDocx(ctx context.Context, data []byte) (string, error) {
 
 // readDocumentXML streams the document's XML and collects its text. It
 // stops early once it has more than enough text for MaxTextLen.
+//
+// Elements are matched by local name only, whatever their prefix: the
+// decoder's RawToken keeps no namespace bindings, which Token would keep
+// for every declaration in the file. The names read are Word's own, plus
+// markup compatibility's Fallback; elements of other namespaces with the
+// same local names (such as DrawingML's a:t) hold text too, if any.
 func readDocumentXML(ctx context.Context, r io.Reader) (string, error) {
-	dec := xml.NewDecoder(r)
+	lim := &xmlLimiter{r: r}
+	dec := xml.NewDecoder(lim)
 	var out strings.Builder
 	depth := 0
 	skipFrom := 0 // depth of an element whose content is skipped, or 0
@@ -130,7 +140,10 @@ func readDocumentXML(ctx context.Context, r io.Reader) (string, error) {
 		if out.Len() > 2*MaxTextLen {
 			break
 		}
-		tok, err := dec.Token()
+		tok, err := dec.RawToken()
+		if lim.err != nil {
+			return "", lim.err
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -140,22 +153,16 @@ func readDocumentXML(ctx context.Context, r io.Reader) (string, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			depth++
-			if depth > maxXMLDepth {
+			if depth > maxXMLDepth || len(t.Attr) > maxXMLAttrs {
 				return "", errUnreadable
 			}
 			if skipFrom != 0 {
 				continue
 			}
-			if t.Name.Space == nsMarkup && t.Name.Local == "Fallback" {
-				skipFrom = depth
-				continue
-			}
-			if !isWord(t.Name) {
-				continue
-			}
 			switch t.Name.Local {
-			case "delText", "instrText", "delInstrText", "tabs":
-				// Deleted text, field codes and tab stop definitions.
+			case "Fallback", "delText", "instrText", "delInstrText", "tabs":
+				// A copy of content for older readers (mc:Fallback),
+				// deleted text, field codes and tab stop definitions.
 				skipFrom = depth
 			case "t":
 				inText = true
@@ -171,22 +178,130 @@ func readDocumentXML(ctx context.Context, r io.Reader) (string, error) {
 			case skipFrom == depth:
 				skipFrom = 0
 			case skipFrom != 0:
-			case isWord(t.Name) && t.Name.Local == "t":
+			case t.Name.Local == "t":
 				inText = false
-			case isWord(t.Name) && t.Name.Local == "p":
+			case t.Name.Local == "p":
 				out.WriteByte('\n')
 			}
-			depth--
+			depth = max(depth-1, 0)
 		case xml.CharData:
 			if inText && skipFrom == 0 {
-				out.Write(t)
+				out.Write(t[:min(len(t), 2*MaxTextLen+1-out.Len())])
 			}
 		}
 	}
 	return out.String(), nil
 }
 
-// isWord reports whether name is in the WordprocessingML namespace.
-func isWord(name xml.Name) bool {
-	return name.Space == nsWord || name.Space == nsWordStrict
+// xmlLimiter passes XML through, failing once a tag, comment, CDATA
+// section or processing instruction is longer than maxXMLTag, or a run of
+// text longer than maxXMLText, before the decoder has buffered it. It
+// follows quotes in tags, so a ">" in an attribute value does not end the
+// tag, and refuses DOCTYPE and other declarations, which Word never
+// writes.
+type xmlLimiter struct {
+	r     io.Reader
+	state xmlState
+	n     int    // bytes in the current tag, comment or text run
+	quote byte   // the quote an attribute value in a tag is open with
+	mark  []byte // what comes after "<!", while it is being read
+	last  [2]byte
+	err   error
+}
+
+type xmlState uint8
+
+const (
+	xmlText    xmlState = iota
+	xmlOpen             // after "<"
+	xmlTag              // in a start or end tag
+	xmlBang             // after "<!"
+	xmlComment          // in "<!-- ... -->"
+	xmlCDATA            // in "<![CDATA[ ... ]]>"
+	xmlPI               // in "<? ... ?>"
+)
+
+func (l *xmlLimiter) Read(p []byte) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+	n, err := l.r.Read(p)
+	for i := 0; i < n; i++ {
+		if l.err = l.step(p[i]); l.err != nil {
+			return 0, l.err
+		}
+	}
+	return n, err
+}
+
+func (l *xmlLimiter) step(c byte) error {
+	l.n++
+	prev := l.last
+	l.last = [2]byte{prev[1], c}
+	switch l.state {
+	case xmlText:
+		if c == '<' {
+			l.state, l.n = xmlOpen, 1
+		} else if l.n > maxXMLText {
+			return errDocxLarge
+		}
+		return nil
+	case xmlOpen:
+		switch c {
+		case '!':
+			l.state, l.mark = xmlBang, l.mark[:0]
+		case '?':
+			l.state = xmlPI
+		default:
+			l.state, l.quote = xmlTag, 0
+			return l.tag(c)
+		}
+	case xmlTag:
+		return l.tag(c)
+	case xmlBang:
+		l.mark = append(l.mark, c)
+		switch m := string(l.mark); {
+		case m == "--":
+			l.state, l.last = xmlComment, [2]byte{}
+		case m == "[CDATA[":
+			l.state, l.last = xmlCDATA, [2]byte{}
+		case !strings.HasPrefix("--", m) && !strings.HasPrefix("[CDATA[", m):
+			return errUnreadable
+		}
+	case xmlComment:
+		if prev == [2]byte{'-', '-'} && c == '>' {
+			l.state, l.n = xmlText, 0
+		}
+	case xmlCDATA:
+		if prev == [2]byte{']', ']'} && c == '>' {
+			l.state, l.n = xmlText, 0
+		}
+	case xmlPI:
+		if prev[1] == '?' && c == '>' {
+			l.state, l.n = xmlText, 0
+		}
+	}
+	if l.n > maxXMLTag {
+		return errUnreadable
+	}
+	return nil
+}
+
+// tag reads one byte of a start or end tag.
+func (l *xmlLimiter) tag(c byte) error {
+	switch {
+	case l.quote != 0:
+		if c == l.quote {
+			l.quote = 0
+		}
+	case c == '"' || c == '\'':
+		l.quote = c
+	case c == '>':
+		l.state, l.n = xmlText, 0
+		return nil
+	}
+	if l.n > maxXMLTag {
+		return errUnreadable
+	}
+	return nil
 }

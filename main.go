@@ -19,7 +19,6 @@ import (
 	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/services"
 	"github.com/DingVersion3/zelverra/internal/sources"
-	"github.com/DingVersion3/zelverra/internal/vault"
 )
 
 // The built frontend is embedded into the binary.
@@ -96,13 +95,10 @@ func main() {
 	routerService.Waiting = extractor.Waiting
 	routerService.SlotReady = extractor.Wake
 
-	// Personal data is sealed with a key kept in the credential store. It
-	// goes to an AI model only when the user has a resume read: a local
-	// model, or a cloud model they opted in to.
-	dataVault, err := vault.Open(ctx, secretStore)
-	if err != nil {
-		log.Fatal(err)
-	}
+	// Personal data is sealed with a key kept in the credential store; if
+	// the key is missing or different, the data opens locked rather than
+	// stopping the app. It goes to an AI model only when the user has a
+	// resume read: a local model, or a cloud model they opted in to.
 	var app *application.App
 	pickFiles := func(context.Context) ([]string, error) {
 		return app.Dialog.OpenFile().
@@ -111,7 +107,7 @@ func main() {
 			AddFilter("Resumes and cover letters", "*.pdf;*.docx;*.txt;*.md;*.markdown").
 			PromptForMultipleSelection()
 	}
-	personal, err := services.NewPersonalStore(ctx, conn, dataVault, services.AppPersonalDeps(aiRouter, pickFiles), emit)
+	personal, err := services.OpenPersonalStore(ctx, conn, secretStore, services.AppPersonalDeps(aiRouter, pickFiles), emit)
 	if err != nil {
 		log.Fatal(err)
 	}

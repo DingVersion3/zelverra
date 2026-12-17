@@ -64,7 +64,7 @@ func IsLocal(adapter Adapter, baseURL string) bool {
 		return true
 	}
 	if a, err := netip.ParseAddr(host); err == nil {
-		return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a.Unmap())
+		return localAddr(a)
 	}
 	for _, suffix := range []string{".local", ".lan", ".home.arpa", ".internal", ".ts.net"} {
 		if strings.HasSuffix(host, suffix) {
@@ -72,6 +72,13 @@ func IsLocal(adapter Adapter, baseURL string) bool {
 		}
 	}
 	return false
+}
+
+// localAddr reports whether an address is on this computer or a private
+// network: loopback, private, link-local, or Tailscale's range.
+func localAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
 }
 
 // cgnat is 100.64.0.0/10, which Tailscale uses for devices on the user's

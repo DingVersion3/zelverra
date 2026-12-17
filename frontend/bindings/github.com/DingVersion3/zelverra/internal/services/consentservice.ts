@@ -23,10 +23,12 @@ export function GetCloudConsent(): $CancellablePromise<$models.CloudConsent> {
 
 /**
  * GiveCloudConsent opts in to sending personal data to the cloud models
- * listed now. Models added later need a new opt-in.
+ * the user was shown, named by their keys from GetCloudConsent. If the
+ * cloud models changed since, it records nothing and returns an error:
+ * fetch the list again and show it. Models added later need a new opt-in.
  */
-export function GiveCloudConsent(): $CancellablePromise<$models.CloudConsent> {
-    return $Call.ByID(3409921719);
+export function GiveCloudConsent(keys: string[] | null): $CancellablePromise<$models.CloudConsent> {
+    return $Call.ByID(3409921719, keys);
 }
 
 /**

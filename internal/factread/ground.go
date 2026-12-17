@@ -12,7 +12,7 @@ import (
 type ground struct {
 	text   string          // norm of every document sent
 	emails map[string]bool // every email address in it, lower case
-	phones []string        // digits of every phone-like run of characters
+	phones []phoneNumber   // digits of every phone-like run of characters
 }
 
 var (
@@ -21,7 +21,9 @@ var (
 	// emailShape is what a whole email value must look like.
 	emailShape = regexp.MustCompile(`^[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}\-]+(?:\.[\p{L}\p{N}\-]+)+$`)
 	// phoneRun is digits with the separators phone numbers are written with.
-	phoneRun = regexp.MustCompile(`[0-9][0-9 ().\-/+]*`)
+	phoneRun = regexp.MustCompile(`\+?[0-9][0-9 ().\-/+]*`)
+	// rangeDash is a dash of any kind with space on both sides.
+	rangeDash = regexp.MustCompile(`\s[-\x{2010}-\x{2015}\x{2212}]\s`)
 	// scheme spots a URL scheme such as javascript: or mailto:, but not a
 	// host and port such as example.com:8080.
 	scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*:(?:[^0-9]|$)`)
@@ -37,9 +39,16 @@ func newGround(docs []Doc) ground {
 	for _, e := range emailIn.FindAllString(g.text, -1) {
 		g.emails[strings.TrimRight(e, ".-")] = true
 	}
-	for _, run := range phoneRun.FindAllString(g.text, -1) {
-		if d := digits(run); len(d) >= minPhoneDigits {
-			g.phones = append(g.phones, d)
+	// Phone runs are found line by line in the text as written, and a dash
+	// with spaces round it ("2017 - 2019") ends a run, so figures on
+	// neighbouring lines or a date range never join into a number.
+	for _, line := range strings.Split(strings.Join(texts, "\n"), "\n") {
+		for _, piece := range rangeDash.Split(line, -1) {
+			for _, run := range phoneRun.FindAllString(piece, -1) {
+				if d := digits(run); len(d) >= minPhoneDigits {
+					g.phones = append(g.phones, phoneNumber{digits: d, plus: strings.HasPrefix(strings.TrimSpace(run), "+")})
+				}
+			}
 		}
 	}
 	return g
@@ -69,7 +78,9 @@ func (g ground) email(s string) string {
 	if s == "" || runeLen(s) > maxEmail || !emailShape.MatchString(s) {
 		return ""
 	}
-	if !g.emails[norm(s)] {
+	// Only ASCII letters change case here: Unicode case folding would let
+	// a look-alike (the Kelvin sign for "k") match the real address.
+	if !g.emails[asciiLower(s)] {
 		return ""
 	}
 	return s
@@ -88,16 +99,57 @@ func (g ground) phone(s string) string {
 			return "" // letters other than an extension's
 		}
 	}
-	d := digits(s)
+	// An extension is not checked: compare the number before it.
+	num := s
+	if i := extMark.FindStringIndex(strings.ToLower(s)); i != nil {
+		num = s[:i[0]]
+	}
+	d := digits(num)
 	if len(d) < minPhoneDigits || len(d) > maxPhoneDigits {
 		return ""
 	}
+	plus := strings.HasPrefix(strings.TrimSpace(num), "+")
 	for _, run := range g.phones {
-		if strings.Contains(run, d) {
+		if samePhone(d, plus, run) {
 			return s
 		}
 	}
 	return ""
+}
+
+// phoneNumber is a phone-like run of the documents: its digits, and
+// whether it starts with + (so it begins with a country code).
+type phoneNumber struct {
+	digits string
+	plus   bool
+}
+
+var extMark = regexp.MustCompile(`\s*(?:ext\.?|x|#)\s*[0-9]+\s*$`)
+
+// samePhone reports whether a reply's number is the documents' whole
+// number. Only a country code (one to three digits after a +) may be added
+// or left out; any other difference, such as a cut-off area code, fails.
+func samePhone(d string, plus bool, run phoneNumber) bool {
+	if d == run.digits {
+		return true
+	}
+	if plus && len(d) > len(run.digits) && len(d)-len(run.digits) <= 3 && strings.HasSuffix(d, run.digits) {
+		return true
+	}
+	if run.plus && len(run.digits) > len(d) && len(run.digits)-len(d) <= 3 && strings.HasSuffix(run.digits, d) {
+		return true
+	}
+	return false
+}
+
+// asciiLower lower-cases ASCII letters only.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 // url keeps a link only if it is http or https (https:// is added to a

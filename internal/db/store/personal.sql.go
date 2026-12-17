@@ -106,6 +106,15 @@ func (q *Queries) DeleteAllFactEntries(ctx context.Context) error {
 	return err
 }
 
+const deleteAllPersonalFiles = `-- name: DeleteAllPersonalFiles :exec
+DELETE FROM personal_files
+`
+
+func (q *Queries) DeleteAllPersonalFiles(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllPersonalFiles)
+	return err
+}
+
 const deleteFactEntry = `-- name: DeleteFactEntry :execrows
 DELETE FROM fact_entries WHERE id = ? AND section = ?
 `
@@ -123,6 +132,15 @@ func (q *Queries) DeleteFactEntry(ctx context.Context, arg DeleteFactEntryParams
 	return result.RowsAffected()
 }
 
+const deleteImportReading = `-- name: DeleteImportReading :exec
+DELETE FROM import_reading
+`
+
+func (q *Queries) DeleteImportReading(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteImportReading)
+	return err
+}
+
 const deletePersonalFile = `-- name: DeletePersonalFile :execrows
 DELETE FROM personal_files WHERE id = ?
 `
@@ -133,6 +151,15 @@ func (q *Queries) DeletePersonalFile(ctx context.Context, id int64) (int64, erro
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteSetting = `-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = ?
+`
+
+func (q *Queries) DeleteSetting(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, deleteSetting, key)
+	return err
 }
 
 const getFactEntry = `-- name: GetFactEntry :one

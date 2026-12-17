@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +22,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/vault"
 )
 
@@ -74,20 +79,103 @@ type PersonalDeps struct {
 // PersonalStore keeps the fact bank, imported files, the reading and the
 // cloud consent in the database, sealed with the vault.
 type PersonalStore struct {
-	conn  *sql.DB
-	q     *store.Queries
-	v     *vault.Vault
-	deps  PersonalDeps
-	emit  func(name string, data any)
-	now   func() time.Time
-	mu    sync.Mutex // one import or reading change at a time
-	reads sync.WaitGroup
+	conn    *sql.DB
+	q       *store.Queries
+	vault   atomic.Pointer[vault.Vault] // nil while locked
+	secrets secrets.Store               // set by OpenPersonalStore; erasing needs it
+	deps    PersonalDeps
+	emit    func(name string, data any)
+	now     func() time.Time
+	mu      sync.Mutex // one import or reading change at a time
+	reads   sync.WaitGroup
+	// stop cancels the running reading; set while one runs, under mu.
+	stop context.CancelCauseFunc
+}
+
+// errConsentWithdrawn stops a reading when the cloud opt-in is withdrawn.
+var errConsentWithdrawn = errors.New("the reading was stopped because you withdrew the cloud opt-in. Read again to use a local model")
+
+// keyCheckSetting holds the vault's key check, which shows whether the key
+// in the credential store is the one the data was sealed with.
+const keyCheckSetting = "personal.key_check"
+
+// OpenPersonalStore opens the data key and the store. A missing or
+// different key does not stop the app: the store opens locked, every read
+// or write of personal data says so, and the user can erase it.
+func OpenPersonalStore(ctx context.Context, conn *sql.DB, sec secrets.Store, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
+	q := store.New(conn)
+	var check []byte
+	saved, err := q.GetSetting(ctx, keyCheckSetting)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("read the personal data key check: %w", err)
+	default:
+		if check, err = base64.StdEncoding.DecodeString(saved); err != nil {
+			return nil, errors.New("the personal data key check is damaged")
+		}
+	}
+	v, check, verr := vault.Open(ctx, sec, check)
+	if verr == nil {
+		if err := q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
+			return nil, fmt.Errorf("save the personal data key check: %w", err)
+		}
+	}
+	s, err := NewPersonalStore(ctx, conn, v, deps, emit)
+	if err != nil {
+		return nil, err
+	}
+	s.secrets = sec
+	return s, nil
+}
+
+// locked reports whether the personal data can't be unlocked.
+func (s *PersonalStore) locked() bool { return s.vault.Load() == nil }
+
+// erase deletes all personal data and the cloud opt-in, and starts again
+// with a new key. It works when the data is locked.
+func (s *PersonalStore) erase(ctx context.Context) error {
+	if s.secrets == nil {
+		return errors.New("erasing personal data is not available")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stop != nil {
+		s.stop(errors.New("personal data erased"))
+	}
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	for _, del := range []func(context.Context) error{q.DeleteAllFactEntries, q.DeleteAllPersonalFiles, q.DeleteImportReading, q.DeleteAllCloudConsent} {
+		if err := del(ctx); err != nil {
+			return fmt.Errorf("erase personal data: %w", err)
+		}
+	}
+	if err := q.DeleteSetting(ctx, keyCheckSetting); err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("erase personal data: %w", err)
+	}
+	v, check, err := vault.Reset(ctx, s.secrets)
+	if err != nil {
+		return err
+	}
+	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
+		return fmt.Errorf("save the personal data key check: %w", err)
+	}
+	s.vault.Store(v)
+	return nil
 }
 
 // NewPersonalStore opens the personal-data store. A reading the app was
 // closed during is marked failed.
 func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps PersonalDeps, emit func(string, any)) (*PersonalStore, error) {
-	s := &PersonalStore{conn: conn, q: store.New(conn), v: v, deps: deps, emit: emit, now: time.Now}
+	s := &PersonalStore{conn: conn, q: store.New(conn), deps: deps, emit: emit, now: time.Now}
+	s.vault.Store(v)
 	row, err := s.q.GetImportReading(ctx)
 	if err == nil && ReadingState(row.State) == ReadingRunning {
 		if err := s.saveReading(ctx, ReadingFailed, "the app closed before the reading finished: read the files again", nil, ""); err != nil {
@@ -120,6 +208,16 @@ func (s *PersonalStore) ConsentFor(ctx context.Context, c ai.SlotConfig) bool {
 
 // cleanField trims a value, drops control and invisible format characters
 // (keeping line breaks when multiline), and caps its length.
+// blankLetter reports whether r is a letter or symbol that draws nothing:
+// the Hangul fillers and the blank braille pattern.
+func blankLetter(r rune) bool {
+	switch r {
+	case '\u115f', '\u1160', '\u3164', '\uffa0', '\u2800':
+		return true
+	}
+	return false
+}
+
 func cleanField(s string, max int, multiline bool) string {
 	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
@@ -129,12 +227,15 @@ func cleanField(s string, max int, multiline bool) string {
 			b.WriteRune(r)
 		case r == '\t' || r == '\n' || r == '\r':
 			b.WriteRune(' ')
-		case unicode.IsControl(r), unicode.In(r, unicode.Cf) && r != '‍':
+		case unicode.IsControl(r), unicode.In(r, unicode.Cf) && r != '‍', blankLetter(r):
 		default:
 			b.WriteRune(r)
 		}
 	}
 	s = strings.TrimSpace(b.String())
+	if strings.Trim(s, "\u200d \n") == "" {
+		return "" // a joiner alone joins nothing
+	}
 	if !multiline {
 		s = strings.Join(strings.Fields(s), " ")
 	}
@@ -142,6 +243,33 @@ func cleanField(s string, max int, multiline bool) string {
 		s = strings.TrimSpace(string([]rune(s)[:max]))
 	}
 	return s
+}
+
+// errBadLink is returned when a link is not a web address.
+var errBadLink = errors.New("links must be web addresses: start them with https:// or http://, or write them plainly like github.com/you")
+
+// webLink reports whether a cleaned link is a web address: http(s), or a
+// plain address with no scheme at all. Anything else (javascript:, file:,
+// data: and the like) is refused.
+func webLink(u string) bool {
+	if u == "" {
+		return true
+	}
+	l := strings.ToLower(u)
+	if strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") {
+		return true
+	}
+	return !strings.ContainsAny(u, ":\\")
+}
+
+// contactLinksOK reports whether every link is a web address.
+func contactLinksOK(c Contact) bool {
+	for _, l := range c.Links {
+		if !webLink(l.URL) {
+			return false
+		}
+	}
+	return true
 }
 
 func cleanContact(c Contact) Contact {
@@ -194,16 +322,44 @@ var errEmptyEntry = errors.New("fill in at least one field")
 
 // --- fact bank ---
 
+// errLockedOut is what every sealed read and write returns while the data
+// key is missing or wrong.
+var errLockedOut = errors.New("your saved details can't be unlocked: their key is missing from your system's credential store or is a different one. If your keyring is locked, unlock it and restart Zelverra; otherwise erase your personal data to start again")
+
+func (s *PersonalStore) sealRaw(b []byte, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
+	return vt.Seal(b, purpose)
+}
+
+func (s *PersonalStore) openRaw(sealed []byte, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
+	return vt.Open(sealed, purpose)
+}
+
 func (s *PersonalStore) seal(v any, purpose string) ([]byte, error) {
+	vt := s.vault.Load()
+	if vt == nil {
+		return nil, errLockedOut
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
-	return s.v.Seal(b, purpose)
+	return vt.Seal(b, purpose)
 }
 
 func (s *PersonalStore) open(sealed []byte, purpose string, v any) error {
-	b, err := s.v.Open(sealed, purpose)
+	vt := s.vault.Load()
+	if vt == nil {
+		return errLockedOut
+	}
+	b, err := vt.Open(sealed, purpose)
 	if err != nil {
 		return err
 	}
@@ -308,6 +464,9 @@ func (s *PersonalStore) saveEntry(ctx context.Context, q *store.Queries, section
 
 func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
 	c = cleanContact(c)
+	if !contactLinksOK(c) {
+		return Contact{}, errBadLink
+	}
 	rows, err := s.q.ListFactEntries(ctx)
 	if err != nil {
 		return Contact{}, fmt.Errorf("save the contact details: %w", err)
@@ -348,6 +507,9 @@ func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, er
 	p = cleanProject(p)
 	if p.Name == "" && p.Summary == "" {
 		return Project{}, errEmptyEntry
+	}
+	if !webLink(p.URL) {
+		return Project{}, errBadLink
 	}
 	id, err := s.saveEntry(ctx, s.q, sectionProject, p.ID, withoutID(p))
 	p.ID = id
@@ -404,7 +566,7 @@ func (s *PersonalStore) files(ctx context.Context) ([]ImportedFile, error) {
 	}
 	out := make([]ImportedFile, 0, len(rows))
 	for _, r := range rows {
-		name, err := s.v.Open(r.Name, "personal_files.name")
+		name, err := s.openRaw(r.Name, "personal_files.name")
 		if err != nil {
 			return nil, fmt.Errorf("list imported files: %w", err)
 		}
@@ -427,7 +589,17 @@ func (s *PersonalStore) importStatus(ctx context.Context) (ImportStatus, error) 
 	if err != nil {
 		return ImportStatus{}, fmt.Errorf("read the import state: %w", err)
 	}
-	st.Reading, st.Error, st.Model = ReadingState(row.State), row.Error, row.Model
+	st.Reading, st.Model = ReadingState(row.State), row.Model
+	if row.Error != "" {
+		// The error can quote a provider's reply, so it is sealed too.
+		st.Error = "The last reading failed."
+		if b, err := base64.StdEncoding.DecodeString(row.Error); err == nil {
+			var msg string
+			if s.open(b, "import_reading.error", &msg) == nil {
+				st.Error = msg
+			}
+		}
+	}
 	if st.Reading == ReadingDone && len(row.Draft) > 0 {
 		var d FactBank
 		if err := s.open(row.Draft, "import_reading.draft", &d); err != nil {
@@ -472,6 +644,13 @@ func (s *PersonalStore) chooseFiles(ctx context.Context, kind FileKind) ([]Impor
 
 // importOne reads one file, pulls out its text and stores both sealed.
 func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path string) (ImportedFile, error) {
+	// Check the kind of file before opening it: opening a named pipe or a
+	// device can block for good.
+	if info, err := os.Stat(path); err != nil {
+		return ImportedFile{}, errors.New("it could not be opened")
+	} else if !info.Mode().IsRegular() {
+		return ImportedFile{}, errors.New("it is not a regular file")
+	}
 	fh, err := os.Open(path)
 	if err != nil {
 		return ImportedFile{}, errors.New("it could not be opened")
@@ -498,15 +677,15 @@ func (s *PersonalStore) importOne(ctx context.Context, kind FileKind, path strin
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedName, err := s.v.Seal([]byte(name), "personal_files.name")
+	sealedName, err := s.sealRaw([]byte(name), "personal_files.name")
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedContent, err := s.v.Seal(data, "personal_files.content")
+	sealedContent, err := s.sealRaw(data, "personal_files.content")
 	if err != nil {
 		return ImportedFile{}, err
 	}
-	sealedText, err := s.v.Seal([]byte(text), "personal_files.text")
+	sealedText, err := s.sealRaw([]byte(text), "personal_files.text")
 	if err != nil {
 		return ImportedFile{}, err
 	}
@@ -544,7 +723,7 @@ func (s *PersonalStore) docs(ctx context.Context) ([]PersonalDoc, error) {
 		if r.TextFound == 0 {
 			continue
 		}
-		text, err := s.v.Open(r.Text, "personal_files.text")
+		text, err := s.openRaw(r.Text, "personal_files.text")
 		if err != nil {
 			return nil, fmt.Errorf("read the imported files: %w", err)
 		}
@@ -568,7 +747,15 @@ func (s *PersonalStore) saveReading(ctx context.Context, state ReadingState, msg
 			return fmt.Errorf("save the draft: %w", err)
 		}
 	}
-	if err := s.q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), Error: msg, Draft: sealed,
+	var sealedMsg string
+	if msg != "" && s.vault.Load() != nil {
+		b, err := s.seal(msg, "import_reading.error")
+		if err != nil {
+			return fmt.Errorf("save the import state: %w", err)
+		}
+		sealedMsg = base64.StdEncoding.EncodeToString(b)
+	}
+	if err := s.q.SaveImportReading(ctx, store.SaveImportReadingParams{State: string(state), Error: sealedMsg, Draft: sealed,
 		Model: model, UpdatedAt: dbtime.Format(s.now())}); err != nil {
 		return fmt.Errorf("save the import state: %w", err)
 	}
@@ -625,28 +812,34 @@ func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {
 		return ImportStatus{}, err
 	}
 	if state == ReadingRunning {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		s.stop = cancel
 		s.reads.Add(1)
-		go s.read(docs)
+		go s.read(ctx, docs)
 	}
 	return s.importStatus(ctx)
 }
 
 // read runs one reading in the background and records how it ended.
-func (s *PersonalStore) read(docs []PersonalDoc) {
+func (s *PersonalStore) read(parent context.Context, docs []PersonalDoc) {
 	defer s.reads.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	ctx, cancel := context.WithTimeout(parent, readTimeout)
 	defer cancel()
 	state, msg, model := ReadingDone, "", ""
 	draft, reply, err := s.safeRead(ctx, docs)
-	if err != nil {
+	switch {
+	case errors.Is(context.Cause(parent), errConsentWithdrawn):
+		state, msg = ReadingFailed, "The reading was stopped because you withdrew the cloud opt-in. Read again to use a local model."
+	case err != nil:
 		state, msg = ReadingFailed, ai.PlainError(err, "")
 		if errors.Is(err, ai.ErrNoSlot) {
 			msg = "No AI model could read your files right now. " + msg
 		}
-	} else {
+	default:
 		model = reply.Model
 	}
 	s.mu.Lock()
+	s.stop = nil
 	var d *FactBank
 	if state == ReadingDone {
 		d = &draft
@@ -675,6 +868,7 @@ func (s *PersonalStore) safeRead(ctx context.Context, docs []PersonalDoc) (fb Fa
 // entries left empty.
 func cleanDraft(fb FactBank) FactBank {
 	out := FactBank{Contact: cleanContact(fb.Contact), Experience: []Experience{}, Education: []Education{}, Projects: []Project{}, Skills: []Skill{}}
+	out.Contact.Links = slices.DeleteFunc(out.Contact.Links, func(l ContactLink) bool { return !webLink(l.URL) })
 	for _, e := range fb.Experience {
 		if e = cleanExperience(e); e.Title != "" || e.Company != "" || e.Summary != "" {
 			e.ID = 0
@@ -690,6 +884,9 @@ func cleanDraft(fb FactBank) FactBank {
 	for _, p := range fb.Projects {
 		if p = cleanProject(p); p.Name != "" || p.Summary != "" {
 			p.ID = 0
+			if !webLink(p.URL) {
+				p.URL = ""
+			}
 			out.Projects = append(out.Projects, p)
 		}
 	}
@@ -711,6 +908,11 @@ func (s *PersonalStore) confirmDraft(ctx context.Context, fb FactBank) (FactBank
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A draft is saved only as the end of a finished reading; saving one
+	// while another reading runs would let that reading land afterwards.
+	if row, err := s.q.GetImportReading(ctx); err == nil && ReadingState(row.State) == ReadingRunning {
+		return FactBank{}, errors.New("wait for the reading to finish")
+	}
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return FactBank{}, fmt.Errorf("save the fact bank: %w", err)
@@ -801,18 +1003,50 @@ func (s *PersonalStore) cloudConsent(ctx context.Context) (CloudConsent, error) 
 		if sl.CheckState != ai.CheckPassed || ai.IsLocal(cfg.Adapter, cfg.BaseURL) {
 			continue
 		}
-		c.Models = append(c.Models, ConsentModel{SlotID: sl.ID, Name: ai.Describe(cfg), Covered: given[ai.Fingerprint(cfg)]})
+		fp := ai.Fingerprint(cfg)
+		c.Models = append(c.Models, ConsentModel{SlotID: sl.ID, Name: ai.Describe(cfg), Key: consentKey(fp), Covered: given[fp]})
 	}
 	return c, nil
 }
 
-func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
+// consentKey names a cloud model's opt-in to the frontend without the
+// address: it changes when the model, adapter or server changes.
+func consentKey(fingerprint string) string {
+	sum := sha256.Sum256([]byte(fingerprint))
+	return hex.EncodeToString(sum[:12])
+}
+
+// errConsentStale is returned when the models the user was shown are not
+// the cloud models there are now.
+var errConsentStale = errors.New("the cloud models changed since this list was shown. Look at the list again before opting in")
+
+// giveConsent opts in for exactly the cloud models the user was shown,
+// named by their keys from cloudConsent. If any of them changed or is
+// gone, or another cloud model is not covered and not shown, nothing is
+// recorded.
+func (s *PersonalStore) giveConsent(ctx context.Context, keys []string) (CloudConsent, error) {
+	if len(keys) == 0 {
+		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
+	}
 	c, err := s.cloudConsent(ctx)
 	if err != nil {
 		return CloudConsent{}, err
 	}
-	if len(c.Models) == 0 {
-		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
+	shown := map[string]bool{}
+	for _, k := range keys {
+		shown[k] = true
+	}
+	byKey := map[string]bool{}
+	for _, m := range c.Models {
+		byKey[m.Key] = true
+		if !m.Covered && !shown[m.Key] {
+			return CloudConsent{}, errConsentStale
+		}
+	}
+	for k := range shown {
+		if !byKey[k] {
+			return CloudConsent{}, errConsentStale
+		}
 	}
 	slots, err := s.q.ListSlots(ctx)
 	if err != nil {
@@ -820,10 +1054,11 @@ func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 	}
 	now := dbtime.Format(s.now())
 	for _, sl := range slots {
-		if !slices.ContainsFunc(c.Models, func(m ConsentModel) bool { return m.SlotID == sl.ID }) {
+		fp := ai.Fingerprint(ai.ConfigOf(sl))
+		if !shown[consentKey(fp)] || sl.CheckState != ai.CheckPassed {
 			continue
 		}
-		if err := s.q.AddCloudConsent(ctx, store.AddCloudConsentParams{Fingerprint: ai.Fingerprint(ai.ConfigOf(sl)), GivenAt: now}); err != nil {
+		if err := s.q.AddCloudConsent(ctx, store.AddCloudConsentParams{Fingerprint: fp, GivenAt: now}); err != nil {
 			return CloudConsent{}, fmt.Errorf("save the cloud opt-in: %w", err)
 		}
 	}
@@ -831,8 +1066,15 @@ func (s *PersonalStore) giveConsent(ctx context.Context) (CloudConsent, error) {
 }
 
 func (s *PersonalStore) withdrawConsent(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.q.DeleteAllCloudConsent(ctx); err != nil {
 		return fmt.Errorf("withdraw the cloud opt-in: %w", err)
+	}
+	// A reading may already be sending to a cloud model: stop it. One on
+	// a local model stops too; the user can read again.
+	if s.stop != nil {
+		s.stop(errConsentWithdrawn)
 	}
 	return nil
 }
