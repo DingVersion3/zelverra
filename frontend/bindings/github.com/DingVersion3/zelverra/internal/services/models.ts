@@ -38,6 +38,21 @@ export enum CheckState {
 };
 
 /**
+ * CloudConsent is whether personal data may go to cloud models.
+ */
+export interface CloudConsent {
+    "given": boolean;
+    "givenAt": string;
+
+    /**
+     * Models are the cloud models that have passed the check set. Covered
+     * ones are those the consent was given for; a model added later is not
+     * covered until the user opts in again.
+     */
+    "models": ConsentModel[] | null;
+}
+
+/**
  * CompaniesView is everything on the Companies screen.
  */
 export interface CompaniesView {
@@ -133,6 +148,109 @@ export enum CompanyTier {
 };
 
 /**
+ * ConsentModel is one cloud model personal data could go to.
+ */
+export interface ConsentModel {
+    "slotId": number;
+    "name": string;
+
+    /**
+     * Key names this model's opt-in. Pass the keys of the models shown to
+     * GiveCloudConsent; it changes when the model or its server changes.
+     */
+    "key": string;
+    "covered": boolean;
+}
+
+/**
+ * Contact is how employers reach the user. Every field may be empty.
+ */
+export interface Contact {
+    "fullName": string;
+    "email": string;
+    "phone": string;
+    "location": string;
+    "links": ContactLink[] | null;
+}
+
+/**
+ * ContactLink is a labelled link, such as a portfolio or GitHub profile.
+ */
+export interface ContactLink {
+    "label": string;
+    "url": string;
+}
+
+/**
+ * CopyField is one labelled value with a copy button.
+ */
+export interface CopyField {
+    "label": string;
+    "value": string;
+}
+
+/**
+ * CopyGroup is a heading and its fields, such as "Contact" or one job.
+ */
+export interface CopyGroup {
+    "title": string;
+    "fields": CopyField[] | null;
+}
+
+/**
+ * CopyPanel is the user's details ready to copy into an application form.
+ */
+export interface CopyPanel {
+    "source": CopySource;
+    "groups": CopyGroup[] | null;
+
+    /**
+     * PlainText is the resume's text, when there is no fact bank.
+     */
+    "plainText": string;
+}
+
+/**
+ * CopySource is where the copy panel's text comes from.
+ */
+export enum CopySource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    CopyFromFactBank = "fact_bank",
+    CopyFromPlainText = "plain_text",
+    CopyEmpty = "empty",
+};
+
+/**
+ * Education is one school, course or certificate. ID 0 means not saved yet.
+ */
+export interface Education {
+    "id": number;
+    "school": string;
+    "degree": string;
+    "field": string;
+    "start": string;
+    "end": string;
+}
+
+/**
+ * Experience is one job. ID 0 means not saved yet. Start and End are as the
+ * user writes them ("Mar 2021", "Present").
+ */
+export interface Experience {
+    "id": number;
+    "title": string;
+    "company": string;
+    "location": string;
+    "start": string;
+    "end": string;
+    "summary": string;
+}
+
+/**
  * ExtractionState says whether AI extraction has read a posting yet.
  */
 export enum ExtractionState {
@@ -170,6 +288,18 @@ export enum ExtractionState {
 };
 
 /**
+ * FactBank is the user's own details, as they confirmed them. It feeds the
+ * copy panel and is never sent to an AI model.
+ */
+export interface FactBank {
+    "contact": Contact;
+    "experience": Experience[] | null;
+    "projects": Project[] | null;
+    "skills": Skill[] | null;
+    "education": Education[] | null;
+}
+
+/**
  * FactField names a fact an ambiguity is about.
  */
 export enum FactField {
@@ -193,6 +323,33 @@ export enum FactField {
 export interface FactsReadyEvent {
     "count": number;
 }
+
+/**
+ * FileFormat is how an imported file was read.
+ */
+export enum FileFormat {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    FormatPDF = "pdf",
+    FormatDOCX = "docx",
+    FormatText = "text",
+};
+
+/**
+ * FileKind is what an imported file is.
+ */
+export enum FileKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    FileResume = "resume",
+    FileCoverLetter = "cover_letter",
+};
 
 /**
  * FilterSettings names a settings screen that holds the rule hiding a
@@ -252,6 +409,53 @@ export interface FilterSummary {
      * has none of the keyword include words
      */
     "noKeywordMatch": number;
+}
+
+/**
+ * ImportReadingEvent carries the reading's new state.
+ */
+export interface ImportReadingEvent {
+    "state": ReadingState;
+    "error": string;
+}
+
+/**
+ * ImportStatus is the import screen's state.
+ */
+export interface ImportStatus {
+    "files": ImportedFile[] | null;
+    "reading": ReadingState;
+    "error": string;
+
+    /**
+     * Draft is the fields a model read from the files, for the user to
+     * correct and confirm. Nil unless Reading is done.
+     */
+    "draft": FactBank | null;
+
+    /**
+     * Model is the model that read the draft.
+     */
+    "model": string;
+}
+
+/**
+ * ImportedFile is one imported resume or cover letter. Its contents never
+ * leave the backend except as plain text for the copy panel.
+ */
+export interface ImportedFile {
+    "id": number;
+    "kind": FileKind;
+    "name": string;
+    "format": FileFormat;
+    "size": number;
+    "importedAt": string;
+
+    /**
+     * TextFound is false when no text could be pulled out, such as a
+     * scanned PDF: the user is told to import a text version.
+     */
+    "textFound": boolean;
 }
 
 /**
@@ -475,6 +679,60 @@ export interface PostingVersion {
 }
 
 /**
+ * Project is one project. ID 0 means not saved yet.
+ */
+export interface Project {
+    "id": number;
+    "name": string;
+    "url": string;
+    "summary": string;
+    "stack": string[] | null;
+}
+
+/**
+ * ReadingState is where the AI reading of the imported files stands.
+ */
+export enum ReadingState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * ReadingIdle: nothing has been read yet, or the draft was confirmed
+     * or discarded.
+     */
+    ReadingIdle = "idle",
+
+    /**
+     * ReadingRunning: a model is reading the files.
+     */
+    ReadingRunning = "reading",
+
+    /**
+     * ReadingDone: Draft holds the fields read, for the user to review.
+     */
+    ReadingDone = "done",
+
+    /**
+     * ReadingFailed: Error says why; ReadFiles tries again.
+     */
+    ReadingFailed = "failed",
+
+    /**
+     * ReadingNeedsConsent: no local model can read them, but a cloud
+     * model could after the opt-in (ConsentService).
+     */
+    ReadingNeedsConsent = "needs_consent",
+
+    /**
+     * ReadingNoModel: no model can read them; the copy panel uses the
+     * plain text instead.
+     */
+    ReadingNoModel = "no_model",
+};
+
+/**
  * RouterView is the AI providers and router screen.
  */
 export interface RouterView {
@@ -688,6 +946,14 @@ export enum SeniorityLevel {
      */
     LevelDirector = "director",
 };
+
+/**
+ * Skill is one skill. ID 0 means not saved yet.
+ */
+export interface Skill {
+    "id": number;
+    "name": string;
+}
 
 /**
  * Slot is one provider and model in the router's ranked list.

@@ -64,7 +64,7 @@ func IsLocal(adapter Adapter, baseURL string) bool {
 		return true
 	}
 	if a, err := netip.ParseAddr(host); err == nil {
-		return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a.Unmap())
+		return localAddr(a)
 	}
 	for _, suffix := range []string{".local", ".lan", ".home.arpa", ".internal", ".ts.net"} {
 		if strings.HasSuffix(host, suffix) {
@@ -72,6 +72,13 @@ func IsLocal(adapter Adapter, baseURL string) bool {
 		}
 	}
 	return false
+}
+
+// localAddr reports whether an address is on this computer or a private
+// network: loopback, private, link-local, or Tailscale's range.
+func localAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
 }
 
 // cgnat is 100.64.0.0/10, which Tailscale uses for devices on the user's
@@ -84,4 +91,32 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// Origin is a base URL's scheme, host and port, lower-cased, without a
+// default port: "https://API.example.com:443/v1" gives
+// "https://api.example.com". Two addresses with the same origin reach the
+// same server.
+func Origin(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host
+}
+
+// Fingerprint names where a slot sends requests: its adapter, origin and
+// model. Consent to send personal data is given per fingerprint, so a
+// slot edited to a new server or model needs a new opt-in.
+func Fingerprint(c SlotConfig) string {
+	return string(c.Adapter) + "|" + Origin(c.BaseURL) + "|" + c.Model
 }

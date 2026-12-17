@@ -18,6 +18,7 @@ import { Events } from "@wailsio/runtime";
 
 import {
   PostingService,
+  SettingsService,
   SourceService,
   CompanyTier,
   PostingSort,
@@ -27,10 +28,12 @@ import {
 } from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { PostingsNew } from "../../bindings/events";
 import {
-  PAGE_SIZE,
+  DEFAULT_PAGE_SIZE,
+  POSTINGS_PAGE_SIZES,
   POSTING_STATUSES,
   TIERS,
   WORK_MODES,
+  isPageSize,
   listStateFromParams,
   locationLine,
   paramsFromListState,
@@ -59,6 +62,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -246,6 +256,8 @@ export function PostingsPage() {
   const [searchInput, setSearchInput] = useState(state.search);
   const [addOpen, setAddOpen] = useState(false);
   const [hasSources, setHasSources] = useState(true);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSizeLoaded, setPageSizeLoaded] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [result, setResult] = useState<{
     postings: PostingSummary[];
@@ -253,7 +265,7 @@ export function PostingsPage() {
     filteredOut: number;
   }>({ postings: [], total: 0, filteredOut: 0 });
 
-  const query = useMemo(() => toQuery(state), [state]);
+  const query = useMemo(() => toQuery(state, pageSize), [state, pageSize]);
 
   const queryString = searchParams.toString();
   const listUrl = queryString ? `/postings?${queryString}` : "/postings";
@@ -304,8 +316,29 @@ export function PostingsPage() {
   );
 
   useEffect(() => {
+    if (!pageSizeLoaded) return;
     void load();
-  }, [load]);
+  }, [load, pageSizeLoaded]);
+
+  // Read the saved page size once; until it loads the list stays on the
+  // default so the first paint isn't empty.
+  useEffect(() => {
+    let cancelled = false;
+    SettingsService.GetPostingsPageSize()
+      .then((saved) => {
+        if (!cancelled) setPageSize(isPageSize(saved) ? saved : DEFAULT_PAGE_SIZE);
+      })
+      .catch(() => {
+        // Keep the default; a failure to read the setting isn't fatal.
+        if (!cancelled) toast.error("Couldn't load your saved page size.");
+      })
+      .finally(() => {
+        if (!cancelled) setPageSizeLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Learn whether any source exists, to pick the right empty state.
   useEffect(() => {
@@ -383,6 +416,14 @@ export function PostingsPage() {
     applyState({ includeClosed, page: 1 });
   const setPage = (page: number) => applyState({ page });
 
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size);
+    applyState({ page: 1 });
+    SettingsService.SetPostingsPageSize(size).catch(() => {
+      toast.error("Couldn't save the page size.");
+    });
+  };
+
   const clearFilters = () => {
     setSearchInput("");
     applyState((current) => ({
@@ -438,9 +479,9 @@ export function PostingsPage() {
       state.tiers.includes(tier),
   ).map((tier) => ({ value: tier, label: tierLabel(tier) }));
 
-  const totalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
-  const firstRow = result.total === 0 ? 0 : (state.page - 1) * PAGE_SIZE + 1;
-  const lastRow = Math.min(state.page * PAGE_SIZE, result.total);
+  const totalPages = Math.max(1, Math.ceil(result.total / pageSize));
+  const firstRow = result.total === 0 ? 0 : (state.page - 1) * pageSize + 1;
+  const lastRow = Math.min(state.page * pageSize, result.total);
 
   const hasActiveFilters =
     state.statuses.length > 0 ||
@@ -711,6 +752,31 @@ export function PostingsPage() {
               {firstRow}–{lastRow} of {result.total}
             </p>
             <div className="flex items-center gap-2">
+              <label
+                htmlFor="postings-page-size"
+                className="text-sm text-muted-foreground"
+              >
+                Rows per page
+              </label>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) => handlePageSizeChange(Number(value))}
+              >
+                <SelectTrigger
+                  id="postings-page-size"
+                  className="h-8 w-16"
+                  aria-label="Rows per page"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {POSTINGS_PAGE_SIZES.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 variant="outline"
                 size="sm"

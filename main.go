@@ -34,6 +34,7 @@ func init() {
 	application.RegisterEvent[services.SourceCheckedEvent](services.EventSourceChecked)
 	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
+	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -94,7 +95,26 @@ func main() {
 	routerService.Waiting = extractor.Waiting
 	routerService.SlotReady = extractor.Wake
 
-	app := application.New(application.Options{
+	// Personal data is sealed with a key kept in the credential store; if
+	// the key is missing or different, the data opens locked rather than
+	// stopping the app. It goes to an AI model only when the user has a
+	// resume read: a local model, or a cloud model they opted in to.
+	var app *application.App
+	pickFiles := func(context.Context) ([]string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Import a resume or cover letter").
+			CanChooseFiles(true).
+			AddFilter("Resumes and cover letters", "*.pdf;*.docx;*.txt;*.md;*.markdown").
+			PromptForMultipleSelection()
+	}
+	personal, err := services.OpenPersonalStore(ctx, conn, secretStore, services.AppPersonalDeps(aiRouter, pickFiles), emit)
+	if err != nil {
+		log.Fatal(err)
+	}
+	aiRouter.SetCloudConsent(personal.ConsentFor)
+	factBank, importer, consent, copyPanel := services.NewPersonalServicesWith(personal)
+
+	app = application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
@@ -105,6 +125,10 @@ func main() {
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 			application.NewService(services.NewSystemService()),
+			application.NewService(factBank),
+			application.NewService(importer),
+			application.NewService(consent),
+			application.NewService(copyPanel),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

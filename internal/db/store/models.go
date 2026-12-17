@@ -8,12 +8,46 @@ import (
 	"database/sql"
 )
 
+type CloudConsent struct {
+	Fingerprint string
+	GivenAt     string
+}
+
 type Company struct {
 	ID        int64
 	Name      string
 	NormName  string
 	List      string
 	CreatedAt string
+}
+
+type FactEntry struct {
+	ID        int64
+	Section   string
+	Position  int64
+	Data      []byte
+	UpdatedAt string
+}
+
+type ImportReading struct {
+	ID        int64
+	State     string
+	Error     string
+	Draft     []byte
+	Model     string
+	UpdatedAt string
+}
+
+type PersonalFile struct {
+	ID         int64
+	Kind       string
+	Name       []byte
+	Format     string
+	Size       int64
+	Content    []byte
+	Text       []byte
+	TextFound  int64
+	ImportedAt string
 }
 
 type Posting struct {

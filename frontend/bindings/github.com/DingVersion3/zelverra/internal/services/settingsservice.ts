@@ -15,10 +15,25 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * GetPostingsPageSize returns how many postings the list shows a page:
+ * 25, 50 or 100, and 25 until the user picks.
+ */
+export function GetPostingsPageSize(): $CancellablePromise<number> {
+    return $Call.ByID(1695702861);
+}
+
+/**
  * GetTheme returns the saved theme, or ThemeSystem if none is saved.
  */
 export function GetTheme(): $CancellablePromise<$models.Theme> {
     return $Call.ByID(4058788725);
+}
+
+/**
+ * SetPostingsPageSize saves the postings list's page size: 25, 50 or 100.
+ */
+export function SetPostingsPageSize(size: number): $CancellablePromise<void> {
+    return $Call.ByID(1627019473, size);
 }
 
 /**

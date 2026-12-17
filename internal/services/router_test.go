@@ -671,8 +671,8 @@ func TestOrigin(t *testing.T) {
 		"http://[::1]:8080/v1":       "http://[::1]:8080/x",
 		"https://example.com":        "https://example.com/",
 	} {
-		if origin(a) != origin(b) {
-			t.Errorf("origin(%q) = %q, origin(%q) = %q", a, origin(a), b, origin(b))
+		if ai.Origin(a) != ai.Origin(b) {
+			t.Errorf("ai.Origin(%q) = %q, ai.Origin(%q) = %q", a, ai.Origin(a), b, ai.Origin(b))
 		}
 	}
 	for _, p := range [][2]string{
@@ -681,8 +681,8 @@ func TestOrigin(t *testing.T) {
 		{"https://one.example.com", "https://two.example.com"},
 		{"http://localhost:11434/v1", "http://localhost:11435/v1"},
 	} {
-		if a, b := p[0], p[1]; origin(a) == origin(b) {
-			t.Errorf("origin(%q) == origin(%q)", a, b)
+		if a, b := p[0], p[1]; ai.Origin(a) == ai.Origin(b) {
+			t.Errorf("ai.Origin(%q) == ai.Origin(%q)", a, b)
 		}
 	}
 }

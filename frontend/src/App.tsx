@@ -8,11 +8,14 @@ import { allNavItems } from "@/lib/navigation";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
+import { FactBankPage } from "@/pages/FactBankPage";
+import { ImportPage } from "@/pages/ImportPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
 import { RulesPage } from "@/pages/RulesPage";
 import { SourcesPage } from "@/pages/SourcesPage";
+import { TrackingPage } from "@/pages/TrackingPage";
 
 /** Screens that exist; every other nav item gets a placeholder. */
 const pages: Record<string, () => React.JSX.Element> = {
@@ -20,7 +23,10 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/rules": RulesPage,
   "/settings/companies": CompaniesPage,
   "/settings/ai-providers": AiProvidersPage,
+  "/settings/tracking": TrackingPage,
   "/postings": PostingsPage,
+  "/fact-bank": FactBankPage,
+  "/import": ImportPage,
 };
 
 function AppShell() {
