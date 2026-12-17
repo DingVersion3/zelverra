@@ -385,7 +385,7 @@ func TestRouterPersonal(t *testing.T) {
 	// slot.
 	other := e.slot(t, AdapterOpenAI, "https://other.example.com/v1", "other")
 	e.r.SetCloudConsent(func(_ context.Context, c SlotConfig) bool {
-		return Fingerprint(c) == "openai|https://other.example.com|other"
+		return Fingerprint(c) == "openai|https://other.example.com/v1|other"
 	})
 	if err := e.q.DeleteSlot(context.Background(), local); err != nil {
 		t.Fatal(err)
@@ -654,5 +654,22 @@ func TestPlainForPersonal(t *testing.T) {
 	}
 	if got := plainFor(Request{Personal: true}, &OutputError{Err: errors.New("skills: too many")}, ""); !strings.Contains(got, "too many") {
 		t.Errorf("own validator message dropped: %q", got)
+	}
+}
+
+// TestFingerprintPath: a gateway that picks the provider by path needs a
+// new opt-in when the path changes; a trailing slash does not count.
+func TestFingerprintPath(t *testing.T) {
+	fp := func(base string) string {
+		return Fingerprint(SlotConfig{Adapter: AdapterOpenAI, BaseURL: base, Model: "m"})
+	}
+	if fp("https://gw.example.com/v1/acct/gw/openai") == fp("https://gw.example.com/v1/acct/gw/workers-ai") {
+		t.Error("two gateway routes share an opt-in")
+	}
+	if fp("https://API.example.com:443/v1/") != fp("https://api.example.com/v1") {
+		t.Error("the same address written two ways needs two opt-ins")
+	}
+	if fp("https://api.example.com/V1") == fp("https://api.example.com/v1") {
+		t.Error("paths are case-sensitive")
 	}
 }
