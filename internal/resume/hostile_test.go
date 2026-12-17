@@ -56,9 +56,9 @@ func flate(_ testing.TB, data []byte) string {
 	return b.String()
 }
 
-// onePage is the catalog, a page tree with one page and the given content
+// hostileOnePage is the catalog, a page tree with one page and the given content
 // and resources: objects 1 to 4.
-func onePage(content, resources string) []string {
+func hostileOnePage(content, resources string) []string {
 	return []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -106,11 +106,11 @@ func buildHostilePDFs() []hostile {
 	add("deep dictionary nesting", pdfOf([]string{
 		"<< /Type /Catalog /Pages 2 0 R /X " + strings.Repeat("<< /A ", 200_000) + ">>",
 	}, trailer))
-	add("deep array nesting in content", pdfOf(onePage(stream("", strings.Repeat("[", 3_000_000)+" Tj"), font), trailer))
-	add("deep dictionary nesting in content", pdfOf(onePage(stream("", strings.Repeat("<< /a ", 500_000)), font), trailer))
-	add("huge stream length", pdfOf(onePage("<< /Length 9999999999 >>\nstream\nBT (x) Tj ET\nendstream", font), trailer))
-	add("negative stream length", pdfOf(onePage("<< /Length -5 >>\nstream\nBT (x) Tj ET\nendstream", font), trailer))
-	add("indirect stream length loop", pdfOf(append(onePage("<< /Length 5 0 R >>\nstream\nBT (x) Tj ET\nendstream", font), "5 0 R"), trailer))
+	add("deep array nesting in content", pdfOf(hostileOnePage(stream("", strings.Repeat("[", 3_000_000)+" Tj"), font), trailer))
+	add("deep dictionary nesting in content", pdfOf(hostileOnePage(stream("", strings.Repeat("<< /a ", 500_000)), font), trailer))
+	add("huge stream length", pdfOf(hostileOnePage("<< /Length 9999999999 >>\nstream\nBT (x) Tj ET\nendstream", font), trailer))
+	add("negative stream length", pdfOf(hostileOnePage("<< /Length -5 >>\nstream\nBT (x) Tj ET\nendstream", font), trailer))
+	add("indirect stream length loop", pdfOf(append(hostileOnePage("<< /Length 5 0 R >>\nstream\nBT (x) Tj ET\nendstream", font), "5 0 R"), trailer))
 	add("page count of two billion", pdfOf([]string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 2147483647 >>",
@@ -128,31 +128,31 @@ func buildHostilePDFs() []hostile {
 		objs[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(kids))
 		add("3000 pages", pdfOf(objs, trailer))
 	}
-	add("form that draws itself", pdfOf(append(onePage(stream("", "/X Do /X Do /X Do"), "5 0 R"),
+	add("form that draws itself", pdfOf(append(hostileOnePage(stream("", "/X Do /X Do /X Do"), "5 0 R"),
 		"<< /XObject << /X 6 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>",
 		stream("/Type /XObject /Subtype /Form /Resources 5 0 R", strings.Repeat("BT /F1 9 Tf (loop) Tj ET /X Do ", 50))), trailer))
-	add("xref that points back to itself", pdfOf(onePage(text, font), "<< /Size 5 /Root 1 0 R /Prev XREF >>"))
-	add("xref stream offset loop", pdfOf(onePage(text, font), "<< /Size 5 /Root 1 0 R /XRefStm XREF >>"))
-	add("xref claiming 8 million objects", []byte(strings.Replace(string(pdfOf(onePage(text, font), trailer)), "xref\n0 5\n", "xref\n0 8388607\n", 1)))
-	add("object stream that extends itself", pdfOf(append(onePage(text, font),
+	add("xref that points back to itself", pdfOf(hostileOnePage(text, font), "<< /Size 5 /Root 1 0 R /Prev XREF >>"))
+	add("xref stream offset loop", pdfOf(hostileOnePage(text, font), "<< /Size 5 /Root 1 0 R /XRefStm XREF >>"))
+	add("xref claiming 8 million objects", []byte(strings.Replace(string(pdfOf(hostileOnePage(text, font), trailer)), "xref\n0 5\n", "xref\n0 8388607\n", 1)))
+	add("object stream that extends itself", pdfOf(append(hostileOnePage(text, font),
 		stream("/Type /ObjStm /N 1000000 /First 4 /Extends 5 0 R", "6 0 << >>")), trailer))
-	add("flate bomb content", pdfOf(onePage(stream("/Filter /FlateDecode", flate(t, make([]byte, 24<<20))), font), trailer))
-	add("flate bomb to-unicode map", pdfOf(append(onePage(text,
+	add("flate bomb content", pdfOf(hostileOnePage(stream("/Filter /FlateDecode", flate(t, make([]byte, 24<<20))), font), trailer))
+	add("flate bomb to-unicode map", pdfOf(append(hostileOnePage(text,
 		"<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 5 0 R >> >> >>"),
 		stream("/Filter /FlateDecode", flate(t, bytes.Repeat([]byte("<00> <0041>\n"), 400_000)))), trailer))
-	add("filter chain of fifty", pdfOf(onePage(stream("/Filter ["+strings.Repeat("/ASCIIHexDecode ", 50)+"]", "41>"), font), trailer))
-	add("unknown filter", pdfOf(onePage(stream("/Filter /JBIG2Decode", "xx"), font), trailer))
-	add("bad flate data", pdfOf(onePage(stream("/Filter /FlateDecode", "\x78\x9c not zlib"), font), trailer))
-	add("predictor with a huge row", pdfOf(onePage(stream("/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 2147483647 /Colors 255 /BitsPerComponent 16 >>",
+	add("filter chain of fifty", pdfOf(hostileOnePage(stream("/Filter ["+strings.Repeat("/ASCIIHexDecode ", 50)+"]", "41>"), font), trailer))
+	add("unknown filter", pdfOf(hostileOnePage(stream("/Filter /JBIG2Decode", "xx"), font), trailer))
+	add("bad flate data", pdfOf(hostileOnePage(stream("/Filter /FlateDecode", "\x78\x9c not zlib"), font), trailer))
+	add("predictor with a huge row", pdfOf(hostileOnePage(stream("/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 2147483647 /Colors 255 /BitsPerComponent 16 >>",
 		flate(t, []byte("BT (x) Tj ET"))), font), trailer))
-	add("operand flood", pdfOf(onePage(stream("", strings.Repeat("1 ", 3_000_000)+"Tj"), font), trailer))
-	add("string flood", pdfOf(onePage(stream("", "BT /F1 1 Tf "+strings.Repeat("(Avery Quinn ) Tj ", 400_000)+"ET"), font), trailer))
-	add("graphics state flood", pdfOf(onePage(stream("", strings.Repeat("q ", 2_000_000)+strings.Repeat("Q ", 1_000_000)), font), trailer))
-	add("dictionary stack flood", pdfOf(onePage(stream("", strings.Repeat("0 dict begin ", 300_000)+strings.Repeat("q Q ", 900_000)), font), trailer))
-	add("postscript operators without a dictionary", pdfOf(onePage(stream("", "end end currentdict begin def pop"), font), trailer))
-	add("CID font with a huge width range", pdfOf(onePage(stream("", "BT /F1 12 Tf <00410042> Tj ET"),
+	add("operand flood", pdfOf(hostileOnePage(stream("", strings.Repeat("1 ", 3_000_000)+"Tj"), font), trailer))
+	add("string flood", pdfOf(hostileOnePage(stream("", "BT /F1 1 Tf "+strings.Repeat("(Avery Quinn ) Tj ", 400_000)+"ET"), font), trailer))
+	add("graphics state flood", pdfOf(hostileOnePage(stream("", strings.Repeat("q ", 2_000_000)+strings.Repeat("Q ", 1_000_000)), font), trailer))
+	add("dictionary stack flood", pdfOf(hostileOnePage(stream("", strings.Repeat("0 dict begin ", 300_000)+strings.Repeat("q Q ", 900_000)), font), trailer))
+	add("postscript operators without a dictionary", pdfOf(hostileOnePage(stream("", "end end currentdict begin def pop"), font), trailer))
+	add("CID font with a huge width range", pdfOf(hostileOnePage(stream("", "BT /F1 12 Tf <00410042> Tj ET"),
 		"<< /Font << /F1 << /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /W [0 9223372036854775807 500 -9223372036854775808 [1 2 3]] /DW 1e308 >>] >> >> >>"), trailer))
-	add("CID font with a long width list", pdfOf(onePage(stream("", "BT /F1 12 Tf <0041> Tj ET"),
+	add("CID font with a long width list", pdfOf(hostileOnePage(stream("", "BT /F1 12 Tf <0041> Tj ET"),
 		"<< /Font << /F1 << /Type /Font /Subtype /Type0 /Encoding /Identity-H /DescendantFonts [<< /W [0 ["+strings.Repeat("1 ", 1_000_000)+"]] >>] >> >> >>"), trailer))
 	{
 		var fonts strings.Builder
@@ -161,10 +161,10 @@ func buildHostilePDFs() []hostile {
 			fmt.Fprintf(&fonts, "/F%d << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [0 %s] >> >> ", i, strings.Repeat("/a ", 200))
 			fmt.Fprintf(&draw, "/F%d 1 Tf (x) Tj ", i)
 		}
-		add("five thousand fonts", pdfOf(onePage(stream("", "BT "+draw.String()+"ET"), "<< /Font << "+fonts.String()+">> >>"), trailer))
+		add("five thousand fonts", pdfOf(hostileOnePage(stream("", "BT "+draw.String()+"ET"), "<< /Font << "+fonts.String()+">> >>"), trailer))
 	}
-	add("matrix of infinities", pdfOf(onePage(stream("", "1e308 1e308 1e308 1e308 1e308 1e308 cm BT /F1 1e308 Tf 1e308 Tz 1e308 TL (x) ' T* (y) Tj ET"), font), trailer))
-	add("encrypted with odd parameters", pdfOf(append(onePage(text, font),
+	add("matrix of infinities", pdfOf(hostileOnePage(stream("", "1e308 1e308 1e308 1e308 1e308 1e308 cm BT /F1 1e308 Tf 1e308 Tz 1e308 TL (x) ' T* (y) Tj ET"), font), trailer))
+	add("encrypted with odd parameters", pdfOf(append(hostileOnePage(text, font),
 		"<< /Filter /Standard /V 99 /R 99 /Length 4096 /O <00> /U <00> /P -1 >>"), "<< /Size 6 /Root 1 0 R /Encrypt 5 0 R /ID [<00> <00>] >>"))
 	add("no root", pdfOf([]string{"<< >>"}, "<< /Size 2 >>"))
 	add("startxref past the end", []byte("%PDF-1.4\nstartxref\n99999999999\n%%EOF"))
@@ -335,9 +335,9 @@ func setFlag(data []byte, bit byte) []byte {
 	return out
 }
 
-// peakHeap runs fn and returns roughly the most heap it had in use above
+// hostilePeakHeap runs fn and returns roughly the most heap it had in use above
 // what was in use before, sampling every 2 ms.
-func peakHeap(fn func()) uint64 {
+func hostilePeakHeap(fn func()) uint64 {
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
@@ -375,12 +375,11 @@ func peakHeap(fn func()) uint64 {
 // each stream once and skip it when a run of operands between two
 // operators is longer than a few thousand.
 func TestPDFOperandFloodMemory(t *testing.T) {
-	t.Skip("BUG: an 8 KiB PDF makes the content interpreter hold ~640 MiB; see the comment")
-	data := pdfOf(onePage(stream("/Filter /FlateDecode", flate(t, bytes.Repeat([]byte("[]"), (8<<20)/2-1))), font), "<< /Size 5 /Root 1 0 R >>")
+	data := pdfOf(hostileOnePage(stream("/Filter /FlateDecode", flate(t, bytes.Repeat([]byte("[]"), (8<<20)/2-1))), font), "<< /Size 5 /Root 1 0 R >>")
 	if len(data) > 64<<10 {
 		t.Fatalf("fixture is %d bytes", len(data))
 	}
-	peak := peakHeap(func() {
+	peak := hostilePeakHeap(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, _, _ = ExtractText(ctx, "cv.pdf", data)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -25,7 +26,12 @@ const hostileHeapBudget = 48 << 20
 // peakHeap runs f and returns the highest heap in use while it ran, above
 // what was in use before. A sampler reads the heap every millisecond, so a
 // short spike can be missed, but a parser holding a large structure cannot.
+//
+// The collector runs often while it measures (GOGC 10), so the reading
+// follows what the parser holds rather than garbage the collector has not
+// reached yet, which grows with whatever earlier tests left on the heap.
 func peakHeap(f func()) uint64 {
+	defer debug.SetGCPercent(debug.SetGCPercent(10))
 	runtime.GC()
 	var base runtime.MemStats
 	runtime.ReadMemStats(&base)

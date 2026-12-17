@@ -288,7 +288,7 @@ func FuzzPDFContent(f *testing.F) {
 	f.Add("BT /F1 1 Tf 0 Tz 1e30 TL (x) ' 1 2 (y) \" ET", "<< /Font << /F1 << /Subtype /Type1 /FirstChar 32 /Widths [250 0 -1] /Encoding << /Differences [65 /B /C] >> >> >> >>")
 	f.Add("1 dict begin /Tj { } def end currentdict pop (x) Tj", font)
 	f.Fuzz(func(t *testing.T, content, resources string) {
-		data := pdfOf(onePage(stream("", content), resources), "<< /Size 5 /Root 1 0 R >>")
+		data := pdfOf(hostileOnePage(stream("", content), resources), "<< /Size 5 /Root 1 0 R >>")
 		fm, text, err, took := extract("Avery Quinn.pdf", data)
 		checkResult(t, "Avery Quinn.pdf", fm, text, err, took)
 	})
