@@ -27,7 +27,8 @@ const (
 	// maxFonts is the most fonts loaded per resource dictionary.
 	maxFonts = 256
 	// maxStreamParts is the most streams a page's /Contents array may join.
-	maxStreamParts = 1000
+	// The library opens all of them at once, each with a 32 KB window.
+	maxStreamParts = 256
 	// maxFormDepth and maxFormCalls bound form XObjects drawn within a
 	// page, nested and in total.
 	maxFormDepth = 8
@@ -36,6 +37,10 @@ const (
 	maxStateDepth = 256
 	// maxWidths caps the glyph widths read from a CID font's /W array.
 	maxWidths = 1 << 16
+	// maxDifferences caps a font's /Differences array, which the library
+	// searches for every character it decodes. A full one has about 300
+	// entries.
+	maxDifferences = 512
 	// rawTextCap is how much raw text is collected before stopping; the
 	// normalised text is cut to MaxTextLen afterwards.
 	rawTextCap = 2 * MaxTextLen
@@ -60,6 +65,12 @@ var errTextFull = errors.New("enough text")
 // read of the file's bytes fails once ctx is done, and the content
 // interpreter checks ctx between operators, so the goroutine soon stops
 // with an error nobody receives.
+//
+// Nor can the library be told how much to parse, so the file is checked
+// before it gets each part: the raw file (preflightPDF), each compressed
+// stream as the library first reads it (guardReaderAt), and each page's
+// content and each font's ToUnicode map before they are interpreted
+// (interp.affordable, loadFont). See pdfguard.go.
 func extractPDF(ctx context.Context, data []byte) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -93,7 +104,10 @@ func extractPDF(ctx context.Context, data []byte) (string, error) {
 // cannot be read. A PDF with pages but no text returns "".
 func readPDF(ctx context.Context, data []byte) (string, error) {
 	data = fixHeader(data)
-	src := &ctxReaderAt{ctx: ctx, r: bytes.NewReader(data)}
+	if err := preflightPDF(ctx, data); err != nil {
+		return "", err
+	}
+	src := newGuardReaderAt(ctx, data)
 	r, err := pdf.NewReader(src, int64(len(data)))
 	if err != nil {
 		if ctx.Err() != nil {
@@ -110,7 +124,7 @@ func readPDF(ctx context.Context, data []byte) (string, error) {
 		return "", errUnreadable
 	}
 	w := &textWriter{}
-	budget := int64(maxDocContent)
+	budget, tokens := int64(maxDocContent), int64(maxDocTokens)
 	read, failed := 0, 0
 	for i := 1; i <= pages; i++ {
 		if err := ctx.Err(); err != nil {
@@ -121,7 +135,7 @@ func readPDF(ctx context.Context, data []byte) (string, error) {
 			continue
 		}
 		w.pageBreak()
-		err := readPage(ctx, p, w, &budget)
+		err := readPage(ctx, p, w, &budget, &tokens)
 		switch {
 		case err == nil:
 			read++
@@ -150,23 +164,9 @@ func fixHeader(data []byte) []byte {
 	return data
 }
 
-// ctxReaderAt fails every read once ctx is done, so an abandoned parse
-// stops soon after the caller has given up on it.
-type ctxReaderAt struct {
-	ctx context.Context
-	r   io.ReaderAt
-}
-
-func (c *ctxReaderAt) ReadAt(p []byte, off int64) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.ReadAt(p, off)
-}
-
 // readPage writes one page's text to w. Panics from the library are
 // turned into errors; errTextFull and ctx errors pass through.
-func readPage(ctx context.Context, p pdf.Page, w *textWriter, docBudget *int64) (err error) {
+func readPage(ctx context.Context, p pdf.Page, w *textWriter, docBudget, docTokens *int64) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if s, ok := r.(errStopped); ok {
@@ -181,8 +181,10 @@ func readPage(ctx context.Context, p pdf.Page, w *textWriter, docBudget *int64) 
 		w:          w,
 		pageBudget: maxPageContent,
 		docBudget:  docBudget,
+		pageTokens: maxPageTokens,
+		docTokens:  docTokens,
 	}
-	in.run(p.V.Key("Contents"), newScope(p.Resources()), identity, 0)
+	in.run(p.V.Key("Contents"), newScope(ctx, p.Resources()), identity, 0)
 	return nil
 }
 
@@ -222,8 +224,10 @@ type gstate struct {
 type interp struct {
 	ctx        context.Context
 	w          *textWriter
-	pageBudget int64
-	docBudget  *int64
+	pageBudget int64  // content bytes left for the page
+	docBudget  *int64 // and for the document
+	pageTokens int64  // content tokens left for the page
+	docTokens  *int64 // and for the document
 	ops        int
 	formCalls  int
 }
@@ -394,16 +398,17 @@ func (in *interp) form(sc *scope, name string, ctm matrix, depth int) {
 	}
 	inner := sc
 	if res := xo.Key("Resources"); res.Kind() == pdf.Dict {
-		inner = newScope(res)
+		inner = newScope(in.ctx, res)
 	}
 	in.run(xo, inner, m.mul(ctm), depth+1)
 }
 
-// affordable measures the decompressed size of strm, a stream or an array
-// of streams, and charges it to the page and document budgets. It reports
-// false when the content is over budget and should be skipped. Measuring
-// first means the interpreter never runs on an oversized stream, which
-// could otherwise fill memory with operands.
+// affordable checks strm, a stream or an array of streams, before it is
+// interpreted, and charges its size and tokens to the page and document
+// budgets. It reports false when the content is over a budget or would
+// make the interpreter hold too much (see contentScan), and should be
+// skipped: the interpreter itself cannot be stopped from filling memory
+// with operands.
 func (in *interp) affordable(strm pdf.Value) bool {
 	var parts []pdf.Value
 	switch strm.Kind() {
@@ -419,33 +424,42 @@ func (in *interp) affordable(strm pdf.Value) bool {
 	default:
 		return false
 	}
-	limit := min(in.pageBudget, *in.docBudget)
-	var total int64
+	// Join the parts as pdf.Interpret does, so a run of operands split
+	// across them is counted whole.
+	readers := make([]io.Reader, 0, len(parts))
 	for _, part := range parts {
-		n, ok := streamSize(part, limit-total)
-		if !ok {
+		if part.Kind() != pdf.Stream {
 			return false
 		}
-		total += n
+		rc := part.Reader()
+		defer rc.Close()
+		readers = append(readers, rc)
 	}
-	in.pageBudget -= total
-	*in.docBudget -= total
+	var s contentScan
+	err := s.scan(in.ctx, io.MultiReader(readers...),
+		min(in.pageBudget, *in.docBudget), min(in.pageTokens, *in.docTokens))
+	if err != nil {
+		if ctxErr := in.ctx.Err(); ctxErr != nil {
+			panic(errStopped{ctxErr})
+		}
+		return false
+	}
+	in.pageBudget -= s.bytes
+	*in.docBudget -= s.bytes
+	in.pageTokens -= s.tokens
+	*in.docTokens -= s.tokens
 	return true
 }
 
-// streamSize returns the decompressed size of a stream, or ok false if it
-// is not a stream, cannot be decompressed, or is larger than limit.
-func streamSize(v pdf.Value, limit int64) (n int64, ok bool) {
-	if v.Kind() != pdf.Stream || limit < 0 {
-		return 0, false
+// cmapReadable reports whether v is a ToUnicode map the library may
+// interpret: a stream that passes scanCMap.
+func cmapReadable(ctx context.Context, v pdf.Value) bool {
+	if v.Kind() != pdf.Stream {
+		return false
 	}
 	rc := v.Reader()
 	defer rc.Close()
-	n, err := io.Copy(io.Discard, io.LimitReader(rc, limit+1))
-	if err != nil || n > limit {
-		return 0, false
-	}
-	return n, true
+	return scanCMap(ctx, rc) == nil
 }
 
 // popArgs pops an operator's operands, first operand first.
@@ -467,12 +481,13 @@ func argMatrix(args []pdf.Value) matrix {
 
 // scope is a resource dictionary with its fonts loaded on first use.
 type scope struct {
+	ctx   context.Context
 	res   pdf.Value
 	fonts map[string]*fontInfo
 }
 
-func newScope(res pdf.Value) *scope {
-	return &scope{res: res, fonts: map[string]*fontInfo{}}
+func newScope(ctx context.Context, res pdf.Value) *scope {
+	return &scope{ctx: ctx, res: res, fonts: map[string]*fontInfo{}}
 }
 
 // font returns the named font, or a stand-in that reads bytes as Latin-1
@@ -484,7 +499,7 @@ func (s *scope) font(name string) *fontInfo {
 	if len(s.fonts) >= maxFonts {
 		return nopFont
 	}
-	f := loadFont(s.res.Key("Font").Key(name))
+	f := loadFont(s.ctx, s.res.Key("Font").Key(name))
 	s.fonts[name] = f
 	return f
 }
@@ -507,7 +522,7 @@ const fallbackWidth = 500
 var nopFont = &fontInfo{defaultWidth: fallbackWidth}
 
 // loadFont reads a font dictionary. Any panic leaves the stand-in font.
-func loadFont(v pdf.Value) (f *fontInfo) {
+func loadFont(ctx context.Context, v pdf.Value) (f *fontInfo) {
 	defer func() {
 		if r := recover(); r != nil {
 			f = nopFont
@@ -527,10 +542,11 @@ func loadFont(v pdf.Value) (f *fontInfo) {
 			f.widths = append(f.widths, ws.Index(i).Float64())
 		}
 	}
-	if tu := v.Key("ToUnicode"); tu.Kind() != pdf.Null {
-		if _, ok := streamSize(tu, maxCMap); !ok {
-			return f // decode as Latin-1 rather than parse a huge map
-		}
+	if tu := v.Key("ToUnicode"); tu.Kind() != pdf.Null && !cmapReadable(ctx, tu) {
+		return f // decode as Latin-1 rather than parse a huge map
+	}
+	if v.Key("Encoding").Key("Differences").Len() > maxDifferences {
+		return f
 	}
 	font := pdf.Font{V: v}
 	f.enc = font.Encoder()

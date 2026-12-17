@@ -160,8 +160,11 @@ func visible(s string) string {
 // document cannot close its own data block and add instructions after it.
 // Full-width and small-form brackets and slashes, Unicode spaces and
 // invisible format characters count too, as do attributes, a self-closing
-// slash, accents ("résumé") and a suffix ("</resume2>").
-var tagLike = regexp.MustCompile(`(?i)[<\x{FF1C}\x{FE64}\x{2039}\x{3008}][\s\v\p{Z}\p{Cf}]*[/\x{FF0F}\x{2215}\x{2044}]?[\s\v\p{Z}\p{Cf}]*(?:r[eé]sum[eé]|cover[\s\v\p{Z}\p{Cf}_\-]*letter)[\p{L}\p{N}_]{0,20}(?:[\s\v\p{Z}\p{Cf}/\x{FF0F}][^<>\n\x{FF1C}\x{FF1E}]{0,80})?[>\x{FF1E}\x{FE65}\x{203A}\x{3009}]`)
+// slash, accents ("résumé") and a suffix ("</resume2>"). The closing
+// bracket is optional, and up to 80 characters of any kind, line breaks
+// included, may come before it: a model may read "</resume" followed by
+// a new line, or "</resume" and a ">" lines later, as the end of the data.
+var tagLike = regexp.MustCompile(`(?i)[<\x{FF1C}\x{FE64}\x{2039}\x{3008}][\s\v\p{Z}\p{Cf}]*[/\x{FF0F}\x{2215}\x{2044}]?[\s\v\p{Z}\p{Cf}]*(?:r[eé]sum[eé]|cover[\s\v\p{Z}\p{Cf}_\-]*letter)[\p{L}\p{N}_]{0,20}(?:(?:[\s\v\p{Z}\p{Cf}/\x{FF0F}][^<>\x{FF1C}\x{FF1E}]{0,80})?[>\x{FF1E}\x{FE65}\x{203A}\x{3009}])?`)
 
 func defuse(s string) string {
 	return tagLike.ReplaceAllStringFunc(s, func(m string) string {
