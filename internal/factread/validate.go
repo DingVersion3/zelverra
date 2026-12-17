@@ -27,6 +27,9 @@ const (
 	maxLinks    = 10
 	maxStack    = 30
 
+	// maxReplyBytes refuses a reply far over any real one before it is
+	// parsed: the request allows 8,192 tokens, about 32 KiB of JSON.
+	maxReplyBytes  = 256 << 10
 	minPhoneDigits = 7
 	maxPhoneDigits = 20 // a long international number with an extension
 )
@@ -45,6 +48,9 @@ const (
 //
 // Error messages never quote the reply or the documents.
 func Validate(raw json.RawMessage, docs []Doc) (Draft, error) {
+	if len(raw) > maxReplyBytes {
+		return Draft{}, errors.New("the reply is too long")
+	}
 	var top map[string]json.RawMessage
 	if err := decodeOne(stripFence(raw), &top); err != nil {
 		return Draft{}, fmt.Errorf("the reply is not a JSON object: %w", err)

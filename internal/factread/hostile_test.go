@@ -17,7 +17,7 @@ import (
 
 // errShape is every error Validate may return. Each names a key or a list
 // position and never quotes the reply or the documents.
-var errShape = regexp.MustCompile(`^(?:the reply is not a JSON object(?:: (?:invalid JSON(?: at byte \d+)?|a value has the wrong type|there is text after the JSON))?` +
+var errShape = regexp.MustCompile(`^(?:the reply is too long|the reply is not a JSON object(?:: (?:invalid JSON(?: at byte \d+)?|a value has the wrong type|there is text after the JSON))?` +
 	`|the [a-z0-9 ]+ (?:has no [a-z_]+|has keys the schema does not allow|is not a JSON object)` +
 	`|[a-z_]+ in the [a-z0-9 ]+ is not a string` +
 	`|[a-z0-9 ]+ is not a list(?: of strings)?)$`)
