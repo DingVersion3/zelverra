@@ -317,10 +317,15 @@ func TestOpenAITransportErrors(t *testing.T) {
 		}
 	})
 	t.Run("caller cancelled", func(t *testing.T) {
+		// The server never answers while the test runs. Waiting on its own
+		// request context was flaky: on a slow runner that context could end
+		// early, and the empty reply then beat the caller's cancel.
+		done := make(chan struct{})
 		srv, hc := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.Copy(io.Discard, r.Body) // the server notices a dropped connection only after the body is read
-			<-r.Context().Done()
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-done
 		}))
+		t.Cleanup(func() { close(done) }) // runs before the server closes
 		ctx, cancel := context.WithCancel(context.Background())
 		time.AfterFunc(50*time.Millisecond, cancel)
 		_, err := newTestOpenAI(t, srv.URL, "", hc).Complete(ctx, testRequest())
