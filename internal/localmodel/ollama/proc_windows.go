@@ -1,0 +1,95 @@
+//go:build windows
+
+package ollama
+
+import (
+	"fmt"
+	"os/exec"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// sysProcAttr starts the program without a console window.
+func sysProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+}
+
+// platformProc holds the Job Object the program runs in. The job kills
+// everything in it when its last handle closes, so the program and its
+// runners die with Zelverra however Zelverra ends.
+type platformProc struct{ j *job }
+
+type job struct {
+	mu     sync.Mutex
+	h      windows.Handle
+	closed bool
+}
+
+func afterStart(cmd *exec.Cmd) (platformProc, error) {
+	h, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return platformProc{}, fmt.Errorf("create job object: %w", err)
+	}
+	j := &job{h: h}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(h, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		j.close()
+		return platformProc{}, fmt.Errorf("set up job object: %w", err)
+	}
+	ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		j.close()
+		return platformProc{}, fmt.Errorf("open ollama process: %w", err)
+	}
+	defer windows.CloseHandle(ph)
+	if err := windows.AssignProcessToJobObject(h, ph); err != nil {
+		j.close()
+		return platformProc{}, fmt.Errorf("add ollama to job object: %w", err)
+	}
+	return platformProc{j: j}, nil
+}
+
+// terminate ends the job at once: a program with no console cannot be
+// sent Ctrl+Break, and Ollama keeps nothing that a hard stop loses.
+func (p platformProc) terminate(cmd *exec.Cmd) { p.kill(cmd) }
+
+func (p platformProc) kill(cmd *exec.Cmd) {
+	if p.j != nil {
+		p.j.mu.Lock()
+		if !p.j.closed {
+			_ = windows.TerminateJobObject(p.j.h, 1)
+		}
+		p.j.mu.Unlock()
+	}
+	_ = cmd.Process.Kill()
+}
+
+func (p platformProc) close() {
+	if p.j != nil {
+		p.j.close()
+	}
+}
+
+func (j *job) close() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.closed {
+		_ = windows.CloseHandle(j.h)
+		j.closed = true
+	}
+}
+
+// killStale stops a copy left over from an earlier run.
+func killStale(pid int) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	_ = windows.TerminateProcess(h, 1)
+}
