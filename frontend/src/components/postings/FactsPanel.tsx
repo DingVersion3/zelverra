@@ -7,6 +7,7 @@ import {
   FactField,
   type Ambiguity,
   type PostingFacts,
+  ReviewAnswer,
   SeniorityLevel,
   type SkillCompare,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
@@ -51,9 +52,29 @@ function splitAmbiguities(ambiguities: Ambiguity[] | null): {
   return { byField, other };
 }
 
+function AnswerLabel({ answer }: { answer: ReviewAnswer }) {
+  switch (answer) {
+    case ReviewAnswer.AnswerFine:
+      return <Badge variant="success">Fine with you</Badge>;
+    case ReviewAnswer.AnswerRulesOut:
+      return <Badge variant="destructive">Rules it out</Badge>;
+    case ReviewAnswer.AnswerSkip:
+      return <Badge variant="muted">Skipped</Badge>;
+    default:
+      return (
+        <Link
+          to="/review"
+          className="text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          Answer in the review queue
+        </Link>
+      );
+  }
+}
+
 /**
- * The exact quoted phrase and plain-words question for one ambiguity. These
- * are read-only for now; they become review-queue questions in phase 5.
+ * The exact quoted phrase and plain-words question for one ambiguity, with the
+ * user's review-queue answer once there is one.
  */
 function AmbiguityNotes({ items }: { items: Ambiguity[] }) {
   if (items.length === 0) return null;
@@ -68,6 +89,9 @@ function AmbiguityNotes({ items }: { items: Ambiguity[] }) {
             &ldquo;{ambiguity.phrase}&rdquo;
           </p>
           <p className="text-sm text-muted-foreground">{ambiguity.question}</p>
+          <div className="mt-1.5">
+            <AnswerLabel answer={ambiguity.answer} />
+          </div>
         </li>
       ))}
     </ul>
