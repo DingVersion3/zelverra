@@ -372,3 +372,48 @@ func apiError(resp *http.Response) error {
 	}
 	return fmt.Errorf("ollama answered %s", resp.Status)
 }
+
+// WarmKeepAlive is how long Warm asks Ollama to keep the model loaded.
+const WarmKeepAlive = keepAlive
+
+// Warm asks the Ollama at addr to load model into memory, so the first
+// real request does not wait for it (loading can take a minute on a
+// processor). It sends a generate request with an empty prompt, which
+// loads the model and answers without generating anything.
+func Warm(ctx context.Context, addr, model string) error {
+	if err := checkModel(model); err != nil {
+		return err
+	}
+	base, err := baseURL(addr)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "prompt": "", "stream": false, "keep_alive": WarmKeepAlive})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/generate", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("warm up %s: %w", model, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	// Loading can outlast apiClient's header timeout: no client timeout,
+	// ctx bounds it.
+	resp, err := warmClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("warm up %s: %w", model, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("warm up %s: %w", model, apiError(resp))
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxJSONBody))
+	return nil
+}
+
+// warmClient is apiClient without the header timeout.
+var warmClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:           nil,
+		DialContext:     (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		IdleConnTimeout: 30 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}

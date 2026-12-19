@@ -93,6 +93,9 @@ type Slot struct {
 	// LastError is the slot's latest failure in plain words; empty once it
 	// works again.
 	LastError string `json:"lastError"`
+	// Managed: the local model fills this slot. The Local model screen
+	// adds, moves and removes it; UpdateSlot and RemoveSlot refuse it.
+	Managed bool `json:"managed"`
 }
 
 // SlotCheck is a slot's result on the check set.
@@ -305,6 +308,9 @@ func (s *RouterService) UpdateSlot(ctx context.Context, id int64, in SlotInput) 
 	if err != nil {
 		return Slot{}, err
 	}
+	if old.Managed != 0 {
+		return Slot{}, ErrManagedSlot
+	}
 	hasKey, err := s.hasKey(ctx, id)
 	if err != nil {
 		return Slot{}, err
@@ -362,9 +368,19 @@ func (s *RouterService) deleteKey(ctx context.Context, id int64) error {
 func (s *RouterService) RemoveSlot(ctx context.Context, id int64) error {
 	s.writes.RLock()
 	defer s.writes.RUnlock()
-	if _, err := s.row(ctx, id); err != nil {
+	r, err := s.row(ctx, id)
+	if err != nil {
 		return err
 	}
+	if r.Managed != 0 {
+		return ErrManagedSlot
+	}
+	return s.removeSlotLocked(ctx, id)
+}
+
+// removeSlotLocked removes a slot, its saved key and its check-set run.
+// s.writes must be held for reading.
+func (s *RouterService) removeSlotLocked(ctx context.Context, id int64) error {
 	s.mu.Lock()
 	s.dropRun(id, nil)
 	s.mu.Unlock()
@@ -604,7 +620,7 @@ func (s *RouterService) view(ctx context.Context, r store.ProviderSlot, now time
 	sl := Slot{
 		ID: r.ID, Rank: int(r.Rank), Adapter: SlotAdapter(r.Adapter), BaseURL: r.BaseUrl, Model: r.Model,
 		Local: ai.IsLocal(ai.Adapter(r.Adapter), r.BaseUrl), HasKey: hasKey, LastError: r.LastError,
-		Check: SlotCheck{State: CheckState(r.CheckState)},
+		Check: SlotCheck{State: CheckState(r.CheckState)}, Managed: r.Managed != 0,
 	}
 	if sl.Check.State == CheckRunning && !s.running(r.ID) {
 		// Left over from a run the app quit during.
@@ -662,4 +678,113 @@ func checkSlotInput(in SlotInput, needKey bool) (Slot, error) {
 		return Slot{}, fmt.Errorf("unknown adapter %q", in.Adapter)
 	}
 	return sl, nil
+}
+
+// ErrManagedSlot is returned when UpdateSlot or RemoveSlot is asked to
+// change the local model's slot.
+var ErrManagedSlot = errors.New("This slot belongs to the local model. Turn it off on the Local model screen.")
+
+// putManagedSlot points the local model's slot at baseURL and model,
+// creating it first in the list when there is none, and returns its id.
+// A new slot, or a new model, starts a check-set run; a new address
+// alone (the private Ollama's port changes from run to run) keeps the
+// check result, and also a run that a quit cut short starts again.
+func (s *RouterService) putManagedSlot(ctx context.Context, baseURL, model string) (int64, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
+	sl, err := checkSlotInput(SlotInput{Adapter: SlotAdapterOpenAI, BaseURL: baseURL, Model: model}, false)
+	if err != nil {
+		return 0, fmt.Errorf("local model slot: %w", err)
+	}
+	rows, err := s.q.ListManagedSlots(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("find the local model slot: %w", err)
+	}
+	if len(rows) == 0 {
+		return s.createManagedSlot(ctx, sl.BaseURL, sl.Model)
+	}
+	r := rows[0]
+	switch {
+	case r.Model != sl.Model:
+		if err := s.q.UpdateSlotSettings(ctx, store.UpdateSlotSettingsParams{
+			Adapter: string(SlotAdapterOpenAI), BaseUrl: sl.BaseURL, Model: sl.Model, ID: r.ID,
+		}); err != nil {
+			return 0, fmt.Errorf("save the local model slot: %w", err)
+		}
+		if err := s.router.ResetSlot(ctx, r.ID); err != nil {
+			return 0, err
+		}
+		_, err := s.startCheck(ctx, r.ID, true)
+		return r.ID, err
+	case r.BaseUrl != sl.BaseURL:
+		if err := s.q.SetSlotBaseURL(ctx, store.SetSlotBaseURLParams{BaseUrl: sl.BaseURL, ID: r.ID}); err != nil {
+			return 0, fmt.Errorf("save the local model's address: %w", err)
+		}
+		// Cooldowns and errors were for the old address.
+		if err := s.router.ResetSlot(ctx, r.ID); err != nil {
+			return 0, err
+		}
+	}
+	if r.CheckState != ai.CheckPassed && r.CheckState != ai.CheckFailed {
+		if _, err := s.startCheck(ctx, r.ID, false); err != nil {
+			return 0, err
+		}
+	} else {
+		s.slotChanged(r.ID)
+	}
+	return r.ID, nil
+}
+
+// createManagedSlot adds the local model's slot at the top of the list
+// and starts its check-set run. s.writes must be held for reading.
+func (s *RouterService) createManagedSlot(ctx context.Context, baseURL, model string) (int64, error) {
+	var id int64
+	err := s.inTx(ctx, func(q *store.Queries) error {
+		row, err := q.CreateManagedSlot(ctx, store.CreateManagedSlotParams{BaseUrl: baseURL, Model: model, CreatedAt: dbtime.Format(nowFunc())})
+		if err != nil {
+			return fmt.Errorf("save the local model slot: %w", err)
+		}
+		id = row.ID
+		rows, err := q.ListSlots(ctx)
+		if err != nil {
+			return fmt.Errorf("list AI slots: %w", err)
+		}
+		ids := []int64{id}
+		for _, r := range rows {
+			if r.ID != id {
+				ids = append(ids, r.ID)
+			}
+		}
+		return setRanks(ctx, q, ids)
+	})
+	if err != nil {
+		return 0, err
+	}
+	// Slot ids can be reused: no key or trouble left from an old slot.
+	if err := s.router.ResetSlot(ctx, id); err != nil {
+		return 0, err
+	}
+	if err := s.deleteKey(ctx, id); err != nil {
+		return 0, err
+	}
+	if _, err := s.startCheck(ctx, id, true); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// removeManagedSlot removes the local model's slot, if there is one.
+func (s *RouterService) removeManagedSlot(ctx context.Context) error {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
+	rows, err := s.q.ListManagedSlots(ctx)
+	if err != nil {
+		return fmt.Errorf("find the local model slot: %w", err)
+	}
+	for _, r := range rows {
+		if err := s.removeSlotLocked(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

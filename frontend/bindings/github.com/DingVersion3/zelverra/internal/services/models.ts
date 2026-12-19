@@ -1761,6 +1761,12 @@ export interface Slot {
      * works again.
      */
     "lastError": string;
+
+    /**
+     * Managed: the local model fills this slot. The Local model screen
+     * adds, moves and removes it; UpdateSlot and RemoveSlot refuse it.
+     */
+    "managed": boolean;
 }
 
 /**

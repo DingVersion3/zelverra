@@ -274,3 +274,52 @@ func TestFindExisting(t *testing.T) {
 		t.Fatalf("probeAddrs = %v", got)
 	}
 }
+
+// TestWarm: Warm sends an empty generate request that keeps the model
+// loaded, reports Ollama's errors, and stops when ctx ends.
+func TestWarm(t *testing.T) {
+	var got map[string]any
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/generate" {
+			http.NotFound(w, r)
+			return
+		}
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req["model"] {
+		case "made-up:1b":
+			got = req
+			fmt.Fprint(w, `{"model":"made-up:1b","response":"","done":true}`)
+		case "slow:1b":
+			select {
+			case <-block:
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"error":"model not found"}`)
+		}
+	}))
+	defer srv.Close()
+	defer close(block)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	if err := Warm(t.Context(), addr, "made-up:1b"); err != nil {
+		t.Fatal(err)
+	}
+	if got["prompt"] != "" || got["stream"] != false || got["keep_alive"] != WarmKeepAlive {
+		t.Errorf("request = %v", got)
+	}
+	if err := Warm(t.Context(), addr, "missing:1b"); err == nil || !strings.Contains(err.Error(), "model not found") {
+		t.Errorf("missing model: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := Warm(ctx, addr, "slow:1b"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("cancelled warm-up: %v", err)
+	}
+	if err := Warm(t.Context(), "10.0.0.1:11434", "made-up:1b"); !errors.Is(err, ErrNotLocal) {
+		t.Errorf("remote address: %v", err)
+	}
+}

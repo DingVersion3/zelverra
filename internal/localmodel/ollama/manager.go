@@ -24,6 +24,12 @@ var (
 	ErrRunning = errors.New("zelverra's private ollama is running")
 )
 
+// DefaultContextLength is the context window, in tokens, the private copy
+// loads models with unless SetContextLength changes it. Ollama's own
+// default (4096) is too small for Zelverra's extraction prompts; 8192 is
+// what the evals run with, and stays light for a model on the processor.
+const DefaultContextLength = 8192
+
 const (
 	folderName = "ollama"
 	markerName = "zelverra-install.json"
@@ -72,6 +78,8 @@ type Manager struct {
 	startMu sync.Mutex // held by Start
 
 	mu          sync.Mutex // guards the fields below
+	preferPort  int        // the port Start tries first; 0 for none
+	contextLen  int        // OLLAMA_CONTEXT_LENGTH; 0 leaves Ollama's default
 	changing    bool       // Install or Remove is changing the folder
 	proc        *process   // the running copy
 	starting    *process   // the copy Start is waiting on
@@ -111,6 +119,7 @@ func New(dataDir string) (*Manager, error) {
 		dl:           newDownloader(releaseHosts, nil),
 		startTimeout: 30 * time.Second,
 		stopGrace:    2 * time.Second,
+		contextLen:   DefaultContextLength,
 	}, nil
 }
 
