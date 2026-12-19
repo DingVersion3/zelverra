@@ -276,8 +276,14 @@ func TestReviewLeavesTrackedPostings(t *testing.T) {
 func TestReviewConcurrentAnswers(t *testing.T) {
 	e := newReviewEnv(t)
 	ctx := context.Background()
+	// One question per posting: a rules_out answer hides its posting, which
+	// rightly drops any other question that posting alone was asking.
 	id := e.post(t, onsite("t:1", "Acme Robotics", "Backend Engineer"))
-	e.read(t, id, extract.Facts{Ambiguities: []extract.Ambiguity{amb("salary", "competitive pay"), amb("work_modes", "flexible location"), amb("other", "fast-paced")}})
+	e.read(t, id, extract.Facts{Ambiguities: []extract.Ambiguity{amb("salary", "competitive pay")}})
+	ruled := e.post(t, onsite("t:2", "Globex", "Platform Engineer"))
+	e.read(t, ruled, extract.Facts{Ambiguities: []extract.Ambiguity{amb("work_modes", "flexible location")}})
+	skipped := e.post(t, onsite("t:3", "Initech", "Go Developer"))
+	e.read(t, skipped, extract.Facts{Ambiguities: []extract.Ambiguity{amb("other", "fast-paced")}})
 	qs := e.questions(t)
 	if len(qs) != 3 {
 		t.Fatalf("questions = %+v", qs)
@@ -285,9 +291,9 @@ func TestReviewConcurrentAnswers(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	ok := map[string]int{}
-	answers := []ReviewAnswer{AnswerFine, AnswerRulesOut, AnswerSkip}
+	answerOf := map[FactField]ReviewAnswer{FactSalary: AnswerFine, FactWorkModes: AnswerRulesOut, FactOther: AnswerSkip}
 	for i := 0; i < 4; i++ { // four clicks on each question
-		for j, q := range qs {
+		for _, q := range qs {
 			wg.Add(1)
 			go func(key string, a ReviewAnswer) {
 				defer wg.Done()
@@ -298,7 +304,7 @@ func TestReviewConcurrentAnswers(t *testing.T) {
 				} else if err != errNotWaiting {
 					t.Error(err)
 				}
-			}(q.Key, answers[j])
+			}(q.Key, answerOf[q.Field])
 		}
 	}
 	wg.Wait()
@@ -313,8 +319,10 @@ func TestReviewConcurrentAnswers(t *testing.T) {
 	if qs := e.questions(t); len(qs) != 0 {
 		t.Errorf("questions left = %+v", qs)
 	}
-	if s := e.summaryOf(t, id); s.Status != StatusFilteredOut {
-		t.Errorf("posting = %s", s.Status)
+	for pid, want := range map[int64]PostingStatus{id: StatusFound, ruled: StatusFilteredOut, skipped: StatusFound} {
+		if s := e.summaryOf(t, pid); s.Status != want {
+			t.Errorf("posting %d = %s, want %s", pid, s.Status, want)
+		}
 	}
 }
 
