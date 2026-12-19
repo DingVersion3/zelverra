@@ -318,7 +318,7 @@ func (s *LocalModelService) fakeInstall(ctx context.Context, needOllama bool) {
 			return
 		}
 		s.set(func(v *LocalModelView) {
-			v.Ollama = OllamaInfo{Source: OllamaSourcePrivate, Version: "0.13.0", Running: true}
+			v.Ollama = OllamaInfo{Source: OllamaSourcePrivate, Version: "0.40.24", Running: true}
 			v.State = LocalModelDownloadingModel
 			v.Progress = LocalProgress{TotalBytes: v.Model.SizeBytes}
 		})

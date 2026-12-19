@@ -160,7 +160,7 @@ func TestLocalModelInstallToReady(t *testing.T) {
 func TestLocalModelExistingOllamaSkipsApproval(t *testing.T) {
 	s, _ := newLocalStub(t)
 	s.mu.Lock()
-	s.view.Ollama = OllamaInfo{Source: OllamaSourceExisting, Version: "0.13.0", Running: true}
+	s.view.Ollama = OllamaInfo{Source: OllamaSourceExisting, Version: "0.40.24", Running: true}
 	s.mu.Unlock()
 	v, err := s.TurnOn(context.Background(), false)
 	if err != nil || v.State != LocalModelDownloadingModel || v.Progress.TotalBytes != v.Model.SizeBytes {
