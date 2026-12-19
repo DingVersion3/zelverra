@@ -35,7 +35,6 @@ import { ErrorState } from "@/components/ErrorState";
 import { ExternalLink } from "@/components/ExternalLink";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/PageHeader";
-import { StatusChip } from "@/components/StatusChip";
 import {
   TrackedJobSheet,
   type TrackedJobSheetState,
@@ -537,36 +536,30 @@ export function TrackerPage() {
                             className={`${CELL_X} whitespace-normal`}
                             onClick={(event) => event.stopPropagation()}
                           >
-                            <div className="flex flex-col items-start gap-1.5">
-                              <StatusChip status={job.status} />
-                              <Select
-                                value={job.status}
-                                onValueChange={(value) =>
-                                  void changeStatus(
-                                    job,
-                                    value as PostingStatus,
-                                  )
-                                }
-                                disabled={isBusy}
+                            <Select
+                              value={job.status}
+                              onValueChange={(value) =>
+                                void changeStatus(job, value as PostingStatus)
+                              }
+                              disabled={isBusy}
+                            >
+                              <SelectTrigger
+                                className="h-8 w-full min-w-0 text-xs"
+                                aria-label={`Status for ${job.title} at ${job.company}`}
                               >
-                                <SelectTrigger
-                                  className="h-8 w-full min-w-0 text-xs"
-                                  aria-label={`Change status for ${job.title}`}
-                                >
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {counts.map((entry) => (
-                                    <SelectItem
-                                      key={entry.status}
-                                      value={entry.status}
-                                    >
-                                      {statusLabel(entry.status)}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {counts.map((entry) => (
+                                  <SelectItem
+                                    key={entry.status}
+                                    value={entry.status}
+                                  >
+                                    {statusLabel(entry.status)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </TableCell>
                           <TableCell
                             className={`${CELL_X} whitespace-normal text-muted-foreground tabular-nums`}
