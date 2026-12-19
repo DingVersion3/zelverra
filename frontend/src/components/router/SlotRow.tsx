@@ -1,8 +1,10 @@
 import type { DragEvent } from "react";
+import { Link } from "react-router";
 import {
   ArrowDown,
   ArrowUp,
   GripVertical,
+  HardDrive,
   Loader2,
   Pencil,
   RotateCcw,
@@ -131,6 +133,7 @@ export function SlotRow({
             <span className="truncate text-sm font-medium text-foreground">
               {slot.model}
             </span>
+            {slot.managed ? <Badge variant="secondary">Local model</Badge> : null}
             <Badge variant="outline">{adapterLabel(slot.adapter)}</Badge>
             <Badge variant="muted">{slot.local ? "Local" : "Cloud"}</Badge>
             {isActive ? <Badge>In use</Badge> : null}
@@ -192,22 +195,38 @@ export function SlotRow({
             )}
             Check again
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onEdit}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <Pencil aria-hidden="true" />
-            Edit
-          </Button>
-          <ConfirmDialog
-            triggerLabel="Remove"
-            title={`Remove ${slot.model}?`}
-            description={`${slot.model} will be removed and its saved key forgotten.`}
-            confirmLabel="Remove provider"
-            onConfirm={onRemove}
-          />
+          {slot.managed ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              asChild
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <Link to="/settings/local-model">
+                <HardDrive aria-hidden="true" />
+                Manage on Local model screen
+              </Link>
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onEdit}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Pencil aria-hidden="true" />
+                Edit
+              </Button>
+              <ConfirmDialog
+                triggerLabel="Remove"
+                title={`Remove ${slot.model}?`}
+                description={`${slot.model} will be removed and its saved key forgotten.`}
+                confirmLabel="Remove provider"
+                onConfirm={onRemove}
+              />
+            </>
+          )}
         </div>
       </div>
     </li>
