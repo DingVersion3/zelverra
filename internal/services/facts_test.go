@@ -85,7 +85,7 @@ func TestFactsDone(t *testing.T) {
 		State: ExtractionDone, Seniority: "", YearsRequired: &two, YearsText: "2 years", Stack: []string{"Excel", "Filing"},
 		WorkModes: []WorkMode{WorkModeOnsite}, Locations: []string{"Springfield, IL"},
 		Salary:      &SalaryFacts{Min: &lo, Max: &hi, Currency: "USD", Period: SalaryHour, Text: "$24–$31.50 an hour"},
-		Ambiguities: []Ambiguity{{Field: FactOther, Phrase: "File things", Question: "Which things?"}},
+		Ambiguities: []Ambiguity{{Field: FactOther, Phrase: "File things", Question: "Is this fine for you?"}}, // the app writes the question, not the model
 		Model:       "tiny-model", ExtractedAt: f.ExtractedAt,
 	}
 	if !reflect.DeepEqual(f, want) || f.ExtractedAt == "" {

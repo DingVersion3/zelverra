@@ -5,25 +5,31 @@ import * as CompanyService from "./companyservice.js";
 import * as ConsentService from "./consentservice.js";
 import * as CopyPanelService from "./copypanelservice.js";
 import * as FactBankService from "./factbankservice.js";
+import * as HomeService from "./homeservice.js";
 import * as ImportService from "./importservice.js";
 import * as PostingService from "./postingservice.js";
+import * as ReviewService from "./reviewservice.js";
 import * as RouterService from "./routerservice.js";
 import * as RulesService from "./rulesservice.js";
 import * as SettingsService from "./settingsservice.js";
 import * as SourceService from "./sourceservice.js";
 import * as SystemService from "./systemservice.js";
+import * as TrackerService from "./trackerservice.js";
 export {
     CompanyService,
     ConsentService,
     CopyPanelService,
     FactBankService,
+    HomeService,
     ImportService,
     PostingService,
+    ReviewService,
     RouterService,
     RulesService,
     SettingsService,
     SourceService,
-    SystemService
+    SystemService,
+    TrackerService
 };
 
 export {
@@ -36,9 +42,11 @@ export {
     FileFormat,
     FileKind,
     FilterSettings,
+    HomeSlotState,
     PostingSort,
     PostingStatus,
     ReadingState,
+    ReviewAnswer,
     RuleKind,
     SalaryPeriod,
     SeniorityLevel,
@@ -48,12 +56,14 @@ export {
     SourceKind,
     SourceLayer,
     Theme,
+    TrackerSort,
     VersionKind,
     WorkMode
 } from "./models.js";
 
 export type {
     Ambiguity,
+    AnswerResult,
     CloudConsent,
     CompaniesView,
     Company,
@@ -71,6 +81,8 @@ export type {
     FactBank,
     FactsReadyEvent,
     FilterSummary,
+    HomeSlot,
+    HomeView,
     ImportReadingEvent,
     ImportStatus,
     ImportedFile,
@@ -80,17 +92,22 @@ export type {
     PostingLinkInput,
     PostingPage,
     PostingQuery,
+    PostingSnapshot,
     PostingSummary,
     PostingVersion,
     Project,
+    ReviewPosting,
+    ReviewQuestion,
     RouterView,
     Rule,
     RuleInput,
     RuleSettings,
     RulesView,
     SalaryFacts,
+    SavedAnswer,
     Seniority,
     Skill,
+    SkillCompare,
     Slot,
     SlotChangedEvent,
     SlotCheck,
@@ -100,5 +117,11 @@ export type {
     SourceFailure,
     SourceField,
     SourceHealthEvent,
-    SourceType
+    SourceType,
+    StatusChange,
+    TrackedJob,
+    TrackedJobDetail,
+    TrackerCount,
+    TrackerQuery,
+    TrackerView
 } from "./models.js";

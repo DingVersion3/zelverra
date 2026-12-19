@@ -93,3 +93,51 @@ func (s *SettingsService) SetPostingsPageSize(ctx context.Context, size int) err
 	}
 	return nil
 }
+
+const noResponseKey = "tracking.no_response_days"
+
+// DefaultNoResponseDays is the no-response window until the user picks.
+const DefaultNoResponseDays = 21
+
+// MinNoResponseDays and MaxNoResponseDays bound the no-response window.
+const (
+	MinNoResponseDays = 14
+	MaxNoResponseDays = 30
+)
+
+// GetNoResponseDays returns how many days an applied job waits with
+// nothing logged before the tracker suggests no response: 14 to 30, and 21
+// until the user picks.
+func (s *SettingsService) GetNoResponseDays(ctx context.Context) (int, error) {
+	v, err := s.q.GetSetting(ctx, noResponseKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DefaultNoResponseDays, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read no-response window: %w", err)
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < MinNoResponseDays || n > MaxNoResponseDays {
+		return DefaultNoResponseDays, nil
+	}
+	return n, nil
+}
+
+// SetNoResponseDays saves the no-response window: 14 to 30 days.
+func (s *SettingsService) SetNoResponseDays(ctx context.Context, days int) error {
+	if days < MinNoResponseDays || days > MaxNoResponseDays {
+		return fmt.Errorf("the no-response window must be %d to %d days, not %d", MinNoResponseDays, MaxNoResponseDays, days)
+	}
+	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: noResponseKey, Value: strconv.Itoa(days)}); err != nil {
+		return fmt.Errorf("save no-response window: %w", err)
+	}
+	return nil
+}
+
+// RemoveAllData deletes everything Zelverra stored: every posting, rule,
+// source, AI slot, setting and personal file, and every key and secret in
+// the system's credential store. The app is then as on first run; reload
+// to the start screen when it returns.
+//
+// Contract stub: it deletes nothing yet.
+func (s *SettingsService) RemoveAllData(ctx context.Context) error { return nil }

@@ -136,8 +136,8 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Review queue
 
-- **Shows:** one question per ambiguity, quoting the exact phrase from the posting (for example "backend-leaning generalist") with a link to the posting.
-- **Actions:** answer the question. The answer is saved as a rule, and the screen shows the rule it created so the user knows it will not be asked again.
+- **Shows:** one question per ambiguity, quoting the exact phrase from the posting (for example "backend-leaning generalist") with a link to the posting. The backend writes each question from the fact and the phrase (for example "Is this work mode fine for you?"); the screen never shows a question the AI wrote.
+- **Actions:** answer with one of three buttons: Fine with me, Rules it out, or Skip. Fine with me and Rules it out are saved as a rule, and the screen shows the rule it created so the user knows it will not be asked again.
 - **States:** an empty queue says no questions are waiting.
 
 ### Tracker
