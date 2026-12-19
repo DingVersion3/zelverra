@@ -26,6 +26,14 @@ Zelverra is a local-only desktop app that finds jobs matching the user's rules, 
 4. Pull request descriptions list what was built and any open questions. Frontend pull requests attach light and dark screenshots.
 5. A contract change goes in the pull request description and the affected issue is updated.
 
+## Issues get fixed, not left open
+
+Ding has asked for this more than once. It is not optional.
+
+- **If you find a problem, fix it.** A bug, a review finding, a failing check or anything else you notice gets fixed in the phase where it was found. Do not file an issue and leave it there, and do not leave it as a note for later. The only exception is something Ding has explicitly agreed to move to a later phase.
+- **An issue is closed the moment its work merges.** Closing keywords (`closes #N`) only work for pull requests into `main`, so they do nothing in a pull request into `phase-<n>`. Whoever merges a task pull request closes its issues right then, with `gh issue close <N> --comment "Done in #<PR>."`.
+- **A phase is not finished while it has open issues.** Before the phase pull request is opened, `gh issue list --state open --label phase-<n>` must be empty, and so must any other issue opened during the phase. Fix or close every one first.
+
 ## Commands
 
 ```bash
