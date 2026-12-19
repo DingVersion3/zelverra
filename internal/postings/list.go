@@ -180,6 +180,45 @@ func (s *Store) Get(ctx context.Context, id int64) (Row, error) {
 	return r, r.decode()
 }
 
+// GetMany returns the postings with these ids, as Get would, in the order
+// of ids, in two reads however many there are. An id with no posting is
+// left out.
+func (s *Store) GetMany(ctx context.Context, ids []int64) ([]Row, error) {
+	if len(ids) == 0 {
+		return []Row{}, nil
+	}
+	ps, err := s.q.ListPostingsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read postings: %w", err)
+	}
+	phrases, err := s.q.ListCurrentEvergreenPhrasesFor(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read evergreen phrases of postings: %w", err)
+	}
+	byID := make(map[int64]*Row, len(ps))
+	for _, p := range ps {
+		byID[p.Posting.ID] = &Row{Posting: p.Posting, SourceName: p.SourceName, EvergreenPhrases: []string{}}
+	}
+	for _, ph := range phrases {
+		if r := byID[ph.PostingID]; r != nil {
+			r.EvergreenPhrases = append(r.EvergreenPhrases, ph.Phrase)
+		}
+	}
+	out := make([]Row, 0, len(ps))
+	for _, id := range ids {
+		r := byID[id]
+		if r == nil {
+			continue
+		}
+		r.Evergreen = len(r.EvergreenPhrases) > 0
+		if err := r.decode(); err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, nil
+}
+
 // Versions returns a posting's history, newest first.
 func (s *Store) Versions(ctx context.Context, id int64) ([]store.PostingVersion, error) {
 	v, err := s.q.ListPostingVersions(ctx, id)

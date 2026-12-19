@@ -4,6 +4,19 @@ SELECT * FROM postings WHERE external_key = ?;
 -- name: GetPosting :one
 SELECT * FROM postings WHERE id = ?;
 
+-- name: ListPostingsByIDs :many
+-- Several postings with their source names, in no set order.
+SELECT sqlc.embed(p), coalesce(s.name, '') AS source_name
+FROM postings p LEFT JOIN sources s ON s.id = p.source_id
+WHERE p.id IN (sqlc.slice(ids));
+
+-- name: ListCurrentEvergreenPhrasesFor :many
+-- The evergreen phrases found in several postings' current texts.
+SELECT e.posting_id, e.phrase
+FROM evergreen_signals e JOIN postings p ON p.id = e.posting_id
+WHERE e.posting_id IN (sqlc.slice(ids)) AND e.content_hash = p.content_hash
+ORDER BY e.posting_id, e.id;
+
 -- name: FindPostingByHash :one
 -- The oldest stored posting with this content, to mark cross-source duplicates.
 SELECT * FROM postings

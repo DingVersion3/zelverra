@@ -17,7 +17,8 @@ import * as $models from "./models.js";
 
 /**
  * GetGhostLists returns the flagged postings, highest score first, and the
- * evergreen postings that are not flagged, newest first. Both hold what the
+ * evergreen postings that are not flagged, newest first, at most
+ * GhostListMax (500) of each, with how many there are in all. Both hold what the
  * postings list would show without ghost scoring (open postings the rules
  * let through) and every tracked job.
  */

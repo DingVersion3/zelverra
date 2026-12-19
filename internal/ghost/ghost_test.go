@@ -106,7 +106,7 @@ func seen(p Posting, first, last time.Time, closed bool) Posting {
 func TestScore(t *testing.T) {
 	sp := "Springfield, IL"
 	t.Run("age alone never flags", func(t *testing.T) {
-		got := Score([]Posting{seen(role(1, sp), daysAgo(400), now, false)}, now, 60, time.UTC)
+		got := score([]Posting{seen(role(1, sp), daysAgo(400), now, false)}, now, 60, time.UTC)
 		if !slices.Equal(kinds(got[1]), []Kind{KindAge}) || Total(got[1]) >= FlagScore {
 			t.Errorf("signals = %+v", got[1])
 		}
@@ -117,11 +117,11 @@ func TestScore(t *testing.T) {
 	t.Run("age counts from the posted date", func(t *testing.T) {
 		p := seen(role(1, sp), daysAgo(5), now, false)
 		p.Opened = daysAgo(61)
-		if got := Score([]Posting{p}, now, 60, time.UTC); !slices.Equal(kinds(got[1]), []Kind{KindAge}) {
+		if got := score([]Posting{p}, now, 60, time.UTC); !slices.Equal(kinds(got[1]), []Kind{KindAge}) {
 			t.Errorf("signals = %+v", got[1])
 		}
 		p.Opened = daysAgo(60)
-		if got := Score([]Posting{p}, now, 60, time.UTC); len(got[1]) != 0 {
+		if got := score([]Posting{p}, now, 60, time.UTC); len(got[1]) != 0 {
 			t.Errorf("60 days is not past a 60-day threshold: %+v", got[1])
 		}
 	})
@@ -132,7 +132,7 @@ func TestScore(t *testing.T) {
 			seen(role(3, sp), daysAgo(120), daysAgo(90), true),
 			seen(role(4, sp), daysAgo(10), now, false),
 		}
-		got := Score(ps, now, 60, time.UTC)
+		got := score(ps, now, 60, time.UTC)
 		if len(got[1]) != 0 {
 			t.Errorf("the first posting has signals: %+v", got[1])
 		}
@@ -149,7 +149,7 @@ func TestScore(t *testing.T) {
 	})
 	t.Run("closed the moment the copy appeared", func(t *testing.T) {
 		ps := []Posting{seen(role(1, sp), daysAgo(30), daysAgo(10), true), seen(role(2, sp), daysAgo(10), now, false)}
-		if got := Score(ps, now, 60, time.UTC); !slices.Equal(kinds(got[2]), []Kind{KindRepost}) {
+		if got := score(ps, now, 60, time.UTC); !slices.Equal(kinds(got[2]), []Kind{KindRepost}) {
 			t.Errorf("signals = %+v", got[2])
 		}
 	})
@@ -159,7 +159,7 @@ func TestScore(t *testing.T) {
 			seen(role(2, "Shelbyville, IL"), daysAgo(30), now, false),
 			seen(role(3, "Capital City"), daysAgo(3), now, false),
 		}
-		for id, s := range Score(ps, now, 60, time.UTC) {
+		for id, s := range score(ps, now, 60, time.UTC) {
 			t.Errorf("posting %d has signals: %+v", id, s)
 		}
 	})
@@ -172,7 +172,7 @@ func TestScore(t *testing.T) {
 			seen(role(3, "Capital City"), daysAgo(60), now, false),    // open alongside a, elsewhere
 			seen(role(4, sp), daysAgo(20), daysAgo(1), true),          // closed itself
 		}
-		got := Score(ps, now, 60, time.UTC)
+		got := score(ps, now, 60, time.UTC)
 		if s := got[2]; !slices.Equal(kinds(s), []Kind{KindNoResponseComeback}) || s[0].RelatedID != 1 || s[0].Points != 40 {
 			t.Errorf("comeback = %+v", s)
 		}
@@ -188,7 +188,7 @@ func TestScore(t *testing.T) {
 			seen(role(1, sp), daysAgo(400), daysAgo(300), true),
 			seen(role(2, "Shelbyville, IL"), daysAgo(100), now, false),
 		}
-		got := Score(ps, now, 60, time.UTC)
+		got := score(ps, now, 60, time.UTC)
 		if !slices.Equal(kinds(got[2]), []Kind{KindAge, KindYearRound}) || Total(got[2]) != 70 {
 			t.Errorf("signals = %+v", got[2])
 		}
@@ -197,12 +197,12 @@ func TestScore(t *testing.T) {
 		}
 		// Open in two places at once for 400 days is not year-round.
 		ps = []Posting{seen(role(1, sp), daysAgo(400), now, false), seen(role(2, "Shelbyville, IL"), daysAgo(400), now, false)}
-		if got := Score(ps, now, 60, time.UTC); Total(got[1]) != 40 || Total(got[2]) != 40 {
+		if got := score(ps, now, 60, time.UTC); Total(got[1]) != 40 || Total(got[2]) != 40 {
 			t.Errorf("multi-location year-round = %+v", got)
 		}
 		// Under 270 days of history.
 		ps = []Posting{seen(role(1, sp), daysAgo(260), daysAgo(200), true), seen(role(2, "Shelbyville, IL"), daysAgo(10), now, false)}
-		if got := Score(ps, now, 60, time.UTC); len(got[2]) != 0 {
+		if got := score(ps, now, 60, time.UTC); len(got[2]) != 0 {
 			t.Errorf("260 days = %+v", got[2])
 		}
 	})
@@ -210,7 +210,7 @@ func TestScore(t *testing.T) {
 		a := seen(role(1, sp), daysAgo(400), daysAgo(300), true)
 		a.NoResponse = true
 		ps := []Posting{a, seen(role(2, sp), daysAgo(250), daysAgo(200), true), seen(role(3, sp), daysAgo(100), now, false)}
-		got := Score(ps, now, 60, time.UTC)
+		got := score(ps, now, 60, time.UTC)
 		if !slices.Equal(kinds(got[3]), []Kind{KindRepost, KindAge, KindNoResponseComeback, KindYearRound}) || Total(got[3]) != 100 {
 			t.Errorf("signals = %+v, total %d", got[3], Total(got[3]))
 		}

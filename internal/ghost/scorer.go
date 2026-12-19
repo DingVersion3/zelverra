@@ -164,7 +164,10 @@ func (s *Scorer) Recompute(ctx context.Context) error {
 	}
 
 	now := s.now()
-	signals := Score(ps, now, ageDays, s.Loc)
+	signals, err := Score(ctx, ps, now, ageDays, s.Loc)
+	if err != nil {
+		return err
+	}
 	return s.write(ctx, rows, signals, evergreen, dbtime.Format(now))
 }
 
