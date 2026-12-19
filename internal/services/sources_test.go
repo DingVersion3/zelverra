@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DingVersion3/zelverra/internal/db"
@@ -51,19 +52,44 @@ func (k *keyedAdapter) Fetch(_ context.Context, _ sources.Config, creds sources.
 	return sources.Result{}, nil
 }
 
-type memSecrets struct{ m map[string]string }
+// memSecrets is an in-memory secret store. Like the real stores it is
+// safe for concurrent use; tests read m directly only while nothing runs.
+type memSecrets struct {
+	mu sync.Mutex
+	m  map[string]string
+}
 
 func (s *memSecrets) Get(_ context.Context, n string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	v, ok := s.m[n]
 	if !ok {
 		return "", secrets.ErrNotFound
 	}
 	return v, nil
 }
-func (s *memSecrets) Set(_ context.Context, n, v string) error { s.m[n] = v; return nil }
-func (s *memSecrets) Delete(_ context.Context, n string) error { delete(s.m, n); return nil }
-func (s *memSecrets) DeleteAll(context.Context) error          { s.m = map[string]string{}; return nil }
-func (s *memSecrets) Backend() secrets.Backend                 { return secrets.BackendKeyring }
+
+func (s *memSecrets) Set(_ context.Context, n, v string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[n] = v
+	return nil
+}
+
+func (s *memSecrets) Delete(_ context.Context, n string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, n)
+	return nil
+}
+
+func (s *memSecrets) DeleteAll(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m = map[string]string{}
+	return nil
+}
+func (s *memSecrets) Backend() secrets.Backend { return secrets.BackendKeyring }
 
 type testEnv struct {
 	conn     *sql.DB
