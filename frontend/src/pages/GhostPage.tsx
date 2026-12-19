@@ -51,6 +51,15 @@ function GhostPageSkeleton() {
   );
 }
 
+function CapNote({ shown, total }: { shown: number; total: number }) {
+  if (total <= shown) return null;
+  return (
+    <p className="text-sm text-muted-foreground tabular-nums">
+      Showing {shown} of {total}
+    </p>
+  );
+}
+
 function GhostListTable({
   ghosts,
   unflagging,
@@ -233,7 +242,9 @@ export function GhostPage() {
   };
 
   const ghosts = lists?.ghosts ?? [];
+  const ghostTotal = lists?.ghostTotal ?? 0;
   const evergreen = lists?.evergreen ?? [];
+  const evergreenTotal = lists?.evergreenTotal ?? 0;
   const ageDays = lists?.ageDays ?? 0;
 
   return (
@@ -274,11 +285,14 @@ export function GhostPage() {
                 title="Nothing has been flagged as a ghost job"
               />
             ) : (
-              <GhostListTable
-                ghosts={ghosts}
-                unflagging={unflagging}
-                onUnflag={(posting) => void handleUnflag(posting)}
-              />
+              <>
+                <GhostListTable
+                  ghosts={ghosts}
+                  unflagging={unflagging}
+                  onUnflag={(posting) => void handleUnflag(posting)}
+                />
+                <CapNote shown={ghosts.length} total={ghostTotal} />
+              </>
             )}
           </section>
 
@@ -295,7 +309,10 @@ export function GhostPage() {
                 title="No evergreen postings found"
               />
             ) : (
-              <EvergreenListTable evergreen={evergreen} />
+              <>
+                <EvergreenListTable evergreen={evergreen} />
+                <CapNote shown={evergreen.length} total={evergreenTotal} />
+              </>
             )}
           </section>
         </div>
