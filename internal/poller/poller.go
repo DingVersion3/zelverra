@@ -67,7 +67,8 @@ func NewPrivateMark() string {
 }
 
 // WithPrivateParts returns cfg with the private part of each private URL
-// field joined back on from the credential store, and without the marks.
+// field that carries its mark (PrivateMarkKey) joined back on from the
+// credential store, and without the marks.
 func WithPrivateParts(ctx context.Context, sec secrets.Store, sourceID int64, info sources.Info, cfg sources.Config) (sources.Config, error) {
 	if len(info.PrivateURLFields) == 0 {
 		return cfg, nil
@@ -77,7 +78,14 @@ func WithPrivateParts(ctx context.Context, sec secrets.Store, sourceID int64, in
 		out[k] = v
 	}
 	for _, f := range info.PrivateURLFields {
+		marked := out[PrivateMarkKey(f)] != ""
 		delete(out, PrivateMarkKey(f))
+		if !marked {
+			// A saved part is joined on only when this source's settings
+			// say it has one: a part left under a reused id belongs to
+			// another address.
+			continue
+		}
 		v, err := sec.Get(ctx, PrivatePartName(sourceID, f))
 		if errors.Is(err, secrets.ErrNotFound) {
 			continue
