@@ -60,6 +60,16 @@ type fakeAPI struct {
 	pullStarted chan struct{}
 	// pullError makes a pull fail with this Ollama error.
 	pullError string
+	// created records each create request; createError makes a create
+	// fail with this Ollama error.
+	created     []fakeCreate
+	createError string
+}
+
+// fakeCreate is one POST /api/create.
+type fakeCreate struct {
+	Model, From string
+	NumCtx      int
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -108,6 +118,31 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		f.mu.Unlock()
 		fmt.Fprintln(w, `{"status":"success"}`)
 	})
+	mux.HandleFunc("POST /api/create", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model, From string
+			Parameters  struct {
+				NumCtx int `json:"num_ctx"`
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.created = append(f.created, fakeCreate{req.Model, req.From, req.Parameters.NumCtx})
+		switch {
+		case f.createError != "":
+			fmt.Fprintln(w, `{"status":"using existing layer sha256:aaa"}`)
+			fmt.Fprintf(w, `{"error":%q}`+"\n", f.createError)
+		case !f.models[req.From]:
+			// The real Ollama would pull it: Zelverra must never ask.
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.From)
+		default:
+			f.models[req.Model] = true
+			fmt.Fprintln(w, `{"status":"using existing layer sha256:aaa"}`)
+			fmt.Fprintln(w, `{"status":"success"}`)
+		}
+	})
 	mux.HandleFunc("DELETE /api/delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Model string }
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -139,6 +174,24 @@ func (f *fakeAPI) blockPulls() {
 func (f *fakeAPI) setPullError(msg string) {
 	f.mu.Lock()
 	f.pullError = msg
+	f.mu.Unlock()
+}
+
+func (f *fakeAPI) setCreateError(msg string) {
+	f.mu.Lock()
+	f.createError = msg
+	f.mu.Unlock()
+}
+
+func (f *fakeAPI) creates() []fakeCreate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeCreate{}, f.created...)
+}
+
+func (f *fakeAPI) removeModel(name string) {
+	f.mu.Lock()
+	delete(f.models, name)
 	f.mu.Unlock()
 }
 
@@ -338,7 +391,7 @@ func (le *localEnv) newService(mgr *fakeMgr) (*LocalModelService, *localEvents) 
 		assets: func(ollama.InstallOptions) ([]ollama.Asset, error) {
 			return []ollama.Asset{{Name: "ollama-test.tgz", Size: testOllamaBytes}}, nil
 		},
-		pull: ollama.Pull, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
+		pull: ollama.Pull, create: ollama.Create, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
 	}
 	s, err := newLocalModelService(context.Background(), le.e.conn, le.rs, ev.emit, le.t.TempDir(), mgr, deps)
 	if err != nil {
@@ -545,6 +598,11 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	if !le.api.has("qwen3.5:9b") {
 		t.Error("the model was not pulled into the private copy")
 	}
+	// The private copy gets the 8192-token copy of the model too, so the
+	// context doesn't rest on OLLAMA_CONTEXT_LENGTH alone.
+	if c := le.api.creates(); !slices.Equal(c, []fakeCreate{{"zelverra/qwen3.5:9b", "qwen3.5:9b", 8192}}) || !le.api.has("zelverra/qwen3.5:9b") {
+		t.Errorf("creates = %+v", c)
+	}
 
 	// The managed slot comes first, pointed at the private copy.
 	rv, err := le.rs.GetRouter(ctx)
@@ -556,7 +614,7 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	}
 	sl := rv.Slots[0]
 	if sl.ID != ready.SlotID || !sl.Managed || sl.Rank != 1 || sl.Adapter != SlotAdapterOpenAI ||
-		sl.BaseURL != "http://"+le.api.addr+"/v1" || sl.Model != "qwen3.5:9b" || !sl.Local || sl.HasKey {
+		sl.BaseURL != "http://"+le.api.addr+"/v1" || sl.Model != "zelverra/qwen3.5:9b" || !sl.Local || sl.HasKey {
 		t.Errorf("managed slot = %+v", sl)
 	}
 	if rv.Slots[1].ID != cloud.ID || rv.Slots[1].Managed || rv.Slots[1].Rank != 2 {
@@ -569,7 +627,7 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	if rec != (localRecord{Enabled: true, Source: OllamaSourcePrivate, Model: "qwen3.5:9b", SlotID: sl.ID, Port: portOf(le.api.addr)}) {
 		t.Errorf("record = %+v", rec)
 	}
-	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.api.warms(), []string{"qwen3.5:9b"}) })
+	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.api.warms(), []string{"zelverra/qwen3.5:9b"}) })
 
 	// Events: downloading_ollama, downloading_model, ready, in order, with
 	// progress that never goes back within a download.
@@ -647,18 +705,27 @@ func TestLocalModelExistingOllama(t *testing.T) {
 	if installs, starts, _, _ := le.mgr.counts(); installs != 0 || starts != 0 {
 		t.Error("the private copy was used with the user's Ollama running")
 	}
-	if sl := le.managed(); len(sl) != 1 || sl[0].BaseURL != "http://"+le.own.addr+"/v1" || sl[0].Model != "qwen3.5:4b" {
+	// The user's Ollama runs models at its own context (4096 unless they
+	// changed it), so Zelverra makes an 8192-token copy and the slot
+	// calls that.
+	if c := le.own.creates(); !slices.Equal(c, []fakeCreate{{"zelverra/qwen3.5:4b", "qwen3.5:4b", 8192}}) {
+		t.Errorf("creates = %+v", c)
+	}
+	if sl := le.managed(); len(sl) != 1 || sl[0].BaseURL != "http://"+le.own.addr+"/v1" || sl[0].Model != "zelverra/qwen3.5:4b" {
 		t.Errorf("managed slot = %+v", sl)
 	}
-	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 1 })
+	if r.Model.Name != "qwen3.5:4b" {
+		t.Errorf("the screen shows %q, want the model's own name", r.Model.Name)
+	}
+	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.own.warms(), []string{"zelverra/qwen3.5:4b"}) })
 
-	// Remove deletes only Zelverra's model, and never stops the user's
-	// Ollama or touches a private copy.
+	// Remove deletes only Zelverra's models, the copy first, and never
+	// stops the user's Ollama or touches a private copy.
 	v, err = le.s.Remove(ctx)
 	if err != nil || v.State != LocalModelOff || v.SlotID != 0 {
 		t.Fatalf("remove = %+v, %v", v, err)
 	}
-	if !slices.Equal(le.own.deletes(), []string{"qwen3.5:4b"}) {
+	if !slices.Equal(le.own.deletes(), []string{"zelverra/qwen3.5:4b", "qwen3.5:4b"}) {
 		t.Errorf("deleted = %v", le.own.deletes())
 	}
 	if _, _, stops, removes := le.mgr.counts(); stops != 0 || removes != 0 {
@@ -681,8 +748,118 @@ func TestLocalModelExistingKeepsUsersModel(t *testing.T) {
 	if _, err := le.s.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if d := le.own.deletes(); len(d) != 0 || !le.own.has("qwen3.5:4b") {
-		t.Errorf("the user's own model was deleted: %v", d)
+	// Zelverra's copy goes; the user's model stays.
+	if d := le.own.deletes(); !slices.Equal(d, []string{"zelverra/qwen3.5:4b"}) || !le.own.has("qwen3.5:4b") || le.own.has("zelverra/qwen3.5:4b") {
+		t.Errorf("deleted = %v", d)
+	}
+}
+
+func TestLocalModelCreateFails(t *testing.T) {
+	ctx := context.Background()
+	le := newLocalEnv(t, cpuComputer)
+	le.setExisting(true)
+	le.own.setCreateError("write /home/example-person/.ollama/models/manifests/x: permission denied")
+	if _, err := le.s.TurnOn(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	v := waitState(t, le.s, LocalModelFailed)
+	if v.Error != errCreateModel || v.SlotID != 0 || strings.Contains(v.Error, "example-person") {
+		t.Errorf("failed = %+v", v)
+	}
+	if len(le.managed()) != 0 || le.record() != "" {
+		t.Error("slot or record saved after the create failed")
+	}
+	// Cancel deletes what the try added: the copy, if any of it was
+	// written, and the model Zelverra pulled.
+	if v, err := le.s.CancelInstall(ctx); err != nil || v.State != LocalModelOff {
+		t.Fatalf("cancel = %+v, %v", v, err)
+	}
+	if d := le.own.deletes(); !slices.Equal(d, []string{"zelverra/qwen3.5:4b", "qwen3.5:4b"}) {
+		t.Errorf("deleted = %v", d)
+	}
+
+	// Trying again works once Ollama does.
+	le.own.setCreateError("")
+	if _, err := le.s.TurnOn(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if r := waitState(t, le.s, LocalModelReady); r.Error != "" {
+		t.Errorf("ready = %+v", r)
+	}
+}
+
+func TestLocalModelResumeRecreatesCopy(t *testing.T) {
+	ctx := context.Background()
+	le := newLocalEnv(t, cpuComputer)
+	le.setExisting(true)
+	le.own.addModel("qwen3.5:4b") // the user's own
+	if _, err := le.s.TurnOn(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, le.s, LocalModelReady)
+	_ = le.s.ServiceShutdown()
+
+	// The copy is gone (the user deleted it): the next start makes it
+	// again from the model, without a download, and the slot calls it.
+	le.own.removeModel("zelverra/qwen3.5:4b")
+	s2, _ := le.newService(&fakeMgr{})
+	ResumeLocalModel(s2)
+	waitUntil(t, "the copy", func() bool { return len(le.own.creates()) == 2 })
+	v := waitState(t, s2, LocalModelReady)
+	if !le.own.has("zelverra/qwen3.5:4b") || v.Error != "" {
+		t.Errorf("after resume = %+v", v)
+	}
+	if c := le.own.creates()[1]; c != (fakeCreate{"zelverra/qwen3.5:4b", "qwen3.5:4b", 8192}) {
+		t.Errorf("create = %+v", c)
+	}
+	if sl := le.managed(); len(sl) != 1 || sl[0].Model != "zelverra/qwen3.5:4b" {
+		t.Errorf("managed slot = %+v", sl)
+	}
+	_ = s2.ServiceShutdown()
+
+	// With the copy there, the next start makes nothing.
+	s3, _ := le.newService(&fakeMgr{})
+	ResumeLocalModel(s3)
+	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 3 })
+	if n := len(le.own.creates()); n != 2 {
+		t.Errorf("%d creates, want 2", n)
+	}
+	_ = s3.ServiceShutdown()
+
+	// Both gone: failed, in plain words; nothing is made or pulled.
+	le.own.removeModel("zelverra/qwen3.5:4b")
+	le.own.removeModel("qwen3.5:4b")
+	s4, _ := le.newService(&fakeMgr{})
+	ResumeLocalModel(s4)
+	if v := waitState(t, s4, LocalModelFailed); v.Error != "Your Ollama no longer has the local model. Try again to download it." {
+		t.Errorf("both gone = %+v", v)
+	}
+	if n := len(le.own.creates()); n != 2 {
+		t.Errorf("%d creates, want 2", n)
+	}
+	_ = s4.ServiceShutdown()
+
+	// A create that fails at start-up is a plain error too.
+	le.own.addModel("qwen3.5:4b")
+	le.own.setCreateError("something broke")
+	s5, _ := le.newService(&fakeMgr{})
+	ResumeLocalModel(s5)
+	if v := waitState(t, s5, LocalModelFailed); v.Error != errCreateModel {
+		t.Errorf("create fails = %+v", v)
+	}
+}
+
+func TestLocalModelName(t *testing.T) {
+	for base, want := range map[string]string{
+		"qwen3.5:9b":              "zelverra/qwen3.5:9b",
+		"qwen3.5":                 "zelverra/qwen3.5:latest",
+		"library/llama3:8b":       "zelverra/llama3:8b",
+		"someone/model:q4":        "zelverra/someone-model:q4",
+		"localhost:5000/x/y:tag1": "zelverra/localhost-5000-x-y:tag1",
+	} {
+		if got := localModelName(base); got != want {
+			t.Errorf("localModelName(%q) = %q, want %q", base, got, want)
+		}
 	}
 }
 

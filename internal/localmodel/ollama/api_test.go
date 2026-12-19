@@ -18,6 +18,17 @@ type fakeOllama struct {
 	mu     sync.Mutex
 	models map[string]bool
 	pull   func(w http.ResponseWriter, model string)
+	// create replaces the default create; created records each request.
+	create  func(w http.ResponseWriter)
+	created []createRequest
+}
+
+// createRequest is the body of a POST /api/create.
+type createRequest struct {
+	Model      string         `json:"model"`
+	From       string         `json:"from"`
+	Parameters map[string]any `json:"parameters"`
+	Stream     bool           `json:"stream"`
 }
 
 func newFakeOllama(t *testing.T) (*fakeOllama, string) {
@@ -74,6 +85,38 @@ func newFakeOllama(t *testing.T) (*fakeOllama, string) {
 			fmt.Fprintln(w, l)
 			w.(http.Flusher).Flush()
 		}
+	})
+	mux.HandleFunc("POST /api/create", func(w http.ResponseWriter, r *http.Request) {
+		var req createRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Stream {
+			http.Error(w, `{"error":"bad request"}`, http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.created = append(f.created, req)
+		hook, have := f.create, f.models[withTag(req.From)]
+		f.mu.Unlock()
+		if hook != nil {
+			hook(w)
+			return
+		}
+		if !have {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.From)
+			return
+		}
+		for _, l := range []string{
+			`{"status":"using existing layer sha256:aaa"}`,
+			`{"status":"creating new layer sha256:ccc"}`,
+			`{"status":"writing manifest"}`,
+		} {
+			fmt.Fprintln(w, l)
+			w.(http.Flusher).Flush()
+		}
+		f.mu.Lock()
+		f.models[withTag(req.Model)] = true
+		f.mu.Unlock()
+		fmt.Fprintln(w, `{"status":"success"}`)
 	})
 	mux.HandleFunc("DELETE /api/delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -196,6 +239,62 @@ func TestPullCancelled(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatal("cancel did not stop the pull promptly")
+	}
+}
+
+func TestCreate(t *testing.T) {
+	f, addr := newFakeOllama(t)
+	f.models["qwen3.5:0.8b"] = true
+	ctx := t.Context()
+	if err := Create(ctx, addr, "zelverra/qwen3.5:0.8b", "qwen3.5:0.8b", map[string]any{"num_ctx": 8192}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if ok, err := Has(ctx, addr, "zelverra/qwen3.5:0.8b"); err != nil || !ok {
+		t.Fatalf("Has after create = %v, %v", ok, err)
+	}
+	f.mu.Lock()
+	got := f.created
+	f.mu.Unlock()
+	if len(got) != 1 || got[0].Model != "zelverra/qwen3.5:0.8b" || got[0].From != "qwen3.5:0.8b" ||
+		fmt.Sprint(got[0].Parameters) != "map[num_ctx:8192]" {
+		t.Fatalf("requests = %+v", got)
+	}
+}
+
+func TestCreateErrors(t *testing.T) {
+	f, addr := newFakeOllama(t)
+	ctx := t.Context()
+
+	// The base model is missing: Ollama's error, from the status code.
+	err := Create(ctx, addr, "zelverra/x:1b", "x:1b", nil)
+	if err == nil || !strings.Contains(err.Error(), "model 'x:1b' not found") {
+		t.Fatalf("missing base: err = %v", err)
+	}
+
+	// An error line in the stream.
+	f.create = func(w http.ResponseWriter) {
+		fmt.Fprintln(w, `{"status":"using existing layer sha256:aaa"}`)
+		fmt.Fprintln(w, `{"error":"write manifest: no space left on device"}`)
+	}
+	err = Create(ctx, addr, "zelverra/x:1b", "x:1b", nil)
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("error line: err = %v", err)
+	}
+
+	// The stream ends before success.
+	f.create = func(w http.ResponseWriter) { fmt.Fprintln(w, `{"status":"writing manifest"}`) }
+	if err := Create(ctx, addr, "zelverra/x:1b", "x:1b", nil); err == nil || !strings.Contains(err.Error(), "before it finished") {
+		t.Fatalf("early end: err = %v", err)
+	}
+
+	// Bad names and addresses never reach Ollama.
+	for _, c := range [][3]string{{"127.0.0.1:1", "a b", "x"}, {"127.0.0.1:1", "x", "../x"}} {
+		if err := Create(ctx, c[0], c[1], c[2], nil); !errors.Is(err, ErrBadModelName) {
+			t.Errorf("Create(%q, %q) = %v", c[1], c[2], err)
+		}
+	}
+	if err := Create(ctx, "192.168.1.5:11434", "x", "y", nil); !errors.Is(err, ErrNotLocal) {
+		t.Errorf("remote address: %v", err)
 	}
 }
 

@@ -226,58 +226,32 @@ func Pull(ctx context.Context, addr, model string, progress func(done, total int
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/pull", bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("pull %s: %w", model, err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := apiClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("pull %s: %w", model, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("pull %s: %w", model, apiError(resp))
-	}
-
-	stall := errors.New("ollama stopped sending progress")
-	body2 := &idleReader{r: resp.Body, timer: time.AfterFunc(pullIdleLimit, func() { cancel(stall) }), idle: pullIdleLimit}
-	defer body2.timer.Stop()
-	sc := bufio.NewScanner(body2)
-	sc.Buffer(make([]byte, 64<<10), maxPullLine)
 	type layer struct{ done, total int64 }
 	layers := map[string]layer{}
 	var order []string
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+	sum := func() (done, total int64) {
+		for _, d := range order {
+			done += layers[d].done
+			total += layers[d].total
 		}
+		return done, total
+	}
+	err = postStream(ctx, base+"/api/pull", map[string]any{"model": model, "stream": true}, func(line []byte) (bool, error) {
 		var msg struct {
 			Status    string `json:"status"`
 			Digest    string `json:"digest"`
 			Total     int64  `json:"total"`
 			Completed int64  `json:"completed"`
-			Error     string `json:"error"`
 		}
 		if err := json.Unmarshal(line, &msg); err != nil {
-			return fmt.Errorf("pull %s: read progress: %w", model, err)
-		}
-		if msg.Error != "" {
-			return fmt.Errorf("pull %s: ollama says: %s", model, msg.Error)
+			return false, fmt.Errorf("read progress: %w", err)
 		}
 		if msg.Status == "success" {
 			if progress != nil {
-				var total int64
-				for _, d := range order {
-					total += layers[d].total
-				}
+				_, total := sum()
 				progress(total, total)
 			}
-			return nil
+			return true, nil
 		}
 		if msg.Digest != "" && msg.Total > 0 {
 			if _, ok := layers[msg.Digest]; !ok {
@@ -285,25 +259,110 @@ func Pull(ctx context.Context, addr, model string, progress func(done, total int
 			}
 			layers[msg.Digest] = layer{done: min(msg.Completed, msg.Total), total: msg.Total}
 			if progress != nil {
-				var done, total int64
-				for _, d := range order {
-					done += layers[d].done
-					total += layers[d].total
-				}
-				progress(done, total)
+				progress(sum())
 			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return fmt.Errorf("pull %s: %w", model, err)
+	}
+	return nil
+}
+
+// Create makes model in the Ollama at addr from the model from, which it
+// must already have, with params (Modelfile parameters such as
+// "num_ctx") on top of from's own. The new model shares from's files, so
+// nothing downloads; creating it again replaces it.
+func Create(ctx context.Context, addr, model, from string, params map[string]any) error {
+	if err := checkModel(model); err != nil {
+		return err
+	}
+	if err := checkModel(from); err != nil {
+		return err
+	}
+	base, err := baseURL(addr)
+	if err != nil {
+		return err
+	}
+	body := map[string]any{"model": model, "from": from, "stream": true}
+	if len(params) > 0 {
+		body["parameters"] = params
+	}
+	err = postStream(ctx, base+"/api/create", body, func(line []byte) (bool, error) {
+		var msg struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(line, &msg); err != nil {
+			return false, fmt.Errorf("read progress: %w", err)
+		}
+		return msg.Status == "success", nil
+	})
+	if err != nil {
+		return fmt.Errorf("create %s from %s: %w", model, from, err)
+	}
+	return nil
+}
+
+// postStream posts body as JSON to url and hands each line of Ollama's
+// streamed answer to line until it reports done. A line with an "error"
+// ends it with that error, as does an answer that ends before done or
+// sends nothing for pullIdleLimit.
+func postStream(ctx context.Context, url string, body any, line func([]byte) (done bool, err error)) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := apiClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return apiError(resp)
+	}
+
+	stall := errors.New("ollama stopped sending progress")
+	r := &idleReader{r: resp.Body, timer: time.AfterFunc(pullIdleLimit, func() { cancel(stall) }), idle: pullIdleLimit}
+	defer r.timer.Stop()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), maxPullLine)
+	for sc.Scan() {
+		l := bytes.TrimSpace(sc.Bytes())
+		if len(l) == 0 {
+			continue
+		}
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(l, &e) == nil && e.Error != "" {
+			return fmt.Errorf("ollama says: %s", e.Error)
+		}
+		done, err := line(l)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
 		}
 	}
 	if err := sc.Err(); err != nil {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-			return fmt.Errorf("pull %s: %w", model, cause)
+			return cause
 		}
-		return fmt.Errorf("pull %s: %w", model, err)
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("pull %s: %w", model, err)
+		return err
 	}
-	return fmt.Errorf("pull %s: ollama stopped before it finished", model)
+	return errors.New("ollama stopped before it finished")
 }
 
 // Delete removes model from the Ollama at addr. A model that is not there
