@@ -2,9 +2,15 @@ package services
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
-	"sync"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/postings"
 )
 
 // TrackerStatuses are the statuses a tracked job can have, in pipeline
@@ -99,40 +105,42 @@ type TrackedJobDetail struct {
 	History []StatusChange `json:"history"`
 }
 
-// TrackerService serves the tracker.
-//
-// Contract stub: it serves made-up jobs from memory until the tracker is
-// built on the database.
+// TrackerService serves the tracker. A posting is tracked from when it is
+// shortlisted (PostingService.Shortlist) until it is removed; its status is
+// the posting's own, and every change is logged in its history.
 type TrackerService struct {
-	mu   sync.Mutex
-	jobs []TrackedJobDetail
+	db       *sql.DB
+	q        *store.Queries
+	store    *postings.Store
+	settings *SettingsService
 }
 
-func NewTrackerService() *TrackerService {
-	job := func(id int64, title, company string, st PostingStatus, changed string, days int, suggest bool) TrackedJobDetail {
-		return TrackedJobDetail{
-			Job: TrackedJob{
-				PostingID: id, Title: title, Company: company, Tier: TierMidsizeSmall, Status: st,
-				URL: fmt.Sprintf("https://example.com/jobs/%d", id), ApplyURL: fmt.Sprintf("https://example.com/jobs/%d/apply", id),
-				ShortlistedAt: "2026-11-20T09:00:00Z", StatusChangedAt: changed, DaysSinceChange: days, SuggestNoResponse: suggest,
-			},
-			Snapshot: PostingSnapshot{
-				Title: title, SeenAt: "2026-11-20T09:00:00Z",
-				Description: "Made-up posting for the tracker stub.\n\nYou will build and run services in Go.",
-			},
-			History: []StatusChange{{Status: StatusShortlisted, At: "2026-11-20T09:00:00Z"}},
-		}
+// NewTrackerService returns the service. ps re-runs the rules over a
+// posting taken out of the tracker.
+func NewTrackerService(db *sql.DB, ps *postings.Store) *TrackerService {
+	q := store.New(db)
+	return &TrackerService{db: db, q: q, store: ps, settings: NewSettingsService(q)}
+}
+
+// trackerList is one fixed ORDER BY of the tracker list.
+type trackerList func(ctx context.Context, status string) ([]store.Posting, error)
+
+// lists returns the query for a sort, ascending or descending. Every sort
+// is its own SQL query, so nothing from the screen is built into SQL.
+func (s *TrackerService) lists(sort TrackerSort) (asc, desc trackerList, ok bool) {
+	switch sort {
+	case "", TrackerSortUpdated:
+		// Newest first is the natural order, so Desc reverses it to oldest
+		// first.
+		return s.q.ListTrackedUpdatedDesc, s.q.ListTrackedUpdatedAsc, true
+	case TrackerSortStatus:
+		return s.q.ListTrackedStatusAsc, s.q.ListTrackedStatusDesc, true
+	case TrackerSortCompany:
+		return s.q.ListTrackedCompanyAsc, s.q.ListTrackedCompanyDesc, true
+	case TrackerSortTitle:
+		return s.q.ListTrackedTitleAsc, s.q.ListTrackedTitleDesc, true
 	}
-	jobs := []TrackedJobDetail{
-		job(11, "Backend Engineer", "Acme Robotics", StatusApplied, "2026-11-22T10:00:00Z", 26, true),
-		job(12, "Platform Engineer", "Globex", StatusInterviewing, "2026-12-10T15:30:00Z", 8, false),
-		job(13, "Go Developer", "Initech", StatusShortlisted, "2026-11-20T09:00:00Z", 28, false),
-	}
-	jobs[0].History = append(jobs[0].History, StatusChange{Status: StatusApplied, At: "2026-11-22T10:00:00Z"})
-	jobs[1].History = append(jobs[1].History,
-		StatusChange{Status: StatusApplied, At: "2026-11-25T10:00:00Z"},
-		StatusChange{Status: StatusInterviewing, At: "2026-12-10T15:30:00Z"})
-	return &TrackerService{jobs: jobs}
+	return nil, nil, false
 }
 
 // GetTracker returns the tracked jobs the query selects.
@@ -140,41 +148,95 @@ func (s *TrackerService) GetTracker(ctx context.Context, query TrackerQuery) (Tr
 	if query.Status != "" && !slices.Contains(TrackerStatuses, query.Status) {
 		return TrackerView{}, fmt.Errorf("%q is not a tracker status", query.Status)
 	}
-	switch query.Sort {
-	case "", TrackerSortUpdated, TrackerSortStatus, TrackerSortCompany, TrackerSortTitle:
-	default:
+	asc, desc, ok := s.lists(query.Sort)
+	if !ok {
 		return TrackerView{}, fmt.Errorf("unknown sort %q", query.Sort)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := TrackerView{Jobs: []TrackedJob{}, Total: len(s.jobs), NoResponseDays: DefaultNoResponseDays}
-	for _, st := range TrackerStatuses {
-		c := TrackerCount{Status: st}
-		for _, j := range s.jobs {
-			if j.Job.Status == st {
-				c.Count++
-			}
-		}
-		v.Counts = append(v.Counts, c)
+	list := asc
+	if query.Desc {
+		list = desc
 	}
-	for _, j := range s.jobs {
-		if query.Status == "" || j.Job.Status == query.Status {
-			v.Jobs = append(v.Jobs, j.Job)
+	window, err := s.settings.GetNoResponseDays(ctx)
+	if err != nil {
+		return TrackerView{}, err
+	}
+	rows, err := list(ctx, string(query.Status))
+	if err != nil {
+		return TrackerView{}, fmt.Errorf("list tracked jobs: %w", err)
+	}
+	counts, err := s.q.CountTrackedByStatus(ctx)
+	if err != nil {
+		return TrackerView{}, fmt.Errorf("count tracked jobs: %w", err)
+	}
+	v := TrackerView{Jobs: make([]TrackedJob, 0, len(rows)), Counts: make([]TrackerCount, 0, len(TrackerStatuses)), NoResponseDays: window}
+	byStatus := map[PostingStatus]int{}
+	for _, c := range counts {
+		byStatus[PostingStatus(c.Status)] = int(c.N)
+		v.Total += int(c.N)
+	}
+	for _, st := range TrackerStatuses {
+		v.Counts = append(v.Counts, TrackerCount{Status: st, Count: byStatus[st]})
+	}
+	now := nowFunc()
+	for _, p := range rows {
+		j, err := trackedJob(p, now, window)
+		if err != nil {
+			return TrackerView{}, err
 		}
+		v.Jobs = append(v.Jobs, j)
 	}
 	return v, nil
 }
 
 // GetTrackedJob returns one tracked job with its snapshot and history.
 func (s *TrackerService) GetTrackedJob(ctx context.Context, postingID int64) (TrackedJobDetail, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, j := range s.jobs {
-		if j.Job.PostingID == postingID {
-			return j, nil
-		}
+	p, err := s.q.GetTrackedPosting(ctx, postingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TrackedJobDetail{}, notTracked(postingID)
 	}
-	return TrackedJobDetail{}, fmt.Errorf("posting %d is not in the tracker", postingID)
+	if err != nil {
+		return TrackedJobDetail{}, fmt.Errorf("read tracked job %d: %w", postingID, err)
+	}
+	window, err := s.settings.GetNoResponseDays(ctx)
+	if err != nil {
+		return TrackedJobDetail{}, err
+	}
+	job, err := trackedJob(p, nowFunc(), window)
+	if err != nil {
+		return TrackedJobDetail{}, err
+	}
+	d := TrackedJobDetail{Job: job, History: []StatusChange{}}
+	if d.Snapshot, err = s.snapshot(ctx, p); err != nil {
+		return TrackedJobDetail{}, err
+	}
+	changes, err := s.q.ListStatusChanges(ctx, postingID)
+	if err != nil {
+		return TrackedJobDetail{}, fmt.Errorf("read history of tracked job %d: %w", postingID, err)
+	}
+	for _, c := range changes {
+		d.History = append(d.History, StatusChange{Status: PostingStatus(c.Status), At: rfc3339(c.ChangedAt)})
+	}
+	return d, nil
+}
+
+// snapshot returns the posting's text as it was when it was shortlisted,
+// or its latest text if that version is somehow gone.
+func (s *TrackerService) snapshot(ctx context.Context, p store.Posting) (PostingSnapshot, error) {
+	var v store.PostingVersion
+	err := sql.ErrNoRows
+	if p.SnapshotVersionID.Valid {
+		v, err = s.q.GetPostingVersion(ctx, store.GetPostingVersionParams{ID: p.SnapshotVersionID.Int64, PostingID: p.ID})
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		v, err = s.q.LatestPostingVersion(ctx, p.ID)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return PostingSnapshot{Title: p.Title}, nil
+	case err != nil:
+		return PostingSnapshot{}, fmt.Errorf("read snapshot of tracked job %d: %w", p.ID, err)
+	}
+	return PostingSnapshot{Title: v.Title, Description: v.Description, SeenAt: rfc3339(v.SeenAt)}, nil
 }
 
 // SetJobStatus moves a tracked job to any status in TrackerStatuses and
@@ -183,47 +245,131 @@ func (s *TrackerService) SetJobStatus(ctx context.Context, postingID int64, stat
 	if !slices.Contains(TrackerStatuses, status) {
 		return TrackedJobDetail{}, fmt.Errorf("%q is not a tracker status", status)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.jobs {
-		j := &s.jobs[i]
-		if j.Job.PostingID != postingID {
-			continue
+	err := runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
+		p, err := q.GetTrackedPosting(ctx, postingID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return notTracked(postingID)
 		}
-		if j.Job.Status != status {
-			at := "2026-12-18T12:00:00Z"
-			j.Job.Status, j.Job.StatusChangedAt, j.Job.DaysSinceChange, j.Job.SuggestNoResponse = status, at, 0, false
-			j.History = append(j.History, StatusChange{Status: status, At: at})
+		if err != nil {
+			return fmt.Errorf("read tracked job %d: %w", postingID, err)
 		}
-		return *j, nil
+		if PostingStatus(p.Status) == status {
+			return nil
+		}
+		at := dbtime.Format(nowFunc())
+		if _, err := q.SetTrackedStatus(ctx, store.SetTrackedStatusParams{
+			Status: string(status), StatusChangedAt: sql.NullString{String: at, Valid: true}, ID: postingID,
+		}); err != nil {
+			return fmt.Errorf("set status of tracked job %d: %w", postingID, err)
+		}
+		if err := q.CreateStatusChange(ctx, store.CreateStatusChangeParams{PostingID: postingID, Status: string(status), ChangedAt: at}); err != nil {
+			return fmt.Errorf("log status change of tracked job %d: %w", postingID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return TrackedJobDetail{}, err
 	}
-	return TrackedJobDetail{}, fmt.Errorf("posting %d is not in the tracker", postingID)
+	return s.GetTrackedJob(ctx, postingID)
 }
 
 // DismissNoResponse hides the no-response suggestion for a job. It comes
 // back if another full window passes with nothing logged.
 func (s *TrackerService) DismissNoResponse(ctx context.Context, postingID int64) (TrackedJobDetail, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.jobs {
-		if s.jobs[i].Job.PostingID == postingID {
-			s.jobs[i].Job.SuggestNoResponse = false
-			return s.jobs[i], nil
-		}
+	n, err := s.q.DismissNoResponse(ctx, store.DismissNoResponseParams{
+		NoResponseDismissedAt: sql.NullString{String: dbtime.Format(nowFunc()), Valid: true}, ID: postingID,
+	})
+	if err != nil {
+		return TrackedJobDetail{}, fmt.Errorf("dismiss the no-response suggestion for job %d: %w", postingID, err)
 	}
-	return TrackedJobDetail{}, fmt.Errorf("posting %d is not in the tracker", postingID)
+	if n == 0 {
+		return TrackedJobDetail{}, notTracked(postingID)
+	}
+	return s.GetTrackedJob(ctx, postingID)
 }
 
 // RemoveFromTracker takes a job out of the tracker: the posting goes back
 // to the postings list, and its tracker history is deleted.
 func (s *TrackerService) RemoveFromTracker(ctx context.Context, postingID int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.jobs {
-		if s.jobs[i].Job.PostingID == postingID {
-			s.jobs = append(s.jobs[:i:i], s.jobs[i+1:]...)
-			return nil
+	err := runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
+		n, err := q.UntrackPosting(ctx, postingID)
+		if err != nil {
+			return fmt.Errorf("remove job %d from the tracker: %w", postingID, err)
+		}
+		if n == 0 {
+			return notTracked(postingID)
+		}
+		if err := q.DeleteStatusChanges(ctx, postingID); err != nil {
+			return fmt.Errorf("delete history of job %d: %w", postingID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Back in the postings list, it lands where the rules put it.
+	if err := s.store.Rejudge(ctx, postingID); err != nil {
+		return fmt.Errorf("run the rules over job %d after removing it from the tracker: %w", postingID, err)
+	}
+	return nil
+}
+
+func notTracked(id int64) error {
+	return fmt.Errorf("posting %d is not in the tracker", id)
+}
+
+// trackedJob maps a tracked posting to a tracker row as of now.
+func trackedJob(p store.Posting, now time.Time, window int) (TrackedJob, error) {
+	j := TrackedJob{
+		PostingID: p.ID, Title: p.Title, Company: p.Company, Tier: CompanyTier(p.Tier), Status: PostingStatus(p.Status),
+		URL: p.Url, ApplyURL: p.ApplyUrl,
+		ShortlistedAt: rfc3339(p.ShortlistedAt.String), StatusChangedAt: rfc3339(p.StatusChangedAt.String),
+		Closed: p.ClosedAt.Valid,
+	}
+	if j.ApplyURL == "" {
+		j.ApplyURL = j.URL
+	}
+	changed, err := dbtime.Parse(p.StatusChangedAt.String)
+	if err != nil {
+		return TrackedJob{}, fmt.Errorf("read last status change of tracked job %d: %w", p.ID, err)
+	}
+	j.DaysSinceChange = wholeDays(now.Sub(changed))
+	// The window restarts when the user dismisses the suggestion.
+	quietSince := changed
+	if p.NoResponseDismissedAt.Valid {
+		dismissed, err := dbtime.Parse(p.NoResponseDismissedAt.String)
+		if err != nil {
+			return TrackedJob{}, fmt.Errorf("read no-response dismissal of tracked job %d: %w", p.ID, err)
+		}
+		if dismissed.After(quietSince) {
+			quietSince = dismissed
 		}
 	}
-	return fmt.Errorf("posting %d is not in the tracker", postingID)
+	j.SuggestNoResponse = j.Status == StatusApplied && wholeDays(now.Sub(quietSince)) >= window
+	return j, nil
+}
+
+// wholeDays is d in whole days, never below zero.
+func wholeDays(d time.Duration) int {
+	if d < 0 {
+		return 0
+	}
+	return int(d / (24 * time.Hour))
+}
+
+// runInTx runs fn on queries bound to one transaction, committing only if
+// fn succeeds.
+func runInTx(ctx context.Context, db *sql.DB, q *store.Queries, fn func(*store.Queries) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	if err := fn(q.WithTx(tx)); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }
