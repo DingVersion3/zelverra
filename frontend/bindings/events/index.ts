@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const ImportReading = "import:reading";
 
 /**
+ * Name of the custom event "localmodel:changed".
+ */
+export const LocalmodelChanged = "localmodel:changed";
+
+/**
  * Name of the custom event "postings:facts".
  */
 export const PostingsFacts = "postings:facts";
