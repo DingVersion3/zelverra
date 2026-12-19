@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -433,5 +434,75 @@ func TestPostingDetailShowsAnswers(t *testing.T) {
 	want := map[string]ReviewAnswer{"competitive pay": AnswerFine, "flexible location": AnswerSkip, "occasional travel": ""}
 	if !maps.Equal(got, want) {
 		t.Errorf("answers = %v, want %v", got, want)
+	}
+}
+
+// A rules_out answer hides its posting, so that posting's other questions
+// leave the queue the answer returns, a question it shared keeps only the
+// other postings, and posting detail shows the hidden posting's phrases as
+// not asked rather than waiting.
+func TestRulesOutReturnsTheQueueAfter(t *testing.T) {
+	e := newReviewEnv(t)
+	ctx := context.Background()
+	hidden := e.post(t, onsite("t:1", "Acme Robotics", "Backend Engineer"))
+	e.read(t, hidden, extract.Facts{Ambiguities: []extract.Ambiguity{
+		amb("salary", "competitive pay"), amb("work_modes", "flexible location"), amb("other", "occasional travel"),
+	}})
+	kept := e.post(t, onsite("t:2", "Globex", "Platform Engineer"))
+	e.read(t, kept, extract.Facts{Ambiguities: []extract.Ambiguity{amb("work_modes", "flexible location")}})
+
+	var key string
+	for _, q := range e.questions(t) {
+		if q.Phrase == "competitive pay" {
+			key = q.Key
+		}
+	}
+	res, err := e.review.AnswerQuestion(ctx, key, AnswerRulesOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Remaining != 1 || len(res.Questions) != 1 {
+		t.Fatalf("queue after = %d, %+v", res.Remaining, res.Questions)
+	}
+	q := res.Questions[0]
+	if q.Phrase != "flexible location" || len(q.Postings) != 1 || q.Postings[0].ID != kept {
+		t.Errorf("shared question = %+v", q)
+	}
+	if !slices.EqualFunc(res.Questions, e.questions(t), func(a, b ReviewQuestion) bool { return a.Key == b.Key }) {
+		t.Error("the returned queue differs from ListQuestions")
+	}
+	// The hidden posting's other questions are gone for good.
+	for _, q := range e.questions(t) {
+		if q.Phrase == "occasional travel" {
+			t.Error("a question for the hidden posting is still waiting")
+		}
+	}
+
+	waiting := func(id int64) map[string]bool {
+		t.Helper()
+		d, err := e.postings.GetPosting(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, a := range d.Facts.Ambiguities {
+			got[a.Phrase] = a.Waiting
+		}
+		return got
+	}
+	if got, want := waiting(hidden), map[string]bool{"competitive pay": false, "flexible location": false, "occasional travel": false}; !maps.Equal(got, want) {
+		t.Errorf("hidden posting waiting = %v", got)
+	}
+	if got := waiting(kept); !got["flexible location"] {
+		t.Errorf("kept posting waiting = %v", got)
+	}
+
+	// Answering the last question empties the queue: [] not null.
+	res, err = e.review.AnswerQuestion(ctx, q.Key, AnswerFine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Remaining != 0 || res.Questions == nil || len(res.Questions) != 0 {
+		t.Errorf("empty queue = %d, %#v", res.Remaining, res.Questions)
 	}
 }

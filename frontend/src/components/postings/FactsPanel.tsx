@@ -52,7 +52,13 @@ function splitAmbiguities(ambiguities: Ambiguity[] | null): {
   return { byField, other };
 }
 
-function AnswerLabel({ answer }: { answer: ReviewAnswer }) {
+function AnswerLabel({
+  answer,
+  waiting,
+}: {
+  answer: ReviewAnswer;
+  waiting: boolean;
+}) {
   switch (answer) {
     case ReviewAnswer.AnswerFine:
       return <Badge variant="success">Fine with you</Badge>;
@@ -61,6 +67,20 @@ function AnswerLabel({ answer }: { answer: ReviewAnswer }) {
     case ReviewAnswer.AnswerSkip:
       return <Badge variant="muted">Skipped</Badge>;
     default:
+      if (!waiting) {
+        return (
+          <Badge
+            variant="muted"
+            title="This posting is hidden, closed or a duplicate, so this isn't asked."
+          >
+            <span aria-hidden="true">Not asked</span>
+            <span className="sr-only">
+              Not asked. This posting is hidden, closed or a duplicate, so this
+              isn&apos;t asked.
+            </span>
+          </Badge>
+        );
+      }
       return (
         <Link
           to="/review"
@@ -90,7 +110,10 @@ function AmbiguityNotes({ items }: { items: Ambiguity[] }) {
           </p>
           <p className="text-sm text-muted-foreground">{ambiguity.question}</p>
           <div className="mt-1.5">
-            <AnswerLabel answer={ambiguity.answer} />
+            <AnswerLabel
+              answer={ambiguity.answer}
+              waiting={ambiguity.waiting}
+            />
           </div>
         </li>
       ))}
