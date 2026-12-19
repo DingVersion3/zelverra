@@ -150,6 +150,7 @@ func TestLocalModel(t *testing.T) {
 	}
 	pid := m.PID()
 	t.Logf("running at %s, pid %d", addr, pid)
+	logStartup(t, m)
 	if v, err := ollama.ServerVersion(ctx, addr); err != nil || v != ollama.PinnedVersion {
 		t.Fatalf("ServerVersion = %q, %v; want %s", v, err, ollama.PinnedVersion)
 	}
@@ -445,6 +446,24 @@ func logTail(m *ollama.Manager) string {
 		lines = lines[len(lines)-40:]
 	}
 	return "\nollama log:\n" + strings.Join(lines, "\n")
+}
+
+// logStartup logs the private copy's log up to the point it answered:
+// its settings, the graphics card search and the address. Nothing has
+// been asked of it yet, so the lines hold no prompts.
+func logStartup(t *testing.T, m *ollama.Manager) {
+	t.Helper()
+	b, err := os.ReadFile(m.LogPath())
+	if err != nil {
+		return
+	}
+	for i, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if i >= 60 {
+			t.Log("ollama: (more)")
+			return
+		}
+		t.Logf("ollama: %s", strings.TrimSpace(line))
+	}
 }
 
 // logCompute logs what the private copy ran the model on: the log's
