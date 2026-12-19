@@ -16,6 +16,7 @@ import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
 import { RulesPage } from "@/pages/RulesPage";
 import { SourcesPage } from "@/pages/SourcesPage";
+import { TrackerPage } from "@/pages/TrackerPage";
 import { TrackingPage } from "@/pages/TrackingPage";
 
 /** Screens that exist; every other nav item gets a placeholder. */
@@ -27,6 +28,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/ai-providers": AiProvidersPage,
   "/settings/tracking": TrackingPage,
   "/postings": PostingsPage,
+  "/tracker": TrackerPage,
   "/fact-bank": FactBankPage,
   "/import": ImportPage,
 };
