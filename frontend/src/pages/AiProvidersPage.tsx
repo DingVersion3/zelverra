@@ -159,6 +159,7 @@ export function AiProvidersPage() {
   };
 
   const openEdit = (slot: Slot) => {
+    if (slot.managed) return;
     setEditing(slot);
     setDialogOpen(true);
   };
