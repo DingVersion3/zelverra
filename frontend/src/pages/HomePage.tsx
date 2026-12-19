@@ -17,7 +17,6 @@ import { Events } from "@wailsio/runtime";
 import {
   HomeService,
   HomeSlotState,
-  SlotStatus,
   SourceService,
   type HomeView,
   type SourceFailure,
@@ -29,7 +28,6 @@ import { ErrorState } from "@/components/ErrorState";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
-import { SlotStatusBadge } from "@/components/router/SlotStatusBadge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -78,21 +76,6 @@ function CountCard({
       ) : null}
     </Link>
   );
-}
-
-/** Map the Home slot state onto the shared slot status badge. */
-function badgeStatusFor(state: HomeSlotState): SlotStatus {
-  switch (state) {
-    case HomeSlotState.HomeSlotActive:
-      return SlotStatus.SlotAvailable;
-    case HomeSlotState.HomeSlotCooling:
-      return SlotStatus.SlotCoolingDown;
-    case HomeSlotState.HomeSlotDown:
-      return SlotStatus.SlotKeyRefused;
-    case HomeSlotState.HomeSlotNone:
-    default:
-      return SlotStatus.SlotNotChecked;
-  }
 }
 
 /**
@@ -221,7 +204,6 @@ export function HomePage() {
 
   const { slot } = view;
   const tracked = view.tracked ?? [];
-  const badgeStatus = badgeStatusFor(slot.state);
 
   const newMatchesHint = view.lastVisit
     ? `Since ${formatDate(view.lastVisit) || view.lastVisit}`
@@ -330,26 +312,16 @@ export function HomePage() {
           aria-labelledby="home-ai-heading"
           className={cardClass}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2
-              id="home-ai-heading"
-              className="flex items-center gap-2 text-base font-semibold text-foreground"
-            >
-              <Cpu
-                className="size-4 text-muted-foreground"
-                aria-hidden="true"
-              />
-              AI
-            </h2>
-            <SlotStatusBadge
-              status={badgeStatus}
-              cooldownUntil={
-                slot.state === HomeSlotState.HomeSlotCooling
-                  ? slot.coolingUntil
-                  : undefined
-              }
+          <h2
+            id="home-ai-heading"
+            className="flex items-center gap-2 text-base font-semibold text-foreground"
+          >
+            <Cpu
+              className="size-4 text-muted-foreground"
+              aria-hidden="true"
             />
-          </div>
+            AI
+          </h2>
           <p className="mt-3 text-sm text-foreground">{aiMessage}</p>
         </section>
 
