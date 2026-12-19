@@ -203,6 +203,7 @@ export function TrackingPage() {
             triggerLabel="Remove all my data"
             triggerVariant="destructive"
             triggerSize="default"
+            triggerDisabled={removing}
             title="Remove all my data?"
             description="This deletes every posting, rule, source, AI provider and key, setting, and personal file on this computer. It cannot be undone."
             confirmLabel="Remove all my data"

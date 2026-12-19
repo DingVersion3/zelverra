@@ -347,15 +347,16 @@ export function TrackerPage() {
     setBusy(job.postingId, "remove");
     try {
       await TrackerService.RemoveFromTracker(job.postingId);
-      const currentDetailId =
-        detailState.status === "closed"
-          ? null
-          : detailState.status === "ready"
-            ? detailState.detail.job.postingId
-            : detailState.postingId;
-      if (currentDetailId === job.postingId) {
-        closeDetail();
-      }
+      setDetailState((prev) => {
+        if (prev.status === "closed") return prev;
+        const currentDetailId =
+          prev.status === "ready"
+            ? prev.detail.job.postingId
+            : prev.postingId;
+        if (currentDetailId !== job.postingId) return prev;
+        detailRequestRef.current += 1;
+        return { status: "closed" };
+      });
       await load({ silent: true });
       toast.success(`Removed ${job.title} from the tracker.`);
     } catch (err) {
