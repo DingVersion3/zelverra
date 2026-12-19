@@ -93,7 +93,15 @@ type PersonalStore struct {
 	reads  sync.WaitGroup
 	// stop cancels the running reading; set while one runs, under mu.
 	stop context.CancelCauseFunc
+	// quitting is set, under mu, once the app quits: no reading starts.
+	quitting bool
 }
+
+// errAppClosed stops a reading when the app quits.
+var errAppClosed = errors.New(readingClosedMsg)
+
+// readingClosedMsg is the error of a reading the app quit during.
+const readingClosedMsg = "the app closed before the reading finished: read the files again"
 
 // errConsentWithdrawn stops a reading when the cloud opt-in is withdrawn.
 var errConsentWithdrawn = errors.New("the reading was stopped because you withdrew the cloud opt-in. Read again to use a local model")
@@ -183,6 +191,21 @@ func (s *PersonalStore) hold() (release func()) {
 	}
 }
 
+// StopReading stops a running reading because the app is quitting, and
+// waits for it to record that it ended. No reading starts afterwards. A
+// reading that ignores the cancel keeps StopReading waiting, so the caller
+// bounds the wait (desktop.Stop); if the app exits first, the reading is
+// still "running" in the database and the next start marks it failed.
+func (s *PersonalStore) StopReading() {
+	s.mu.Lock()
+	s.quitting = true
+	if s.stop != nil {
+		s.stop(errAppClosed)
+	}
+	s.mu.Unlock()
+	s.reads.Wait()
+}
+
 // newKey deletes the data key and starts again with a new one, once the
 // data sealed with the old key is gone. Call it holding hold.
 func (s *PersonalStore) newKey(ctx context.Context) error {
@@ -212,7 +235,7 @@ func NewPersonalStore(ctx context.Context, conn *sql.DB, v *vault.Vault, deps Pe
 	s.vault.Store(v)
 	row, err := s.q.GetImportReading(ctx)
 	if err == nil && ReadingState(row.State) == ReadingRunning {
-		if err := s.saveReading(ctx, ReadingFailed, "the app closed before the reading finished: read the files again", nil, ""); err != nil {
+		if err := s.saveReading(ctx, ReadingFailed, readingClosedMsg, nil, ""); err != nil {
 			return nil, err
 		}
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -840,6 +863,9 @@ func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.quitting {
+		return ImportStatus{}, errors.New("the app is closing")
+	}
 	if st, err := s.importStatus(ctx); err != nil || st.Reading == ReadingRunning {
 		return st, err
 	}
@@ -876,6 +902,8 @@ func (s *PersonalStore) read(parent context.Context, docs []PersonalDoc) {
 	switch {
 	case errors.Is(context.Cause(parent), errConsentWithdrawn):
 		state, msg = ReadingFailed, "The reading was stopped because you withdrew the cloud opt-in. Read again to use a local model."
+	case errors.Is(context.Cause(parent), errAppClosed):
+		state, msg = ReadingFailed, readingClosedMsg
 	case err != nil:
 		state, msg = ReadingFailed, ai.PlainError(err, "")
 		if errors.Is(err, ai.ErrNoSlot) {

@@ -9,10 +9,12 @@ import (
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/desktop"
 	"github.com/DingVersion3/zelverra/internal/evals"
 	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/paths"
@@ -47,7 +49,10 @@ func emit(name string, data any) {
 }
 
 func main() {
-	ctx := context.Background()
+	// ctx ends when the app quits, which cancels the background loops and
+	// every request they have in flight.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	dataDir, err := paths.DataDir()
 	if err != nil {
@@ -157,6 +162,26 @@ func main() {
 		services.ExtractionEraseHook(extractor),
 	)
 
+	// Quitting (closing the window, or a signal) stops the app's work and
+	// waits for it only so long: nothing may keep Zelverra running once
+	// its window is gone. Wails runs this on the UI thread as the quit
+	// starts, before it shuts the services down; main runs it again once
+	// Run returns, in case Run ended without it.
+	var quitOnce sync.Once
+	stopWork := func() {
+		quitOnce.Do(func() {
+			desktop.Watchdog(desktop.ExitTimeout, nil)
+			cancel()
+			desktop.Stop(desktop.QuitTimeout,
+				desktop.Step{Name: "background work (source checks, AI reading of postings)", Stop: func() { background.Stop() }},
+				// Holding the poller stops "Check now" polls too, and is
+				// never released: no poll starts while the app quits.
+				desktop.Step{Name: "source checks", Stop: func() { checker.Hold() }},
+				desktop.Step{Name: "resume reading", Stop: personal.StopReading},
+			)
+		})
+	}
+
 	app = application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
@@ -182,7 +207,11 @@ func main() {
 		},
 		// Info, never Debug: at Debug, Wails logs every bound call's
 		// arguments, API keys included.
-		LogLevel: slog.LevelInfo,
+		LogLevel:   slog.LevelInfo,
+		OnShutdown: stopWork,
+		// Closing the last window quits the app on every platform; there
+		// is no tray icon to keep it running. (Linux and Windows quit on
+		// the last window closing unless told not to.)
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
@@ -198,12 +227,22 @@ func main() {
 		// The webview's own menu offers "Open link in new window", which
 		// would load untrusted job pages inside the app.
 		DefaultContextMenuDisabled: true,
+		// Minimise, maximise and close, as in any desktop app. These are
+		// the defaults, spelled out; on Linux, GTK draws the buttons, and
+		// showWindowButtons asks it for all three.
+		MinimiseButtonState: application.ButtonEnabled,
+		MaximiseButtonState: application.ButtonEnabled,
+		CloseButtonState:    application.ButtonEnabled,
+	})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		application.InvokeSync(showWindowButtons)
 	})
 
 	background.Start()
-	defer background.Stop()
 
-	if err := app.Run(); err != nil {
+	err = app.Run()
+	stopWork()
+	if err != nil {
 		log.Fatal(err)
 	}
 }
