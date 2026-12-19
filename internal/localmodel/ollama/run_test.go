@@ -1,0 +1,345 @@
+package ollama
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestStartStop(t *testing.T) {
+	m := installedManager(t)
+	envOut := filepath.Join(t.TempDir(), "env")
+	m.extraEnv = []string{"FAKE_ENV_OUT=" + envOut}
+	t.Setenv("ZELVERRA_TEST_SECRET", "do-not-pass")
+	t.Setenv("OLLAMA_ORIGINS", "*")
+	t.Setenv("OLLAMA_MODELS", "/somewhere/else")
+
+	addr, err := m.Start(t.Context())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	host, port, _ := net.SplitHostPort(addr)
+	if host != "127.0.0.1" || port == "11434" {
+		t.Fatalf("addr = %s, want 127.0.0.1 and a private port", addr)
+	}
+	if v, err := ServerVersion(t.Context(), addr); err != nil || v != PinnedVersion {
+		t.Fatalf("version = %q, %v", v, err)
+	}
+	if m.Addr() != addr || !m.Running() {
+		t.Fatal("Addr/Running disagree with Start")
+	}
+	// Start again returns the same server.
+	if again, err := m.Start(t.Context()); err != nil || again != addr {
+		t.Fatalf("second start = %q, %v", again, err)
+	}
+
+	b, err := os.ReadFile(envOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		env[k] = v
+	}
+	want := map[string]string{
+		"ARGS":              "serve",
+		"OLLAMA_HOST":       addr,
+		"OLLAMA_MODELS":     m.modelsDir(),
+		"OLLAMA_KEEP_ALIVE": keepAlive,
+		"OLLAMA_NO_CLOUD":   "1",
+		"HOME":              m.homeDir(),
+	}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+	for _, k := range []string{"ZELVERRA_TEST_SECRET", "OLLAMA_ORIGINS", "OLLAMA_NOPRUNE"} {
+		if _, ok := env[k]; ok {
+			t.Errorf("%s was passed to ollama", k)
+		}
+	}
+	if !strings.HasPrefix(env["CWD"], m.installDir()) {
+		t.Errorf("working folder = %q", env["CWD"])
+	}
+
+	began := time.Now()
+	if err := m.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if time.Since(began) > time.Second {
+		t.Errorf("a polite stop took %s", time.Since(began))
+	}
+	if m.Running() || m.Addr() != "" {
+		t.Fatal("still running after Stop")
+	}
+	if _, err := ServerVersion(t.Context(), addr); err == nil {
+		t.Fatal("server still answers after Stop")
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatalf("second stop: %v", err)
+	}
+	log, _ := os.ReadFile(m.LogPath())
+	if !strings.Contains(string(log), "Listening on") {
+		t.Fatalf("log = %q", log)
+	}
+	if _, err := os.Stat(m.pidFile()); !os.IsNotExist(err) {
+		t.Fatal("pid file left after Stop")
+	}
+}
+
+func TestStopIsBoundedWhenSIGTERMIsIgnored(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGTERM; Stop ends the job object")
+	}
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_MODE=ignore-term"}
+	addr, err := m.Start(t.Context())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	began := time.Now()
+	if err := m.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	took := time.Since(began)
+	if took < m.stopGrace || took > 3*time.Second {
+		t.Fatalf("stop took %s, want between the grace period and 3s", took)
+	}
+	if _, err := ServerVersion(t.Context(), addr); err == nil {
+		t.Fatal("server still answers after a forced stop")
+	}
+}
+
+func TestStartNotInstalled(t *testing.T) {
+	m := testManager(t, nil, "", []Asset{{Name: "x.tgz"}})
+	if _, err := m.Start(t.Context()); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("err = %v, want ErrNotInstalled", err)
+	}
+}
+
+func TestStartRetriesWhenProgramQuits(t *testing.T) {
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_MODE=exit"}
+	began := time.Now()
+	_, err := m.Start(t.Context())
+	if !errors.Is(err, errExitedEarly) {
+		t.Fatalf("err = %v, want errExitedEarly", err)
+	}
+	if time.Since(began) > 5*time.Second {
+		t.Fatalf("three failed starts took %s", time.Since(began))
+	}
+	log, _ := os.ReadFile(m.LogPath())
+	if strings.Count(string(log), "address already in use") != startAttempts {
+		t.Fatalf("want %d attempts in the log, got %q", startAttempts, log)
+	}
+}
+
+func TestStartRefusesWrongVersion(t *testing.T) {
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_VERSION=0.1.0"}
+	if _, err := m.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "not 0.40.24") {
+		t.Fatalf("err = %v", err)
+	}
+	if m.Running() {
+		t.Fatal("a wrong-version server was kept")
+	}
+}
+
+func TestStartTimesOut(t *testing.T) {
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_MODE=slow", "FAKE_DELAY=10s"}
+	m.startTimeout = 300 * time.Millisecond
+	began := time.Now()
+	if _, err := m.Start(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want a deadline error", err)
+	}
+	if time.Since(began) > 4*time.Second {
+		t.Fatalf("timed-out start took %s", time.Since(began))
+	}
+}
+
+func TestStopCancelsStart(t *testing.T) {
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_MODE=slow", "FAKE_DELAY=10s"}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := m.Start(context.Background())
+		errc <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mu.Lock()
+		starting := m.starting != nil
+		m.mu.Unlock()
+		if starting || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	began := time.Now()
+	if err := m.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	select {
+	case err := <-errc:
+		if !errors.Is(err, errStopped) {
+			t.Fatalf("Start err = %v, want errStopped", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start kept waiting after Stop")
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("stop during start took %s", took)
+	}
+	if m.Running() {
+		t.Fatal("running after Stop")
+	}
+}
+
+func TestStartRefusedWhileRemoving(t *testing.T) {
+	m := installedManager(t)
+	if err := m.beginChange(true); err != nil {
+		t.Fatal(err)
+	}
+	defer m.endChange()
+	if _, err := m.Start(t.Context()); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+}
+
+func TestInstallRefusedWhileRunning(t *testing.T) {
+	m := installedManager(t)
+	if _, err := m.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrRunning) {
+		t.Fatalf("err = %v, want ErrRunning", err)
+	}
+}
+
+func TestStartStopsStaleCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the job object already kills a stale copy on Windows")
+	}
+	m := installedManager(t)
+	// A copy left behind by a crashed run: started directly, its pid file
+	// written as Start writes it.
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	cmd := exec.Command(m.binary(), "serve")
+	cmd.Env = []string{"OLLAMA_HOST=" + staleAddr}
+	cmd.SysProcAttr = sysProcAttr()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	if err := waitFor(func() bool { _, err := ServerVersion(t.Context(), staleAddr); return err == nil }); err != nil {
+		t.Fatal("stale copy never answered")
+	}
+	line := strconv.Itoa(cmd.Process.Pid) + " " + staleAddr + "\n"
+	if err := os.WriteFile(m.pidFile(), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(t.Context()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale copy still running")
+	}
+}
+
+func TestStaleFileForAnotherProgramIsIgnored(t *testing.T) {
+	m := installedManager(t)
+	// The pid is ours (the test), but nothing answers at the address, so
+	// stopStale must not signal it.
+	line := strconv.Itoa(os.Getpid()) + " 127.0.0.1:1\n"
+	if err := os.WriteFile(m.pidFile(), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.stopStale()
+	if _, err := os.Stat(m.pidFile()); !os.IsNotExist(err) {
+		t.Fatal("stale pid file kept")
+	}
+}
+
+func TestFreePort(t *testing.T) {
+	for range 5 {
+		p, err := freePort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p <= 0 || p > 65535 {
+			t.Fatalf("port %d", p)
+		}
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
+		if err != nil {
+			t.Fatalf("port %d is not free: %v", p, err)
+		}
+		l.Close()
+	}
+}
+
+func TestCappedLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serve.log")
+	l, err := openCappedLog(path, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 30 {
+		if n, err := l.Write([]byte("0123456789")); n != 10 || err != nil {
+			t.Fatalf("write = %d, %v", n, err)
+		}
+	}
+	// A write bigger than the cap keeps only its end.
+	if n, _ := l.Write([]byte(strings.Repeat("a", 150) + "END")); n != 153 {
+		t.Fatalf("big write = %d", n)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, path + ".1"} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > 100 {
+			t.Errorf("%s is %d bytes, over the cap", filepath.Base(p), info.Size())
+		}
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.HasSuffix(string(b), "END") {
+		t.Errorf("log = %q", b)
+	}
+	// Writes after Close are dropped, not errors.
+	if n, err := l.Write([]byte("x")); n != 1 || err != nil {
+		t.Fatalf("write after close = %d, %v", n, err)
+	}
+}
+
+func waitFor(cond func() bool) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return errors.New("timed out")
+}
