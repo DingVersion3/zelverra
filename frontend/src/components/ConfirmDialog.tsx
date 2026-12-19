@@ -25,6 +25,8 @@ interface ConfirmDialogProps {
   triggerVariant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
   /** The trigger button's size. */
   triggerSize?: "default" | "sm" | "lg" | "icon";
+  /** Disables the trigger while another action on the same item is saving. */
+  triggerDisabled?: boolean;
   /** The dialog heading, usually an action like "Remove source". */
   title: string;
   /** Names what will be removed, in plain words. */
@@ -49,6 +51,7 @@ export function ConfirmDialog({
   triggerAriaLabel,
   triggerVariant = "ghost",
   triggerSize = "sm",
+  triggerDisabled = false,
   title,
   description,
   confirmLabel = "Remove",
@@ -82,6 +85,7 @@ export function ConfirmDialog({
           variant={triggerVariant}
           size={triggerSize}
           aria-label={triggerAriaLabel}
+          disabled={triggerDisabled}
           className={
             destructive && triggerVariant !== "destructive"
               ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
