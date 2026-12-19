@@ -230,6 +230,7 @@ export function GhostPage() {
           : prev,
       );
       toast.success(`${updated.summary.title} is back in Postings.`);
+      void load({ silent: true });
     } catch (err) {
       toast.error(cleanError(err));
     } finally {

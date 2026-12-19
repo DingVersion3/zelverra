@@ -93,6 +93,7 @@ export function PostingDetailPage() {
       if (!silent) setLoadState({ status: "loading" });
       try {
         const result = await PostingService.GetPosting(postingId);
+        if (result?.summary?.id !== postingId) return;
         setDetail(result);
         setLoadState({ status: "ready" });
       } catch {
@@ -122,6 +123,7 @@ export function PostingDetailPage() {
     setShortlisting(true);
     try {
       const updated = await PostingService.Shortlist(postingId);
+      if (updated?.id !== postingId) return;
       setDetail((prev) => (prev ? { ...prev, summary: updated } : prev));
     } catch (err) {
       toast.error(cleanError(err));
@@ -134,6 +136,7 @@ export function PostingDetailPage() {
     setReading(true);
     try {
       const updated = await PostingService.ReadPostingAgain(postingId);
+      if (updated?.summary?.id !== postingId) return;
       setDetail(updated);
     } catch (err) {
       toast.error(cleanError(err));
@@ -146,6 +149,7 @@ export function PostingDetailPage() {
     setUnflagging(true);
     try {
       const updated = await GhostService.Unflag(postingId);
+      if (updated?.summary?.id !== postingId) return;
       setDetail((prev) =>
         prev
           ? { ...prev, summary: updated.summary, ghost: updated.ghost }

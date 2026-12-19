@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, Plus, RefreshCw, Rss } from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
@@ -38,6 +38,7 @@ export function SourcesPage() {
   const [checking, setChecking] = useState<Set<number>>(new Set());
   const [paused, setPaused] = useState(false);
   const [pausedSaving, setPausedSaving] = useState(false);
+  const pausedEventReceived = useRef(false);
   const { refresh: refreshBanner } = useSourcesRefresh();
 
   const reloadSources = useCallback(async () => {
@@ -59,7 +60,7 @@ export function SourcesPage() {
       ]);
       setSources(sourceList ?? []);
       setTypes(typeList ?? []);
-      setPaused(checkingPaused ?? false);
+      if (!pausedEventReceived.current) setPaused(checkingPaused ?? false);
       setLoadState({ status: "ready" });
     } catch {
       setLoadState({ status: "error" });
@@ -95,6 +96,7 @@ export function SourcesPage() {
     const offPaused = Events.On(SourcesPaused, (event) => {
       const data = event.data as CheckingPausedEvent | undefined;
       if (typeof data?.paused !== "boolean") return;
+      pausedEventReceived.current = true;
       setPaused(data.paused);
     });
     return () => offPaused();
@@ -159,7 +161,6 @@ export function SourcesPage() {
     setPausedSaving(true);
     try {
       await SourceService.SetCheckingPaused(next);
-      setPaused(next);
     } catch {
       toast.error(next ? "Couldn't pause checking." : "Couldn't resume checking.");
     } finally {
