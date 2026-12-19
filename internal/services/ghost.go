@@ -2,9 +2,15 @@ package services
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
-	"slices"
-	"sync"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/ghost"
+	"github.com/DingVersion3/zelverra/internal/postings"
 )
 
 // GhostSignalKind is one reason a posting may be a ghost job: one that
@@ -97,32 +103,65 @@ type GhostLists struct {
 	AgeDays int `json:"ageDays"`
 }
 
-// GhostService serves the ghost and evergreen lists.
-//
-// Contract stub: it serves made-up postings until ghost scoring is built
-// on the database. Unflag changes only this stub's memory.
+// GhostService serves the ghost and evergreen lists. Scores, signals and
+// evergreen phrases are kept by a ghost.Scorer (see NewGhostScorer).
 type GhostService struct {
-	mu        sync.Mutex
-	ghosts    []GhostPosting
-	evergreen []EvergreenPosting
+	db       *sql.DB
+	q        *store.Queries
+	store    *postings.Store
+	settings *SettingsService
+	scorer   *ghost.Scorer
 }
 
-// NewGhostService returns the service.
-func NewGhostService() *GhostService {
-	return &GhostService{ghosts: stubGhosts(), evergreen: stubEvergreen()}
+// NewGhostService returns the service. scorer is woken after an un-flag;
+// it may be nil, in tests.
+func NewGhostService(conn *sql.DB, ps *postings.Store, scorer *ghost.Scorer) *GhostService {
+	q := store.New(conn)
+	// The service only reads the age threshold, so it needs no secrets or
+	// erase hooks.
+	return &GhostService{db: conn, q: q, store: ps, settings: &SettingsService{q: q}, scorer: scorer}
 }
 
-// GetGhostLists returns the flagged postings and the evergreen postings.
+// NewGhostScorer returns the scorer that keeps ghost scores and evergreen
+// phrases up to date, reading the age threshold GetGhostAgeDays gives.
+func NewGhostScorer(conn *sql.DB) *ghost.Scorer {
+	settings := &SettingsService{q: store.New(conn)}
+	return ghost.New(conn, func(ctx context.Context) (int, error) {
+		g, err := settings.GetGhostAgeDays(ctx)
+		return g.Days, err
+	}, func() time.Time { return nowFunc() })
+}
+
+// GetGhostLists returns the flagged postings, highest score first, and the
+// evergreen postings that are not flagged, newest first. Both hold what the
+// postings list would show without ghost scoring (open postings the rules
+// let through) and every tracked job.
 func (s *GhostService) GetGhostLists(ctx context.Context) (GhostLists, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := GhostLists{Ghosts: []GhostPosting{}, Evergreen: []EvergreenPosting{}, AgeDays: DefaultGhostAgeDays}
-	for _, g := range s.ghosts {
-		out.Ghosts = append(out.Ghosts, cloneGhost(g))
+	age, err := s.settings.GetGhostAgeDays(ctx)
+	if err != nil {
+		return GhostLists{}, err
 	}
-	for _, e := range s.evergreen {
-		e.Evergreen.Phrases = slices.Clone(e.Evergreen.Phrases)
-		out.Evergreen = append(out.Evergreen, e)
+	out := GhostLists{Ghosts: []GhostPosting{}, Evergreen: []EvergreenPosting{}, AgeDays: age.Days}
+	ids, err := s.q.ListFlaggedPostingIDs(ctx)
+	if err != nil {
+		return GhostLists{}, fmt.Errorf("list ghost postings: %w", err)
+	}
+	for _, id := range ids {
+		g, err := s.ghostPosting(ctx, id)
+		if err != nil {
+			return GhostLists{}, err
+		}
+		out.Ghosts = append(out.Ghosts, g)
+	}
+	if ids, err = s.q.ListEvergreenPostingIDs(ctx); err != nil {
+		return GhostLists{}, fmt.Errorf("list evergreen postings: %w", err)
+	}
+	for _, id := range ids {
+		r, err := s.store.Get(ctx, id)
+		if err != nil {
+			return GhostLists{}, err
+		}
+		out.Evergreen = append(out.Evergreen, EvergreenPosting{Summary: summary(r), Evergreen: evergreenInfo(r)})
 	}
 	return out, nil
 }
@@ -131,77 +170,67 @@ func (s *GhostService) GetGhostLists(ctx context.Context) (GhostLists, error) {
 // and Home's counts, and stays un-flagged whatever its score later. It
 // returns the posting with Flagged false and Unflagged true.
 func (s *GhostService) Unflag(ctx context.Context, postingID int64) (GhostPosting, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.ghosts, func(g GhostPosting) bool { return g.Summary.ID == postingID })
-	if i < 0 {
+	n, err := s.q.UnflagPosting(ctx, store.UnflagPostingParams{
+		GhostClearedAt: sql.NullString{String: dbtime.Format(nowFunc()), Valid: true}, ID: postingID,
+	})
+	if err != nil {
+		return GhostPosting{}, fmt.Errorf("un-flag posting %d: %w", postingID, err)
+	}
+	if n == 0 {
+		if _, err := s.store.Get(ctx, postingID); errors.Is(err, sql.ErrNoRows) {
+			return GhostPosting{}, fmt.Errorf("posting %d not found", postingID)
+		} else if err != nil {
+			return GhostPosting{}, err
+		}
 		return GhostPosting{}, fmt.Errorf("posting %d is not flagged as a ghost", postingID)
 	}
-	g := cloneGhost(s.ghosts[i])
-	s.ghosts = slices.Delete(s.ghosts, i, i+1)
-	g.Ghost.Flagged, g.Ghost.FlaggedAt, g.Ghost.Unflagged = false, "", true
-	g.Summary.GhostFlagged = false
-	return g, nil
+	s.scorer.Wake()
+	return s.ghostPosting(ctx, postingID)
 }
 
-func cloneGhost(g GhostPosting) GhostPosting {
-	g.Ghost.Signals = slices.Clone(g.Ghost.Signals)
-	g.Summary.Locations = slices.Clone(g.Summary.Locations)
-	g.Summary.WorkModes = slices.Clone(g.Summary.WorkModes)
-	return g
+func (s *GhostService) ghostPosting(ctx context.Context, id int64) (GhostPosting, error) {
+	r, err := s.store.Get(ctx, id)
+	if err != nil {
+		return GhostPosting{}, err
+	}
+	info, err := ghostInfo(ctx, s.q, r.Posting)
+	if err != nil {
+		return GhostPosting{}, err
+	}
+	return GhostPosting{Summary: summary(r), Ghost: info}, nil
+}
+
+// ghostInfo reads a posting's ghost score and signals.
+func ghostInfo(ctx context.Context, q *store.Queries, p store.Posting) (GhostInfo, error) {
+	info := emptyGhost()
+	info.Score = int(p.GhostScore)
+	info.Flagged = p.GhostFlaggedAt.Valid
+	if info.Flagged {
+		info.FlaggedAt = rfc3339(p.GhostFlaggedAt.String)
+	}
+	info.Unflagged = p.GhostClearedAt.Valid
+	rows, err := q.ListGhostSignals(ctx, p.ID)
+	if err != nil {
+		return GhostInfo{}, fmt.Errorf("read ghost signals of posting %d: %w", p.ID, err)
+	}
+	for _, r := range rows {
+		info.Signals = append(info.Signals, GhostSignal{
+			Kind: GhostSignalKind(r.Kind), Points: int(r.Points), Detail: r.Detail,
+			RelatedPostingID: r.RelatedPostingID.Int64, At: rfc3339(r.CreatedAt),
+		})
+	}
+	return info, nil
+}
+
+// evergreenInfo is a posting's evergreen phrases, as Get read them.
+func evergreenInfo(r postings.Row) EvergreenInfo {
+	info := emptyEvergreen()
+	info.Phrases = append(info.Phrases, r.EvergreenPhrases...)
+	info.Evergreen = len(info.Phrases) > 0
+	return info
 }
 
 // emptyGhost and emptyEvergreen are the zero values with empty lists.
 func emptyGhost() GhostInfo { return GhostInfo{Signals: []GhostSignal{}} }
 
 func emptyEvergreen() EvergreenInfo { return EvergreenInfo{Phrases: []string{}} }
-
-func stubSummary(id int64, title, company string, tier CompanyTier, location string, mode WorkMode, posted string) PostingSummary {
-	return PostingSummary{
-		ID: id, Title: title, Company: company, Locations: []string{location}, WorkModes: []WorkMode{mode},
-		Status: StatusFound, Tier: tier, FoundAt: posted, PostedAt: posted, SourceName: "Greenhouse: " + company,
-		URL: fmt.Sprintf("https://example.com/jobs/%d", id), CanShortlist: true,
-	}
-}
-
-func stubGhosts() []GhostPosting {
-	mk := func(s PostingSummary, flaggedAt string, signals ...GhostSignal) GhostPosting {
-		score := 0
-		for _, sg := range signals {
-			score += sg.Points
-		}
-		s.GhostFlagged, s.GhostScore = true, score
-		return GhostPosting{Summary: s, Ghost: GhostInfo{Score: score, Flagged: true, FlaggedAt: flaggedAt, Signals: signals}}
-	}
-	return []GhostPosting{
-		mk(stubSummary(9101, "Senior Backend Engineer", "Acme Robotics", TierMidsizeSmall, "Springfield, IL", WorkModeHybrid, "2026-09-20T09:00:00Z"),
-			"2026-12-02T08:00:00Z",
-			GhostSignal{Kind: GhostRepost, Points: 60, Detail: "Posted and closed twice before, last closed 3 August", RelatedPostingID: 9001, At: "2026-12-02T08:00:00Z"},
-			GhostSignal{Kind: GhostAge, Points: 40, Detail: "Open 74 days, past your 60-day threshold", At: "2026-12-02T08:00:00Z"},
-		),
-		mk(stubSummary(9102, "Platform Engineer", "Globex", TierBig, "Remote, US", WorkModeRemote, "2026-10-01T09:00:00Z"),
-			"2026-12-05T08:00:00Z",
-			GhostSignal{Kind: GhostNoResponseComeback, Points: 40, Detail: "You logged no response on this role in October, and it came back", RelatedPostingID: 9002, At: "2026-12-05T08:00:00Z"},
-			GhostSignal{Kind: GhostRepost, Points: 30, Detail: "Posted and closed once before, on 12 October", RelatedPostingID: 9002, At: "2026-12-05T08:00:00Z"},
-		),
-		mk(stubSummary(9103, "Software Engineer II", "Initech", TierMidsizeSmall, "Austin, TX", WorkModeOnsite, "2026-08-15T09:00:00Z"),
-			"2026-11-28T08:00:00Z",
-			GhostSignal{Kind: GhostAge, Points: 40, Detail: "Open 105 days, past your 60-day threshold", At: "2026-11-28T08:00:00Z"},
-			GhostSignal{Kind: GhostYearRound, Points: 30, Detail: "This role has been open across 290 days of history", At: "2026-11-28T08:00:00Z"},
-			GhostSignal{Kind: GhostRepost, Points: 30, Detail: "Posted and closed once before, on 2 March", RelatedPostingID: 9003, At: "2026-11-28T08:00:00Z"},
-		),
-	}
-}
-
-func stubEvergreen() []EvergreenPosting {
-	mk := func(s PostingSummary, phrases ...string) EvergreenPosting {
-		s.Evergreen = true
-		return EvergreenPosting{Summary: s, Evergreen: EvergreenInfo{Evergreen: true, Phrases: phrases}}
-	}
-	return []EvergreenPosting{
-		mk(stubSummary(9201, "Software Engineer (Talent Community)", "Globex", TierBig, "Remote, US", WorkModeRemote, "2026-11-10T09:00:00Z"),
-			"talent community", "always accepting applications"),
-		mk(stubSummary(9202, "Backend Developer, General Application", "Initech", TierMidsizeSmall, "Austin, TX", WorkModeHybrid, "2026-11-20T09:00:00Z"),
-			"general application"),
-	}
-}

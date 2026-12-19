@@ -10,6 +10,184 @@ import (
 	"database/sql"
 )
 
+const clearDuplicateEvergreenSignals = `-- name: ClearDuplicateEvergreenSignals :exec
+DELETE FROM evergreen_signals
+WHERE posting_id IN (SELECT id FROM postings WHERE duplicate_of IS NOT NULL)
+`
+
+func (q *Queries) ClearDuplicateEvergreenSignals(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearDuplicateEvergreenSignals)
+	return err
+}
+
+const clearDuplicateGhostScores = `-- name: ClearDuplicateGhostScores :exec
+UPDATE postings SET ghost_score = 0, ghost_flagged_at = NULL
+WHERE duplicate_of IS NOT NULL AND (ghost_score != 0 OR ghost_flagged_at IS NOT NULL)
+`
+
+func (q *Queries) ClearDuplicateGhostScores(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearDuplicateGhostScores)
+	return err
+}
+
+const clearDuplicateGhostSignals = `-- name: ClearDuplicateGhostSignals :exec
+DELETE FROM ghost_signals
+WHERE posting_id IN (SELECT id FROM postings WHERE duplicate_of IS NOT NULL)
+`
+
+// Duplicates are not scored: a posting hidden behind another copy loses
+// whatever it had before.
+func (q *Queries) ClearDuplicateGhostSignals(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearDuplicateGhostSignals)
+	return err
+}
+
+const createEvergreenSignal = `-- name: CreateEvergreenSignal :exec
+INSERT INTO evergreen_signals (posting_id, phrase, content_hash, created_at)
+VALUES (?, ?, ?, ?)
+`
+
+type CreateEvergreenSignalParams struct {
+	PostingID   int64
+	Phrase      string
+	ContentHash string
+	CreatedAt   string
+}
+
+func (q *Queries) CreateEvergreenSignal(ctx context.Context, arg CreateEvergreenSignalParams) error {
+	_, err := q.db.ExecContext(ctx, createEvergreenSignal,
+		arg.PostingID,
+		arg.Phrase,
+		arg.ContentHash,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const createGhostSignal = `-- name: CreateGhostSignal :exec
+INSERT INTO ghost_signals (posting_id, kind, points, detail, related_posting_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type CreateGhostSignalParams struct {
+	PostingID        int64
+	Kind             string
+	Points           int64
+	Detail           string
+	RelatedPostingID sql.NullInt64
+	CreatedAt        string
+}
+
+func (q *Queries) CreateGhostSignal(ctx context.Context, arg CreateGhostSignalParams) error {
+	_, err := q.db.ExecContext(ctx, createGhostSignal,
+		arg.PostingID,
+		arg.Kind,
+		arg.Points,
+		arg.Detail,
+		arg.RelatedPostingID,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const deleteEvergreenSignals = `-- name: DeleteEvergreenSignals :exec
+DELETE FROM evergreen_signals WHERE posting_id = ?
+`
+
+func (q *Queries) DeleteEvergreenSignals(ctx context.Context, postingID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteEvergreenSignals, postingID)
+	return err
+}
+
+const deleteGhostSignals = `-- name: DeleteGhostSignals :exec
+DELETE FROM ghost_signals WHERE posting_id = ?
+`
+
+func (q *Queries) DeleteGhostSignals(ctx context.Context, postingID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteGhostSignals, postingID)
+	return err
+}
+
+const listAllEvergreenSignals = `-- name: ListAllEvergreenSignals :many
+SELECT posting_id, phrase, content_hash
+FROM evergreen_signals
+ORDER BY posting_id, id
+`
+
+type ListAllEvergreenSignalsRow struct {
+	PostingID   int64
+	Phrase      string
+	ContentHash string
+}
+
+func (q *Queries) ListAllEvergreenSignals(ctx context.Context) ([]ListAllEvergreenSignalsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllEvergreenSignals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllEvergreenSignalsRow
+	for rows.Next() {
+		var i ListAllEvergreenSignalsRow
+		if err := rows.Scan(&i.PostingID, &i.Phrase, &i.ContentHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllGhostSignals = `-- name: ListAllGhostSignals :many
+SELECT posting_id, kind, points, detail, related_posting_id, created_at
+FROM ghost_signals
+ORDER BY posting_id, id
+`
+
+type ListAllGhostSignalsRow struct {
+	PostingID        int64
+	Kind             string
+	Points           int64
+	Detail           string
+	RelatedPostingID sql.NullInt64
+	CreatedAt        string
+}
+
+func (q *Queries) ListAllGhostSignals(ctx context.Context) ([]ListAllGhostSignalsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllGhostSignals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllGhostSignalsRow
+	for rows.Next() {
+		var i ListAllGhostSignalsRow
+		if err := rows.Scan(
+			&i.PostingID,
+			&i.Kind,
+			&i.Points,
+			&i.Detail,
+			&i.RelatedPostingID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClosedPostingSpans = `-- name: ListClosedPostingSpans :many
 SELECT coalesce(posted_at, first_seen_at) AS opened_at, closed_at
 FROM postings
@@ -46,4 +224,277 @@ func (q *Queries) ListClosedPostingSpans(ctx context.Context) ([]ListClosedPosti
 		return nil, err
 	}
 	return items, nil
+}
+
+const listCurrentEvergreenPhrases = `-- name: ListCurrentEvergreenPhrases :many
+SELECT e.phrase
+FROM evergreen_signals e JOIN postings p ON p.id = e.posting_id
+WHERE e.posting_id = ? AND e.content_hash = p.content_hash
+ORDER BY e.id
+`
+
+// The evergreen phrases found in a posting's current text.
+func (q *Queries) ListCurrentEvergreenPhrases(ctx context.Context, postingID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listCurrentEvergreenPhrases, postingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var phrase string
+		if err := rows.Scan(&phrase); err != nil {
+			return nil, err
+		}
+		items = append(items, phrase)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEvergreenPostingIDs = `-- name: ListEvergreenPostingIDs :many
+SELECT p.id FROM postings p
+WHERE p.ghost_flagged_at IS NULL
+  AND p.duplicate_of IS NULL
+  AND (p.shortlisted_at IS NOT NULL OR (p.closed_at IS NULL AND p.status != 'filtered_out'))
+  AND EXISTS (SELECT 1 FROM evergreen_signals e WHERE e.posting_id = p.id AND e.content_hash = p.content_hash)
+ORDER BY p.first_seen_at DESC, p.id DESC
+`
+
+func (q *Queries) ListEvergreenPostingIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listEvergreenPostingIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFlaggedPostingIDs = `-- name: ListFlaggedPostingIDs :many
+
+SELECT id FROM postings
+WHERE ghost_flagged_at IS NOT NULL
+  AND duplicate_of IS NULL
+  AND (shortlisted_at IS NOT NULL OR (closed_at IS NULL AND status != 'filtered_out'))
+ORDER BY ghost_score DESC, ghost_flagged_at DESC, id DESC
+`
+
+// The ghost and evergreen lists show what the postings list would show
+// without ghost scoring (open, not filtered out, not a duplicate) and
+// every tracked job.
+func (q *Queries) ListFlaggedPostingIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listFlaggedPostingIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGhostSignals = `-- name: ListGhostSignals :many
+SELECT kind, points, detail, related_posting_id, created_at
+FROM ghost_signals
+WHERE posting_id = ?
+ORDER BY points DESC, id
+`
+
+type ListGhostSignalsRow struct {
+	Kind             string
+	Points           int64
+	Detail           string
+	RelatedPostingID sql.NullInt64
+	CreatedAt        string
+}
+
+// One posting's signals, highest points first.
+func (q *Queries) ListGhostSignals(ctx context.Context, postingID int64) ([]ListGhostSignalsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGhostSignals, postingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGhostSignalsRow
+	for rows.Next() {
+		var i ListGhostSignalsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Points,
+			&i.Detail,
+			&i.RelatedPostingID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNoResponsePostingIDs = `-- name: ListNoResponsePostingIDs :many
+SELECT posting_id AS id FROM status_changes WHERE status = 'no_response'
+UNION
+SELECT id FROM postings WHERE status = 'no_response'
+`
+
+// Postings the user has logged no response on, now or at any time.
+func (q *Queries) ListNoResponsePostingIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listNoResponsePostingIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPostingsToScore = `-- name: ListPostingsToScore :many
+SELECT id, company, title, locations, status, content_hash, posted_at,
+       first_seen_at, last_seen_at, closed_at, ghost_score, ghost_flagged_at,
+       ghost_cleared_at
+FROM postings
+WHERE duplicate_of IS NULL
+ORDER BY id
+`
+
+type ListPostingsToScoreRow struct {
+	ID             int64
+	Company        string
+	Title          string
+	Locations      string
+	Status         string
+	ContentHash    string
+	PostedAt       sql.NullString
+	FirstSeenAt    string
+	LastSeenAt     string
+	ClosedAt       sql.NullString
+	GhostScore     int64
+	GhostFlaggedAt sql.NullString
+	GhostClearedAt sql.NullString
+}
+
+// Every non-duplicate posting, without its text, for one scoring pass.
+func (q *Queries) ListPostingsToScore(ctx context.Context) ([]ListPostingsToScoreRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPostingsToScore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPostingsToScoreRow
+	for rows.Next() {
+		var i ListPostingsToScoreRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Company,
+			&i.Title,
+			&i.Locations,
+			&i.Status,
+			&i.ContentHash,
+			&i.PostedAt,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.ClosedAt,
+			&i.GhostScore,
+			&i.GhostFlaggedAt,
+			&i.GhostClearedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setGhostScore = `-- name: SetGhostScore :exec
+UPDATE postings
+SET ghost_score = ?1,
+    ghost_flagged_at = CASE WHEN ghost_cleared_at IS NULL THEN ?2 ELSE NULL END
+WHERE id = ?3
+`
+
+type SetGhostScoreParams struct {
+	Score     int64
+	FlaggedAt sql.NullString
+	ID        int64
+}
+
+// A posting the user un-flagged is never flagged again.
+func (q *Queries) SetGhostScore(ctx context.Context, arg SetGhostScoreParams) error {
+	_, err := q.db.ExecContext(ctx, setGhostScore, arg.Score, arg.FlaggedAt, arg.ID)
+	return err
+}
+
+const unflagPosting = `-- name: UnflagPosting :execrows
+UPDATE postings SET ghost_cleared_at = ?, ghost_flagged_at = NULL
+WHERE id = ? AND ghost_flagged_at IS NOT NULL AND duplicate_of IS NULL
+`
+
+type UnflagPostingParams struct {
+	GhostClearedAt sql.NullString
+	ID             int64
+}
+
+func (q *Queries) UnflagPosting(ctx context.Context, arg UnflagPostingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unflagPosting, arg.GhostClearedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

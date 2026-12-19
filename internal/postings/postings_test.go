@@ -457,3 +457,29 @@ func TestLongTextIsCapped(t *testing.T) {
 		t.Errorf("stored %d bytes, valid UTF-8 %v", len(v.Description), utf8.ValidString(v.Description))
 	}
 }
+
+// TestOnChangeAfterClosing: a check that only closes postings still
+// reports a change, since ghost scoring reads when postings closed.
+func TestOnChangeAfterClosing(t *testing.T) {
+	ctx := context.Background()
+	s, conn, _ := setup(t)
+	src := addSource(t, conn, "greenhouse", `{"board":"acme"}`)
+	changes := 0
+	s.OnChange = func() { changes++ }
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{job("gh:acme:1", "Backend Engineer", "Build things.")}, Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Ingest(ctx, src, sources.Result{Postings: []sources.Posting{job("gh:acme:1", "Backend Engineer", "Build things.")}, Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 1 {
+		t.Fatalf("changes after a new posting and an unchanged check = %d, want 1", changes)
+	}
+	out, err := s.Ingest(ctx, src, sources.Result{Complete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Closed != 1 || changes != 2 {
+		t.Errorf("closed %d, changes %d; want 1 and 2", out.Closed, changes)
+	}
+}

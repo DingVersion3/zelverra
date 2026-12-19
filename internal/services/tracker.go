@@ -117,6 +117,11 @@ type TrackerService struct {
 	q        *store.Queries
 	store    *postings.Store
 	settings *SettingsService
+
+	// Rescore, when set, is called after a change ghost scoring reads: a
+	// no response logged or taken back, or a job removed with its history.
+	// It must not block.
+	Rescore func()
 }
 
 // NewTrackerService returns the service. ps re-runs the rules over a
@@ -251,6 +256,7 @@ func (s *TrackerService) SetJobStatus(ctx context.Context, postingID int64, stat
 	if !slices.Contains(TrackerStatuses, status) {
 		return TrackedJobDetail{}, fmt.Errorf("%q is not a tracker status", status)
 	}
+	var prev PostingStatus
 	err := runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
 		p, err := q.GetTrackedPosting(ctx, postingID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -259,7 +265,7 @@ func (s *TrackerService) SetJobStatus(ctx context.Context, postingID int64, stat
 		if err != nil {
 			return fmt.Errorf("read tracked job %d: %w", postingID, err)
 		}
-		if PostingStatus(p.Status) == status {
+		if prev = PostingStatus(p.Status); prev == status {
 			return nil
 		}
 		at := dbtime.Format(nowFunc())
@@ -276,7 +282,16 @@ func (s *TrackerService) SetJobStatus(ctx context.Context, postingID int64, stat
 	if err != nil {
 		return TrackedJobDetail{}, err
 	}
+	if prev != status && (prev == StatusNoResponse || status == StatusNoResponse) {
+		s.rescore()
+	}
 	return s.GetTrackedJob(ctx, postingID)
+}
+
+func (s *TrackerService) rescore() {
+	if s.Rescore != nil {
+		s.Rescore()
+	}
 }
 
 // DismissNoResponse hides the no-response suggestion for a job. It comes
@@ -313,6 +328,7 @@ func (s *TrackerService) RemoveFromTracker(ctx context.Context, postingID int64)
 	if err != nil {
 		return err
 	}
+	s.rescore()
 	// Back in the postings list, it lands where the rules put it.
 	if err := s.store.Rejudge(ctx, postingID); err != nil {
 		return fmt.Errorf("run the rules over job %d after removing it from the tracker: %w", postingID, err)
@@ -330,7 +346,8 @@ func trackedJob(p store.Posting, now time.Time, window int) (TrackedJob, error) 
 		PostingID: p.ID, Title: p.Title, Company: p.Company, Tier: CompanyTier(p.Tier), Status: PostingStatus(p.Status),
 		URL: p.Url, ApplyURL: p.ApplyUrl,
 		ShortlistedAt: rfc3339(p.ShortlistedAt.String), StatusChangedAt: rfc3339(p.StatusChangedAt.String),
-		Closed: p.ClosedAt.Valid,
+		Closed:       p.ClosedAt.Valid,
+		GhostFlagged: p.GhostFlaggedAt.Valid, GhostScore: int(p.GhostScore),
 	}
 	if j.ApplyURL == "" {
 		j.ApplyURL = j.URL

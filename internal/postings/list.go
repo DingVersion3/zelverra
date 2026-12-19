@@ -49,14 +49,23 @@ type Row struct {
 	LocationList []string
 	WorkModeList []string
 	SourceName   string
+	// Evergreen is true when evergreen phrases were found in the current
+	// text. EvergreenPhrases lists them, filled by Get only.
+	Evergreen        bool
+	EvergreenPhrases []string
 }
 
+// evergreenSQL is true for a posting whose current text has evergreen
+// phrases.
+const evergreenSQL = "EXISTS (SELECT 1 FROM evergreen_signals e WHERE e.posting_id = p.id AND e.content_hash = p.content_hash)"
+
 // List returns one page of postings, newest first by default, and the total
-// count matching q. Duplicates are never listed.
+// count matching q. Duplicates and ghost-flagged postings are never listed;
+// evergreen postings come after the rest, each part in the order asked for.
 func (s *Store) List(ctx context.Context, q Query) ([]Row, int, error) {
 	var where []string
 	var args []any
-	where = append(where, "p.duplicate_of IS NULL")
+	where = append(where, "p.duplicate_of IS NULL", "p.ghost_flagged_at IS NULL")
 	if !q.IncludeClosed {
 		where = append(where, "p.closed_at IS NULL")
 	}
@@ -114,11 +123,12 @@ func (s *Store) List(ctx context.Context, q Query) ([]Row, int, error) {
 SELECT p.id, p.source_id, p.external_key, p.company, p.title, p.locations, p.work_modes,
        p.salary, p.url, p.apply_url, p.status, p.content_hash, p.duplicate_of, p.posted_at,
        p.first_seen_at, p.last_seen_at, p.closed_at, p.tier, p.filter_code, p.filter_rule_id,
-       p.filter_detail, COALESCE(s.name, '')
+       p.filter_detail, p.ghost_score, p.ghost_flagged_at, p.ghost_cleared_at,
+       COALESCE(s.name, ''), %s AS evergreen
 FROM postings p LEFT JOIN sources s ON s.id = p.source_id
 WHERE %s
-ORDER BY %s %s, p.id %s
-LIMIT ? OFFSET ?`, cond, col, dir, dir)
+ORDER BY evergreen ASC, %s %s, p.id %s
+LIMIT ? OFFSET ?`, evergreenSQL, cond, col, dir, dir)
 	rows, err := s.db.QueryContext(ctx, sqlText, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list postings: %w", err)
@@ -131,7 +141,8 @@ LIMIT ? OFFSET ?`, cond, col, dir, dir)
 		if err := rows.Scan(&p.ID, &p.SourceID, &p.ExternalKey, &p.Company, &p.Title, &p.Locations, &p.WorkModes,
 			&p.Salary, &p.Url, &p.ApplyUrl, &p.Status, &p.ContentHash, &p.DuplicateOf, &p.PostedAt,
 			&p.FirstSeenAt, &p.LastSeenAt, &p.ClosedAt, &p.Tier, &p.FilterCode, &p.FilterRuleID,
-			&p.FilterDetail, &r.SourceName); err != nil {
+			&p.FilterDetail, &p.GhostScore, &p.GhostFlaggedAt, &p.GhostClearedAt,
+			&r.SourceName, &r.Evergreen); err != nil {
 			return nil, 0, fmt.Errorf("read posting row: %w", err)
 		}
 		if err := r.decode(); err != nil {
@@ -159,6 +170,13 @@ func (s *Store) Get(ctx context.Context, id int64) (Row, error) {
 		}
 		r.SourceName = src.Name
 	}
+	if r.EvergreenPhrases, err = s.q.ListCurrentEvergreenPhrases(ctx, id); err != nil {
+		return Row{}, fmt.Errorf("read evergreen phrases of posting %d: %w", id, err)
+	}
+	if r.EvergreenPhrases == nil {
+		r.EvergreenPhrases = []string{}
+	}
+	r.Evergreen = len(r.EvergreenPhrases) > 0
 	return r, r.decode()
 }
 

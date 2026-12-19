@@ -14,9 +14,10 @@ SELECT count(*) FROM postings
 WHERE closed_at IS NULL
   AND duplicate_of IS NULL
   AND status IN ('found', 'needs_your_call')
+  AND ghost_flagged_at IS NULL
 `
 
-// Open, non-duplicate postings that passed the rules, with or without a
+// Open, non-duplicate, unflagged postings that passed the rules, with or without a
 // question waiting.
 func (q *Queries) CountMatches(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countMatches)
@@ -30,10 +31,11 @@ SELECT count(*) FROM postings
 WHERE closed_at IS NULL
   AND duplicate_of IS NULL
   AND status = 'found'
+  AND ghost_flagged_at IS NULL
   AND first_seen_at > ?1
 `
 
-// Open, non-duplicate postings that passed the rules with no question
+// Open, non-duplicate, unflagged postings that passed the rules with no question
 // waiting, first seen after since (stored time text; ” counts them all).
 func (q *Queries) CountNewMatches(ctx context.Context, since string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countNewMatches, since)

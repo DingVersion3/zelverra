@@ -94,7 +94,9 @@ func main() {
 	})
 	extractor := extract.NewWorker(conn, aiRouter, postingStore.Rejudge)
 	extractor.OnFacts = func(n int) { emit(services.EventFactsReady, services.FactsReadyEvent{Count: n}) }
-	postingStore.OnChange = extractor.Wake
+	// Ghost scoring runs after the same changes, at start, and hourly.
+	scorer := services.NewGhostScorer(conn)
+	postingStore.OnChange = func() { extractor.Wake(); scorer.Wake() }
 	// Private feed tokens saved in plain text by an older version move
 	// into the credential store before anything reads the settings.
 	if n, err := checker.MovePrivateParts(ctx); err != nil {
@@ -142,6 +144,7 @@ func main() {
 		}
 		var wg sync.WaitGroup
 		wg.Go(func() { extractor.Run(ctx) })
+		wg.Go(func() { scorer.Run(ctx) })
 		checker.Run(ctx)
 		wg.Wait()
 	})
@@ -161,6 +164,10 @@ func main() {
 		services.RouterEraseHook(routerService, aiRouter),
 		services.ExtractionEraseHook(extractor),
 	)
+
+	settings.Rescore = scorer.Wake
+	tracker := services.NewTrackerService(conn, postingStore)
+	tracker.Rescore = scorer.Wake
 
 	// Quitting (closing the window, or a signal) stops the app's work and
 	// waits for it only so long: nothing may keep Zelverra running once
@@ -194,9 +201,9 @@ func main() {
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 			application.NewService(services.NewSystemService()),
 			application.NewService(review),
-			application.NewService(services.NewTrackerService(conn, postingStore)),
+			application.NewService(tracker),
 			application.NewService(services.NewHomeService(conn, review.CountQuestions, aiRouter.Now)),
-			application.NewService(services.NewGhostService()),
+			application.NewService(services.NewGhostService(conn, postingStore, scorer)),
 			application.NewService(factBank),
 			application.NewService(importer),
 			application.NewService(consent),
