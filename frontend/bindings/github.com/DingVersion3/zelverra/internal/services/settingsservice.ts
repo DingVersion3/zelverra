@@ -15,6 +15,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * GetNoResponseDays returns how many days an applied job waits with
+ * nothing logged before the tracker suggests no response: 14 to 30, and 21
+ * until the user picks.
+ */
+export function GetNoResponseDays(): $CancellablePromise<number> {
+    return $Call.ByID(4101292095);
+}
+
+/**
  * GetPostingsPageSize returns how many postings the list shows a page:
  * 25, 50 or 100, and 25 until the user picks.
  */
@@ -27,6 +36,25 @@ export function GetPostingsPageSize(): $CancellablePromise<number> {
  */
 export function GetTheme(): $CancellablePromise<$models.Theme> {
     return $Call.ByID(4058788725);
+}
+
+/**
+ * RemoveAllData deletes everything Zelverra stored: every posting, rule,
+ * source, AI slot, setting and personal file, and every key and secret in
+ * the system's credential store. The app is then as on first run; reload
+ * to the start screen when it returns.
+ * 
+ * Contract stub: it deletes nothing yet.
+ */
+export function RemoveAllData(): $CancellablePromise<void> {
+    return $Call.ByID(4091978311);
+}
+
+/**
+ * SetNoResponseDays saves the no-response window: 14 to 30 days.
+ */
+export function SetNoResponseDays(days: number): $CancellablePromise<void> {
+    return $Call.ByID(2768208915, days);
 }
 
 /**

@@ -51,27 +51,31 @@ type PersonalFile struct {
 }
 
 type Posting struct {
-	ID           int64
-	SourceID     sql.NullInt64
-	ExternalKey  string
-	Company      string
-	Title        string
-	Locations    string
-	WorkModes    string
-	Salary       string
-	Url          string
-	ApplyUrl     string
-	Status       string
-	ContentHash  string
-	DuplicateOf  sql.NullInt64
-	PostedAt     sql.NullString
-	FirstSeenAt  string
-	LastSeenAt   string
-	ClosedAt     sql.NullString
-	Tier         string
-	FilterCode   string
-	FilterRuleID sql.NullInt64
-	FilterDetail string
+	ID                    int64
+	SourceID              sql.NullInt64
+	ExternalKey           string
+	Company               string
+	Title                 string
+	Locations             string
+	WorkModes             string
+	Salary                string
+	Url                   string
+	ApplyUrl              string
+	Status                string
+	ContentHash           string
+	DuplicateOf           sql.NullInt64
+	PostedAt              sql.NullString
+	FirstSeenAt           string
+	LastSeenAt            string
+	ClosedAt              sql.NullString
+	Tier                  string
+	FilterCode            string
+	FilterRuleID          sql.NullInt64
+	FilterDetail          string
+	ShortlistedAt         sql.NullString
+	SnapshotVersionID     sql.NullInt64
+	StatusChangedAt       sql.NullString
+	NoResponseDismissedAt sql.NullString
 }
 
 type PostingFact struct {
@@ -111,6 +115,14 @@ type ProviderSlot struct {
 	LastError     string
 }
 
+type ReviewSkip struct {
+	PostingID   int64
+	Field       string
+	NormPhrase  string
+	ContentHash string
+	CreatedAt   string
+}
+
 type Rule struct {
 	ID        int64
 	Kind      string
@@ -118,6 +130,8 @@ type Rule struct {
 	NormValue string
 	CreatedAt string
 	UpdatedAt string
+	Field     string
+	Answer    string
 }
 
 type SecretFallback struct {
@@ -154,4 +168,11 @@ type SourceRun struct {
 	Fetched         int64
 	NewPostings     int64
 	ChangedPostings int64
+}
+
+type StatusChange struct {
+	ID        int64
+	PostingID int64
+	Status    string
+	ChangedAt string
 }

@@ -128,15 +128,20 @@ type FilterSummary struct {
 	BySeniority    int `json:"bySeniority"`    // seniority levels and years of experience
 	ByWhere        int `json:"byWhere"`        // work modes and locations
 	ByKeyword      int `json:"byKeyword"`      // keywords, either kind
+	ByAnswer       int `json:"byAnswer"`       // review queue answers that rule a posting out
 	NoTitleMatch   int `json:"noTitleMatch"`   // has none of the title include words
 	NoKeywordMatch int `json:"noKeywordMatch"` // has none of the keyword include words
 }
 
 // RulesView is everything on the Rules screen.
 type RulesView struct {
+	// Rules are the word and place lists; answer rules are in SavedAnswers.
 	Rules    []Rule        `json:"rules"`
 	Settings RuleSettings  `json:"settings"`
 	Summary  FilterSummary `json:"summary"`
+	// SavedAnswers are the rules saved from review queue answers, newest
+	// first. DeleteRule removes one by its ID.
+	SavedAnswers []SavedAnswer `json:"savedAnswers"`
 }
 
 // RulesService reads and changes the user's rules. Every change re-runs the
@@ -275,7 +280,7 @@ func (s *RulesService) view(ctx context.Context, c postings.FilterCounts) (Rules
 	if err != nil {
 		return RulesView{}, err
 	}
-	v := RulesView{Rules: []Rule{}, Summary: summarize(c), Settings: RuleSettings{Levels: []SeniorityLevel{}, WorkModes: []WorkMode{}, MaxYearsRequired: settings.MaxYearsRequired}}
+	v := RulesView{Rules: []Rule{}, SavedAnswers: []SavedAnswer{}, Summary: summarize(c), Settings: RuleSettings{Levels: []SeniorityLevel{}, WorkModes: []WorkMode{}, MaxYearsRequired: settings.MaxYearsRequired}}
 	for _, r := range rows {
 		v.Rules = append(v.Rules, Rule{ID: r.ID, Kind: RuleKind(r.Kind), Value: r.Value, FilteredOut: c.ByRule[r.ID], CreatedAt: rfc3339(r.CreatedAt)})
 	}

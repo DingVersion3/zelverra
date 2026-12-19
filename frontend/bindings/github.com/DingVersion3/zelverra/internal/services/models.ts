@@ -15,9 +15,25 @@ export interface Ambiguity {
     "phrase": string;
 
     /**
-     * Question asks the user what it means for them, in plain words.
+     * Question is written by the app from Field (see FieldQuestion), never
+     * the model's own wording, so a posting cannot put words in it.
      */
     "question": string;
+}
+
+/**
+ * AnswerResult is what answering a question did.
+ */
+export interface AnswerResult {
+    /**
+     * Saved is the rule the answer created; null for skip.
+     */
+    "saved": SavedAnswer | null;
+
+    /**
+     * Remaining is how many questions are still waiting.
+     */
+    "remaining": number;
 }
 
 /**
@@ -401,6 +417,11 @@ export interface FilterSummary {
     "byKeyword": number;
 
     /**
+     * review queue answers that rule a posting out
+     */
+    "byAnswer": number;
+
+    /**
      * has none of the title include words
      */
     "noTitleMatch": number;
@@ -409,6 +430,92 @@ export interface FilterSummary {
      * has none of the keyword include words
      */
     "noKeywordMatch": number;
+}
+
+/**
+ * HomeSlot is the AI slot Home names: the one reading postings now, or the
+ * one back first when all are cooling down.
+ */
+export interface HomeSlot {
+    "state": HomeSlotState;
+
+    /**
+     * SlotID and Model are empty when State is none.
+     */
+    "slotId": number;
+    "model": string;
+
+    /**
+     * CoolingUntil is when the slot is back, RFC 3339; empty unless
+     * State is cooling.
+     */
+    "coolingUntil": string;
+}
+
+/**
+ * HomeSlotState is how the AI slot Home names is doing.
+ */
+export enum HomeSlotState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * no slot is set up
+     */
+    HomeSlotNone = "none",
+
+    /**
+     * this slot is reading postings
+     */
+    HomeSlotActive = "active",
+
+    /**
+     * every slot is cooling down; this one is back first
+     */
+    HomeSlotCooling = "cooling",
+
+    /**
+     * no slot can read postings (keys refused, checks failed)
+     */
+    HomeSlotDown = "down",
+};
+
+/**
+ * HomeView is everything on the Home screen. Failing sources come from
+ * SourceService.FailingSources, as for the shared failure banner.
+ */
+export interface HomeView {
+    /**
+     * FirstRun is true until a source has been checked once: show the
+     * prompt to set up rules and sources instead of the counts.
+     */
+    "firstRun": boolean;
+
+    /**
+     * NewMatches is how many postings passed the rules with no question
+     * waiting since the previous visit (see MarkHomeVisited).
+     */
+    "newMatches": number;
+
+    /**
+     * LastVisit is the previous visit, RFC 3339; empty on the first.
+     */
+    "lastVisit": string;
+
+    /**
+     * QuestionsWaiting is how many review queue questions wait.
+     */
+    "questionsWaiting": number;
+
+    /**
+     * Matches is every open posting that passed the rules; Tracked counts
+     * the tracker by status, in TrackerStatuses order.
+     */
+    "matches": number;
+    "tracked": TrackerCount[] | null;
+    "slot": HomeSlot;
 }
 
 /**
@@ -477,6 +584,11 @@ export interface PostingDetail {
      */
     "description": string;
     "facts": PostingFacts;
+
+    /**
+     * Skills compares Facts.Stack with the user's skills.
+     */
+    "skills": SkillCompare;
     "versions": PostingVersion[] | null;
 }
 
@@ -581,6 +693,19 @@ export interface PostingQuery {
      */
     "limit": number;
     "offset": number;
+}
+
+/**
+ * PostingSnapshot is a posting's text as it was when it was shortlisted.
+ */
+export interface PostingSnapshot {
+    "title": string;
+    "description": string;
+
+    /**
+     * when Zelverra saw this text, RFC 3339
+     */
+    "seenAt": string;
 }
 
 /**
@@ -733,6 +858,81 @@ export enum ReadingState {
 };
 
 /**
+ * ReviewAnswer is the user's answer to a review question.
+ */
+export enum ReviewAnswer {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * AnswerFine saves a rule: postings using this phrase for this fact
+     * pass on it, and the question is not asked again.
+     */
+    AnswerFine = "fine",
+
+    /**
+     * AnswerRulesOut saves a rule: postings using this phrase for this fact
+     * are hidden, with the rule named as the reason.
+     */
+    AnswerRulesOut = "rules_out",
+
+    /**
+     * AnswerSkip saves no rule. The question is dropped for the postings
+     * it lists, which are judged as if the phrase were fine; the same
+     * phrase in another posting, or in one of these after its text
+     * changes, is asked again.
+     */
+    AnswerSkip = "skip",
+};
+
+/**
+ * ReviewPosting is one posting a review question is about.
+ */
+export interface ReviewPosting {
+    "id": number;
+    "title": string;
+    "company": string;
+    "url": string;
+}
+
+/**
+ * ReviewQuestion is one unclear phrase, asked once for every posting that
+ * uses it for the same fact.
+ */
+export interface ReviewQuestion {
+    /**
+     * Key names the question in AnswerQuestion. It stays the same while
+     * the field and phrase do.
+     */
+    "key": string;
+    "field": FactField;
+
+    /**
+     * FieldLabel is the fact in words, such as "Work mode".
+     */
+    "fieldLabel": string;
+
+    /**
+     * Phrase is the exact words from the posting.
+     */
+    "phrase": string;
+
+    /**
+     * Question is written by the app from the field, such as "Is this work
+     * mode fine for you?". Show it beside the quoted phrase.
+     */
+    "question": string;
+
+    /**
+     * Postings are the postings that use the phrase, newest first; never
+     * empty.
+     */
+    "postings": ReviewPosting[] | null;
+}
+
+/**
  * RouterView is the AI providers and router screen.
  */
 export interface RouterView {
@@ -863,9 +1063,18 @@ export interface RuleSettings {
  * RulesView is everything on the Rules screen.
  */
 export interface RulesView {
+    /**
+     * Rules are the word and place lists; answer rules are in SavedAnswers.
+     */
     "rules": Rule[] | null;
     "settings": RuleSettings;
     "summary": FilterSummary;
+
+    /**
+     * SavedAnswers are the rules saved from review queue answers, newest
+     * first. DeleteRule removes one by its ID.
+     */
+    "savedAnswers": SavedAnswer[] | null;
 }
 
 /**
@@ -903,6 +1112,35 @@ export enum SalaryPeriod {
     SalaryMonth = "month",
     SalaryYear = "year",
 };
+
+/**
+ * SavedAnswer is a rule saved from a review queue answer. The Rules screen
+ * lists them; RulesService.DeleteRule removes one, and its question comes
+ * back for postings that still use the phrase.
+ */
+export interface SavedAnswer {
+    "id": number;
+    "field": FactField;
+    "fieldLabel": string;
+    "phrase": string;
+
+    /**
+     * fine or rules_out, never skip
+     */
+    "answer": ReviewAnswer;
+
+    /**
+     * Summary is the rule in words, such as `"flexible location" on work
+     * mode is fine with you`.
+     */
+    "summary": string;
+
+    /**
+     * FilteredOut is how many open postings this answer hides; 0 for fine.
+     */
+    "filteredOut": number;
+    "createdAt": string;
+}
 
 /**
  * Seniority is a seniority level read from a posting: intern, entry, mid,
@@ -953,6 +1191,26 @@ export enum SeniorityLevel {
 export interface Skill {
     "id": number;
     "name": string;
+}
+
+/**
+ * SkillCompare compares a posting's stack with the skills the user is
+ * applying with (Rules screen). Matching ignores case, spacing and
+ * punctuation, so "Node.js" matches "nodejs".
+ */
+export interface SkillCompare {
+    /**
+     * Matched are stack items the user has; Missing are the rest. Both in
+     * the posting's order, empty (never null) until extraction is done.
+     */
+    "matched": string[] | null;
+    "missing": string[] | null;
+
+    /**
+     * NoSkills is true when the user has saved no skills, so there is
+     * nothing to compare with: link to Rules.
+     */
+    "noSkills": boolean;
 }
 
 /**
@@ -1235,6 +1493,18 @@ export interface SourceType {
 }
 
 /**
+ * StatusChange is one entry in a tracked job's status history.
+ */
+export interface StatusChange {
+    "status": PostingStatus;
+
+    /**
+     * RFC 3339
+     */
+    "at": string;
+}
+
+/**
  * Theme is the user's colour scheme choice.
  */
 export enum Theme {
@@ -1247,6 +1517,139 @@ export enum Theme {
     ThemeLight = "light",
     ThemeDark = "dark",
 };
+
+/**
+ * TrackedJob is one row of the tracker.
+ */
+export interface TrackedJob {
+    "postingId": number;
+    "title": string;
+    "company": string;
+    "tier": CompanyTier;
+    "status": PostingStatus;
+
+    /**
+     * URL is the posting; ApplyURL is where to apply, the posting's own
+     * URL when the source gives no separate apply link. Open both in the
+     * system browser.
+     */
+    "url": string;
+    "applyUrl": string;
+
+    /**
+     * ShortlistedAt is when it entered the tracker; StatusChangedAt is the
+     * last status change. Both RFC 3339.
+     */
+    "shortlistedAt": string;
+    "statusChangedAt": string;
+
+    /**
+     * Closed is true when the posting has left its board; the snapshot
+     * still holds its text.
+     */
+    "closed": boolean;
+
+    /**
+     * SuggestNoResponse is true when the job has been applied for with
+     * nothing logged for the no-response window: offer to mark it no
+     * response, or to dismiss the suggestion.
+     */
+    "suggestNoResponse": boolean;
+
+    /**
+     * DaysSinceChange is whole days since StatusChangedAt.
+     */
+    "daysSinceChange": number;
+}
+
+/**
+ * TrackedJobDetail is one tracked job with its snapshot and history.
+ */
+export interface TrackedJobDetail {
+    "job": TrackedJob;
+    "snapshot": PostingSnapshot;
+
+    /**
+     * History is every status change, oldest first; the first is
+     * shortlisted.
+     */
+    "history": StatusChange[] | null;
+}
+
+/**
+ * TrackerCount is how many tracked jobs have one status.
+ */
+export interface TrackerCount {
+    "status": PostingStatus;
+    "count": number;
+}
+
+/**
+ * TrackerQuery selects the tracker's rows. An empty Status shows every
+ * tracked job.
+ */
+export interface TrackerQuery {
+    "status": PostingStatus;
+    "sort": TrackerSort;
+
+    /**
+     * Desc reverses the sort.
+     */
+    "desc": boolean;
+}
+
+/**
+ * TrackerSort orders the tracker.
+ */
+export enum TrackerSort {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * last status change, newest first (default)
+     */
+    TrackerSortUpdated = "updated",
+
+    /**
+     * pipeline order, then last change
+     */
+    TrackerSortStatus = "status",
+
+    /**
+     * A to Z
+     */
+    TrackerSortCompany = "company",
+
+    /**
+     * A to Z
+     */
+    TrackerSortTitle = "title",
+};
+
+/**
+ * TrackerView is the tracker screen: the rows the query selects and a
+ * count for every status, for the filter tabs.
+ */
+export interface TrackerView {
+    "jobs": TrackedJob[] | null;
+
+    /**
+     * every status in TrackerStatuses, in that order
+     */
+    "counts": TrackerCount[] | null;
+
+    /**
+     * every tracked job
+     */
+    "total": number;
+
+    /**
+     * NoResponseDays is the window behind SuggestNoResponse.
+     */
+    "noResponseDays": number;
+}
 
 /**
  * VersionKind is one event in a posting's history.

@@ -131,8 +131,22 @@ type Ambiguity struct {
 	// Phrase is the exact words from the posting, such as "backend-leaning
 	// generalist".
 	Phrase string `json:"phrase"`
-	// Question asks the user what it means for them, in plain words.
+	// Question is written by the app from Field (see FieldQuestion), never
+	// the model's own wording, so a posting cannot put words in it.
 	Question string `json:"question"`
+}
+
+// SkillCompare compares a posting's stack with the skills the user is
+// applying with (Rules screen). Matching ignores case, spacing and
+// punctuation, so "Node.js" matches "nodejs".
+type SkillCompare struct {
+	// Matched are stack items the user has; Missing are the rest. Both in
+	// the posting's order, empty (never null) until extraction is done.
+	Matched []string `json:"matched"`
+	Missing []string `json:"missing"`
+	// NoSkills is true when the user has saved no skills, so there is
+	// nothing to compare with: link to Rules.
+	NoSkills bool `json:"noSkills"`
 }
 
 // PostingQuery selects and orders the postings list. Empty filters mean no
@@ -235,9 +249,11 @@ type PostingDetail struct {
 	Summary  PostingSummary `json:"summary"`
 	ApplyURL string         `json:"applyUrl"`
 	// Description is the posting's current plain text.
-	Description string           `json:"description"`
-	Facts       PostingFacts     `json:"facts"`
-	Versions    []PostingVersion `json:"versions"`
+	Description string       `json:"description"`
+	Facts       PostingFacts `json:"facts"`
+	// Skills compares Facts.Stack with the user's skills.
+	Skills   SkillCompare     `json:"skills"`
+	Versions []PostingVersion `json:"versions"`
 }
 
 // PostingLinkInput is a link the user pasted. Title and Company are needed
@@ -330,6 +346,9 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
 		Facts:    facts,
+		// Contract stub: the comparison with the user's skills comes later
+		// in phase 5.
+		Skills:   SkillCompare{Matched: []string{}, Missing: append([]string{}, facts.Stack...), NoSkills: true},
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {
@@ -539,7 +558,7 @@ func doneFacts(row store.PostingFact) (PostingFacts, error) {
 		}
 	}
 	for _, a := range x.Ambiguities {
-		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: a.Question})
+		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: FieldQuestion(FactField(a.Field))})
 	}
 	f.Model = row.Model
 	f.ExtractedAt = rfc3339(row.ExtractedAt)
