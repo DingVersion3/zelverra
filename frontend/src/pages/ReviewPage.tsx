@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { CircleHelp, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -47,6 +47,36 @@ export function ReviewPage() {
     key: string;
     answer: ReviewAnswer;
   } | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const firstButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusRef = useRef<string | "heading" | null>(null);
+
+  useEffect(() => {
+    if (saving !== null) return;
+    const target = pendingFocusRef.current;
+    if (target === null) return;
+    pendingFocusRef.current = null;
+    if (target === "heading") {
+      titleRef.current?.focus();
+    } else {
+      firstButtonRefs.current.get(target)?.focus();
+    }
+  }, [questions, saving]);
+
+  const focusAfterChange = (
+    previousIndex: number,
+    next: ReviewQuestion[],
+  ) => {
+    if (next.length === 0) {
+      pendingFocusRef.current = "heading";
+    } else {
+      const index = Math.min(
+        Math.max(previousIndex, 0),
+        next.length - 1,
+      );
+      pendingFocusRef.current = next[index].key;
+    }
+  };
 
   const load = useCallback(async () => {
     setLoadState("loading");
@@ -68,10 +98,13 @@ export function ReviewPage() {
 
   const handleAnswer = async (question: ReviewQuestion, answer: ReviewAnswer) => {
     if (saving) return;
+    const index = questions.findIndex((item) => item.key === question.key);
     setSaving({ key: question.key, answer });
     try {
       const result = await ReviewService.AnswerQuestion(question.key, answer);
-      setQuestions((prev) => prev.filter((item) => item.key !== question.key));
+      const nextQuestions = result.questions ?? [];
+      focusAfterChange(index, nextQuestions);
+      setQuestions(nextQuestions);
       setCount(result.remaining);
       if (answer === ReviewAnswer.AnswerSkip) {
         toast("Skipped");
@@ -87,7 +120,23 @@ export function ReviewPage() {
       }
       void refresh();
     } catch (err) {
-      toast.error(cleanError(err));
+      try {
+        const fresh = (await ReviewService.ListQuestions()) ?? [];
+        if (fresh.some((item) => item.key === question.key)) {
+          setQuestions(fresh);
+          setCount(fresh.length);
+          void refresh();
+          toast.error(cleanError(err));
+        } else {
+          focusAfterChange(index, fresh);
+          setQuestions(fresh);
+          setCount(fresh.length);
+          void refresh();
+          toast("That question was already settled.");
+        }
+      } catch {
+        toast.error(cleanError(err));
+      }
     } finally {
       setSaving(null);
     }
@@ -98,6 +147,7 @@ export function ReviewPage() {
     <PageHeader
       title="Review queue"
       description={loadState === "ready" ? waitingLabel(waiting) : undefined}
+      titleRef={titleRef}
     />
   );
 
@@ -177,12 +227,26 @@ export function ReviewPage() {
                   ) : null}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {ANSWER_ACTIONS.map((action) => {
+                    {ANSWER_ACTIONS.map((action, actionIndex) => {
                       const busy =
                         savingHere && saving?.answer === action.answer;
                       return (
                         <Button
                           key={action.answer}
+                          ref={
+                            actionIndex === 0
+                              ? (node) => {
+                                  if (node) {
+                                    firstButtonRefs.current.set(
+                                      question.key,
+                                      node,
+                                    );
+                                  } else {
+                                    firstButtonRefs.current.delete(question.key);
+                                  }
+                                }
+                              : undefined
+                          }
                           variant={action.variant}
                           size="sm"
                           disabled={saving !== null}
