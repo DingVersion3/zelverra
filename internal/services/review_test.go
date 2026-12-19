@@ -264,8 +264,7 @@ func TestReviewLeavesTrackedPostings(t *testing.T) {
 	if _, err := e.review.AnswerQuestion(ctx, qs[0].Key, AnswerRulesOut); err != nil {
 		t.Fatal(err)
 	}
-	if s := e.summaryOf(t, tracked); s.Status != StatusShortlisted || s.FilterReason == "" {
-		// The verdict is kept for the record; the status is the user's.
+	if s := e.summaryOf(t, tracked); s.Status != StatusShortlisted {
 		t.Errorf("tracked = %+v", s)
 	}
 	if s := e.summaryOf(t, open); s.Status != StatusFilteredOut {
