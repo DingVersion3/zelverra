@@ -65,13 +65,15 @@ func newFakeOllama(t *testing.T) (*fakeOllama, string) {
 			`{"status":"writing manifest"}`,
 			`{"status":"success"}`,
 		}
+		// Real Ollama writes the manifest before it reports success, so the
+		// model is listed by the time the client reads the last line.
+		f.mu.Lock()
+		f.models[withTag(req.Model)] = true
+		f.mu.Unlock()
 		for _, l := range lines {
 			fmt.Fprintln(w, l)
 			w.(http.Flusher).Flush()
 		}
-		f.mu.Lock()
-		f.models[withTag(req.Model)] = true
-		f.mu.Unlock()
 	})
 	mux.HandleFunc("DELETE /api/delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
