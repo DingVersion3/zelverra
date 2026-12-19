@@ -5,6 +5,7 @@ import * as CompanyService from "./companyservice.js";
 import * as ConsentService from "./consentservice.js";
 import * as CopyPanelService from "./copypanelservice.js";
 import * as FactBankService from "./factbankservice.js";
+import * as GhostService from "./ghostservice.js";
 import * as HomeService from "./homeservice.js";
 import * as ImportService from "./importservice.js";
 import * as PostingService from "./postingservice.js";
@@ -20,6 +21,7 @@ export {
     ConsentService,
     CopyPanelService,
     FactBankService,
+    GhostService,
     HomeService,
     ImportService,
     PostingService,
@@ -42,6 +44,7 @@ export {
     FileFormat,
     FileKind,
     FilterSettings,
+    GhostSignalKind,
     HomeSlotState,
     PostingSort,
     PostingStatus,
@@ -64,6 +67,7 @@ export {
 export type {
     Ambiguity,
     AnswerResult,
+    CheckingPausedEvent,
     CloudConsent,
     CompaniesView,
     Company,
@@ -77,10 +81,17 @@ export type {
     CopyGroup,
     CopyPanel,
     Education,
+    EvergreenInfo,
+    EvergreenPosting,
     Experience,
     FactBank,
     FactsReadyEvent,
     FilterSummary,
+    GhostAgeSetting,
+    GhostInfo,
+    GhostLists,
+    GhostPosting,
+    GhostSignal,
     HomeSlot,
     HomeView,
     ImportReadingEvent,

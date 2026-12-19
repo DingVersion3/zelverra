@@ -5,6 +5,7 @@ import { formatDate } from "@/lib/postings";
 import { CopyPanel } from "@/components/postings/CopyPanel";
 import { ErrorState } from "@/components/ErrorState";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { GhostLabel } from "@/components/GhostEvergreenLabels";
 import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -62,6 +63,9 @@ export function TrackedJobSheet({
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <span className="break-words">{title}</span>
             {detail ? <StatusChip status={detail.job.status} /> : null}
+            {detail?.job.ghostFlagged ? (
+              <GhostLabel score={detail.job.ghostScore} />
+            ) : null}
             {detail?.job.closed ? <Badge variant="muted">Closed</Badge> : null}
           </DialogTitle>
           <DialogDescription>{description}</DialogDescription>

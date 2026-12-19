@@ -100,6 +100,9 @@ func (e *eraseEnv) seed(t *testing.T) {
 	e.exec(t, `UPDATE postings SET shortlisted_at = ?, status = 'shortlisted' WHERE id = ?`, now, pid)
 	e.exec(t, `INSERT INTO status_changes (posting_id, status, changed_at) VALUES (?, 'shortlisted', ?)`, pid, now)
 	e.exec(t, `INSERT INTO review_skips (posting_id, field, norm_phrase, content_hash) VALUES (?, 'work_modes', 'flexible location', 'made-up-hash')`, pid)
+	e.exec(t, `UPDATE postings SET ghost_score = 70, ghost_flagged_at = ? WHERE id = ?`, now, pid)
+	e.exec(t, `INSERT INTO ghost_signals (posting_id, kind, points, detail) VALUES (?, 'age', 40, 'Open 74 days, past your 60-day threshold')`, pid)
+	e.exec(t, `INSERT INTO evergreen_signals (posting_id, phrase, content_hash) VALUES (?, 'talent community', 'made-up-hash')`, pid)
 	e.exec(t, `INSERT INTO rules (kind, value, norm_value) VALUES ('title_block', 'Clerk', 'clerk')`)
 	e.exec(t, `INSERT INTO companies (name, norm_name, list) VALUES ('Made-up Corp', 'made-up corp', 'blocked')`)
 	e.exec(t, `INSERT INTO posting_facts (content_hash, schema_version, state, slot_id, extracted_at) VALUES ('made-up-hash', 1, 'done', 1, ?)`, now)
@@ -399,5 +402,30 @@ func TestExtractionEraseHook(t *testing.T) {
 func TestRemoveAllDataNotAvailable(t *testing.T) {
 	if err := (&SettingsService{}).RemoveAllData(context.Background()); err == nil {
 		t.Error("removing all data with no database said it worked")
+	}
+}
+
+// TestRemoveAllDataResumesChecking: the pause is a setting, so removing
+// all data resumes checking, and the tray and screens are told.
+func TestRemoveAllDataResumesChecking(t *testing.T) {
+	ctx := context.Background()
+	e := newEraseEnv(t)
+	if err := e.sources.SetCheckingPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	var got []CheckingPausedEvent
+	e.sources.emit = func(name string, data any) {
+		if name == EventCheckingPaused {
+			got = append(got, data.(CheckingPausedEvent))
+		}
+	}
+	if err := e.settings.RemoveAllData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := e.sources.GetCheckingPaused(ctx); err != nil || p {
+		t.Errorf("after removing all data paused = %v %v, want false", p, err)
+	}
+	if len(got) != 1 || got[0].Paused {
+		t.Errorf("events = %v, want one saying checking is not paused", got)
 	}
 }

@@ -35,9 +35,9 @@ type Store struct {
 	q   *store.Queries
 	now func() time.Time
 
-	// OnChange, when set, is called after postings were stored or the
-	// rules re-run over them, so work that reads postings (AI extraction)
-	// can start. It must not block.
+	// OnChange, when set, is called after postings were stored or closed,
+	// or the rules re-run over them, so work that reads postings (AI
+	// extraction, ghost scoring) can start. It must not block.
 	OnChange func()
 }
 
@@ -138,7 +138,7 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 		}
 		return nil
 	})
-	if err == nil && out.New+out.Changed+out.Reopen > 0 {
+	if err == nil && out.New+out.Changed+out.Reopen+out.Closed > 0 {
 		s.changed()
 	}
 	return out, err
@@ -190,6 +190,7 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		p.ApplyURL = p.URL
 	}
 	p.Description = capText(p.Description)
+	p.PostedAt = plausiblePostedAt(p.PostedAt, now)
 	hash := ContentHash(p)
 	locs, modes, err := encodeLists(p)
 	if err != nil {
@@ -268,6 +269,26 @@ func upsert(ctx context.Context, q *store.Queries, sourceID int64, p sources.Pos
 		return changeReopened, addVersion(ctx, q, existing.ID, VersionReopened, hash, p.Title, p.Description, at)
 	}
 	return changeNone, nil
+}
+
+// postedSlack is how far in the future a posted date may be and still be
+// kept: a board in a time zone ahead of the clock, or a clock a little
+// behind, can give a date up to a day ahead.
+const postedSlack = 24 * time.Hour
+
+// plausiblePostedAt returns t, or the zero time (unknown) when it cannot be
+// a real posted date: before 1970, after 9999, or more than postedSlack
+// after now. A source can send dates Go reads but the stored layout cannot
+// read back (year 146140482, or -1), and one unreadable stored time would
+// break everything that reads closed postings' spans.
+func plausiblePostedAt(t, now time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	if y := t.UTC().Year(); y < 1970 || y > 9999 || t.After(now.Add(postedSlack)) {
+		return time.Time{}
+	}
+	return t
 }
 
 // maxDescription caps stored posting text. Real postings are well under

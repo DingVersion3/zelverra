@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 
 import {
+  GhostService,
   PostingService,
   PostingStatus,
   type PostingDetail,
@@ -28,6 +29,8 @@ import {
 import { cleanError } from "@/lib/errors";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ErrorState } from "@/components/ErrorState";
+import { EvergreenLabel, GhostLabel } from "@/components/GhostEvergreenLabels";
+import { GhostSignals } from "@/components/GhostSignals";
 import { StatusChip } from "@/components/StatusChip";
 import { HiddenByRulesNotice } from "@/components/postings/HiddenByRulesNotice";
 import { FactsPanel } from "@/components/postings/FactsPanel";
@@ -69,6 +72,7 @@ export function PostingDetailPage() {
   const [detail, setDetail] = useState<PostingDetail | null>(null);
   const [openVersion, setOpenVersion] = useState<PostingVersion | null>(null);
   const [shortlisting, setShortlisting] = useState(false);
+  const [unflagging, setUnflagging] = useState(false);
   const [reading, setReading] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -89,6 +93,7 @@ export function PostingDetailPage() {
       if (!silent) setLoadState({ status: "loading" });
       try {
         const result = await PostingService.GetPosting(postingId);
+        if (result?.summary?.id !== postingId) return;
         setDetail(result);
         setLoadState({ status: "ready" });
       } catch {
@@ -118,6 +123,7 @@ export function PostingDetailPage() {
     setShortlisting(true);
     try {
       const updated = await PostingService.Shortlist(postingId);
+      if (updated?.id !== postingId) return;
       setDetail((prev) => (prev ? { ...prev, summary: updated } : prev));
     } catch (err) {
       toast.error(cleanError(err));
@@ -130,11 +136,30 @@ export function PostingDetailPage() {
     setReading(true);
     try {
       const updated = await PostingService.ReadPostingAgain(postingId);
+      if (updated?.summary?.id !== postingId) return;
       setDetail(updated);
     } catch (err) {
       toast.error(cleanError(err));
     } finally {
       setReading(false);
+    }
+  };
+
+  const handleUnflag = async () => {
+    setUnflagging(true);
+    try {
+      const updated = await GhostService.Unflag(postingId);
+      if (updated?.summary?.id !== postingId) return;
+      setDetail((prev) =>
+        prev
+          ? { ...prev, summary: updated.summary, ghost: updated.ghost }
+          : prev,
+      );
+      toast.success(`${updated.summary.title} is back in Postings.`);
+    } catch (err) {
+      toast.error(cleanError(err));
+    } finally {
+      setUnflagging(false);
     }
   };
 
@@ -242,6 +267,71 @@ export function PostingDetailPage() {
               onReadAgain={() => void handleReadAgain()}
             />
           </section>
+
+          {detail.ghost.score > 0 ? (
+            <section className="space-y-3 rounded-lg border border-border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-foreground">
+                  Ghost score
+                </h2>
+                <GhostLabel score={detail.ghost.score} />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {detail.ghost.flagged
+                  ? detail.ghost.flaggedAt
+                    ? `Flagged as a possible ghost job on ${formatDate(detail.ghost.flaggedAt)}.`
+                    : "Flagged as a possible ghost job."
+                  : detail.ghost.unflagged
+                    ? "Not flagged — you un-flagged this posting."
+                    : "Not flagged."}
+              </p>
+              <GhostSignals signals={detail.ghost.signals} />
+              {detail.ghost.flagged ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={unflagging}
+                  onClick={() => void handleUnflag()}
+                >
+                  {unflagging ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : null}
+                  Un-flag
+                </Button>
+              ) : null}
+            </section>
+          ) : null}
+
+          {detail.evergreen.evergreen ? (
+            <section className="space-y-3 rounded-lg border border-border p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-foreground">
+                  Evergreen
+                </h2>
+                <EvergreenLabel />
+              </div>
+              {(detail.evergreen.phrases ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No matched phrases recorded.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  <p className="text-sm text-muted-foreground">
+                    Phrases found in the posting:
+                  </p>
+                  <ul className="flex flex-wrap gap-1.5">
+                    {(detail.evergreen.phrases ?? []).map((phrase) => (
+                      <li key={phrase}>
+                        <span className="inline-block rounded-md bg-muted px-2 py-0.5 text-xs text-foreground">
+                          {phrase}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          ) : null}
 
           <PostingText
             description={detail.description}

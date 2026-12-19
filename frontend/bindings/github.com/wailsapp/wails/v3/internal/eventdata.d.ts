@@ -18,6 +18,7 @@ declare module "@wailsio/runtime" {
             "router:slot": services$0.SlotChangedEvent;
             "sources:checked": services$0.SourceCheckedEvent;
             "sources:health": services$0.SourceHealthEvent;
+            "sources:paused": services$0.CheckingPausedEvent;
         }
     }
 }

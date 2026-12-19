@@ -38,3 +38,8 @@ export const SourcesChecked = "sources:checked";
  */
 export const SourcesHealth = "sources:health";
 
+/**
+ * Name of the custom event "sources:paused".
+ */
+export const SourcesPaused = "sources:paused";
+

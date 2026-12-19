@@ -21,12 +21,30 @@ type Company struct {
 	CreatedAt string
 }
 
+type EvergreenSignal struct {
+	ID          int64
+	PostingID   int64
+	Phrase      string
+	ContentHash string
+	CreatedAt   string
+}
+
 type FactEntry struct {
 	ID        int64
 	Section   string
 	Position  int64
 	Data      []byte
 	UpdatedAt string
+}
+
+type GhostSignal struct {
+	ID               int64
+	PostingID        int64
+	Kind             string
+	Points           int64
+	Detail           string
+	RelatedPostingID sql.NullInt64
+	CreatedAt        string
 }
 
 type ImportReading struct {
@@ -76,6 +94,9 @@ type Posting struct {
 	SnapshotVersionID     sql.NullInt64
 	StatusChangedAt       sql.NullString
 	NoResponseDismissedAt sql.NullString
+	GhostScore            int64
+	GhostFlaggedAt        sql.NullString
+	GhostClearedAt        sql.NullString
 }
 
 type PostingFact struct {
