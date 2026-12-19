@@ -56,3 +56,17 @@ func names(side string) []string {
 	}
 	return out
 }
+
+// MaximizedButtonCSS keeps the maximise button's square the same size while
+// the window is maximised. GTK then shows its "restore" icon, which the
+// Adwaita theme draws as a smaller square, so the button looked as if it
+// shrank. This hides that icon and draws the usual maximise icon in its
+// place; it changes nothing else, and only while the window is maximised.
+const MaximizedButtonCSS = `window.maximized windowcontrols button.maximize image { opacity: 0; }
+window.maximized windowcontrols button.maximize {
+  background-image: -gtk-icontheme("window-maximize-symbolic");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 16px 16px;
+}
+`

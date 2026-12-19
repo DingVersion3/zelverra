@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,5 +74,22 @@ func TestWatchdogEndsTheProcess(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watchdog never fired")
+	}
+}
+
+// TestMaximizedButtonCSS: the rule only touches the maximise button of a
+// maximised window, and draws the plain maximise icon there.
+func TestMaximizedButtonCSS(t *testing.T) {
+	for _, rule := range strings.Split(strings.TrimSpace(MaximizedButtonCSS), "}") {
+		sel, _, _ := strings.Cut(strings.TrimSpace(rule), "{")
+		if sel = strings.TrimSpace(sel); sel == "" {
+			continue
+		}
+		if !strings.HasPrefix(sel, "window.maximized windowcontrols button.maximize") {
+			t.Errorf("rule %q reaches beyond a maximised window's maximise button", sel)
+		}
+	}
+	if !strings.Contains(MaximizedButtonCSS, `-gtk-icontheme("window-maximize-symbolic")`) {
+		t.Error("the maximised button should draw the usual maximise icon")
 	}
 }
