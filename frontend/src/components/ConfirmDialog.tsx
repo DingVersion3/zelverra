@@ -64,6 +64,7 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement | null>(null);
 
   const handleOpenChange = (next: boolean) => {
+    if (!next && busy) return;
     setOpen(next);
     if (!next) setError(null);
   };

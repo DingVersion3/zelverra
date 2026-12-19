@@ -273,6 +273,23 @@ func TestReviewLeavesTrackedPostings(t *testing.T) {
 	}
 }
 
+// A phrase of non-Latin characters that extraction keeps (its limit
+// counts characters) becomes a question even when it is over MaxPhrase
+// bytes.
+func TestReviewNonLatinPhrase(t *testing.T) {
+	e := newReviewEnv(t)
+	phrase := strings.Repeat("远程", 60) // 120 characters, 360 bytes
+	id := e.post(t, onsite("t:1", "Acme Robotics", "Backend Engineer"))
+	e.read(t, id, extract.Facts{Ambiguities: []extract.Ambiguity{amb("work_modes", phrase)}})
+	qs := e.questions(t)
+	if len(qs) != 1 || qs[0].Phrase != phrase {
+		t.Fatalf("questions = %+v", qs)
+	}
+	if s := e.summaryOf(t, id); s.Status != StatusNeedsYourCall {
+		t.Errorf("posting = %s", s.Status)
+	}
+}
+
 func TestReviewConcurrentAnswers(t *testing.T) {
 	e := newReviewEnv(t)
 	ctx := context.Background()
