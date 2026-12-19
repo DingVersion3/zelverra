@@ -13,6 +13,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/desktop"
 	"github.com/DingVersion3/zelverra/internal/secrets"
 )
 
@@ -160,6 +161,8 @@ type RouterService struct {
 	base context.Context
 	stop context.CancelFunc
 	wg   sync.WaitGroup
+	// shutdownWait bounds how long ServiceShutdown waits for check runs.
+	shutdownWait time.Duration
 	// writes is held for reading by calls that save a slot and its key
 	// in separate steps (adding, editing and removing a slot), and for
 	// writing by "Remove all my data" (RouterEraseHook), so the two never
@@ -180,7 +183,7 @@ func NewRouterService(db *sql.DB, sec secrets.Store, emit Emitter, router *ai.Ro
 	base, stop := context.WithCancel(context.Background())
 	s := &RouterService{
 		db: db, q: store.New(db), secrets: sec, emit: emit, router: router, checker: checker,
-		base: base, stop: stop, runs: map[int64]*checkRun{},
+		base: base, stop: stop, runs: map[int64]*checkRun{}, shutdownWait: desktop.QuitTimeout,
 	}
 	router.SetOnChange(s.slotChanged)
 	if checker != nil {
@@ -196,13 +199,22 @@ func NewRouterService(db *sql.DB, sec secrets.Store, emit Emitter, router *ai.Ro
 	return s
 }
 
-// ServiceShutdown stops running check-set runs and waits for them. Wails
-// calls it when the app quits.
+// ServiceShutdown stops running check-set runs and waits for them, up to
+// shutdownWait: Wails calls it on the UI thread when the app quits, so a
+// run stuck on a request that never returns must not hold the quit up. A
+// run the app exits during leaves the slot's check "running" in the
+// database, which the slot view shows as untested once no run is going,
+// so the check set can simply run again.
 func (s *RouterService) ServiceShutdown() error {
-	s.mu.Lock()
+	// Cancel first, without mu, so runs stop at once even if mu is busy.
 	s.stop()
-	s.mu.Unlock()
-	s.wg.Wait()
+	desktop.Stop(s.shutdownWait, desktop.Step{Name: "AI model checks", Stop: func() {
+		// Taking mu once makes sure a run starting now has been counted
+		// in wg (startCheckLocked checks base and adds under mu).
+		s.mu.Lock()
+		s.mu.Unlock()
+		s.wg.Wait()
+	}})
 	return nil
 }
 
