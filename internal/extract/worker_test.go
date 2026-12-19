@@ -293,6 +293,11 @@ func TestWorkerPausesWithoutAModel(t *testing.T) {
 	if _, ok := e.facts(t, q(), "rss:a:1"); ok {
 		t.Error("no try is counted without a model")
 	}
+	// Forget ("Remove all my data") clears it.
+	e.w.Forget()
+	if e.w.NoModel() {
+		t.Error("NoModel still set after Forget")
+	}
 	e.doer.set(nil)
 	if n, _ := e.w.ReadWaiting(ctx); n != 2 || e.w.NoModel() {
 		t.Errorf("read %d once a model is there", n)

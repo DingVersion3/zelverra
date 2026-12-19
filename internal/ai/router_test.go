@@ -449,6 +449,38 @@ func TestRouterEditDuringRequest(t *testing.T) {
 	}
 }
 
+func TestRouterForgetDuringRequest(t *testing.T) {
+	ctx := context.Background()
+	e := newRouterEnv(t)
+	id := e.slot(t, AdapterOpenAI, cloudURL, "m")
+	// All data removed mid-request: the failure is not recorded.
+	e.ai.during = func(string) { e.r.Forget() }
+	e.ai.fail("m", &LimitError{Err: errors.New("429")})
+	if _, err := e.do(t, Request{}); !errors.Is(err, ErrNoSlot) {
+		t.Errorf("Do = %v", err)
+	}
+	if r := e.row(t, id); r.CooldownUntil.Valid || r.LastError != "" {
+		t.Errorf("failure from before Forget recorded: %+v", r)
+	}
+	// Nor is a success clearing a slot's error.
+	if err := e.r.coolDown(ctx, id, time.Time{}, "made-up trouble"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.do(t, Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.row(t, id); r.LastError != "made-up trouble" {
+		t.Errorf("success from before Forget recorded: %+v", r)
+	}
+	// Requests after Forget record as usual.
+	e.ai.during = nil
+	e.ai.fail("m", &LimitError{Err: errors.New("429")})
+	e.do(t, Request{})
+	if r := e.row(t, id); !r.CooldownUntil.Valid {
+		t.Errorf("failure after Forget not recorded: %+v", r)
+	}
+}
+
 func TestRouterForSlot(t *testing.T) {
 	e := newRouterEnv(t)
 	ctx := context.Background()

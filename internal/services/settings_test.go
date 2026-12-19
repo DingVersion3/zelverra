@@ -16,7 +16,7 @@ func newSettings(t *testing.T) *SettingsService {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return NewSettingsService(store.New(conn))
+	return NewSettingsService(conn, &memSecrets{m: map[string]string{}}, nil)
 }
 
 func TestThemeDefaultsToSystem(t *testing.T) {

@@ -82,6 +82,10 @@ func (w *Worker) Wake() {
 // waiting postings can say so instead of looking stuck.
 func (w *Worker) NoModel() bool { return w.noModel.Load() }
 
+// Forget clears what the worker remembers of the last pass, for "Remove
+// all my data".
+func (w *Worker) Forget() { w.noModel.Store(false) }
+
 // Waiting counts postings waiting for an AI model to read them.
 func (w *Worker) Waiting(ctx context.Context) (int, error) {
 	n, err := w.q.CountPostingsToExtract(ctx, store.CountPostingsToExtractParams{SchemaVersion: SchemaVersion, MaxAttempts: MaxAttempts})

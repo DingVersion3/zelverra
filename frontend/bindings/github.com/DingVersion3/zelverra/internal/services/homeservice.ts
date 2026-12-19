@@ -3,9 +3,6 @@
 
 /**
  * HomeService serves the Home screen.
- * 
- * Contract stub: it serves made-up counts until Home is built on the
- * database.
  * @module
  */
 

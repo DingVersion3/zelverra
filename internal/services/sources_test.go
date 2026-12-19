@@ -71,6 +71,8 @@ type testEnv struct {
 	postings *PostingService
 	sec      *memSecrets
 	keyed    *keyedAdapter
+	reg      *sources.Registry
+	poller   *poller.Poller
 	board    string // what the fake Greenhouse board returns
 	events   []string
 }
@@ -97,6 +99,7 @@ func newEnv(t *testing.T) *testEnv {
 	reg := sources.NewRegistryWith(sources.NewGreenhouseAt(sources.NewClientWithGap(0), srv.URL+"/"), e.keyed)
 	ps := postings.New(conn)
 	p := poller.New(conn, reg, ps, e.sec)
+	e.reg, e.poller = reg, p
 	e.sources = NewSourceService(conn, reg, p, e.sec, func(name string, _ any) { e.events = append(e.events, name) })
 	e.postings = NewPostingService(conn, ps, reg, nil)
 	return e
