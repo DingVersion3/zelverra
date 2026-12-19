@@ -30,7 +30,7 @@ INSERT INTO postings (
     url, apply_url, status, content_hash, duplicate_of, posted_at,
     first_seen_at, last_seen_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'found', ?, ?, ?, ?, ?)
-RETURNING id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at
+RETURNING id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at, ghost_score, ghost_flagged_at, ghost_cleared_at
 `
 
 type CreatePostingParams struct {
@@ -94,6 +94,9 @@ func (q *Queries) CreatePosting(ctx context.Context, arg CreatePostingParams) (P
 		&i.SnapshotVersionID,
 		&i.StatusChangedAt,
 		&i.NoResponseDismissedAt,
+		&i.GhostScore,
+		&i.GhostFlaggedAt,
+		&i.GhostClearedAt,
 	)
 	return i, err
 }
@@ -125,7 +128,7 @@ func (q *Queries) CreatePostingVersion(ctx context.Context, arg CreatePostingVer
 }
 
 const findPostingByHash = `-- name: FindPostingByHash :one
-SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
+SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at, ghost_score, ghost_flagged_at, ghost_cleared_at FROM postings
 WHERE content_hash = ? AND duplicate_of IS NULL AND external_key != ?
 ORDER BY id LIMIT 1
 `
@@ -165,12 +168,15 @@ func (q *Queries) FindPostingByHash(ctx context.Context, arg FindPostingByHashPa
 		&i.SnapshotVersionID,
 		&i.StatusChangedAt,
 		&i.NoResponseDismissedAt,
+		&i.GhostScore,
+		&i.GhostFlaggedAt,
+		&i.GhostClearedAt,
 	)
 	return i, err
 }
 
 const getPosting = `-- name: GetPosting :one
-SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings WHERE id = ?
+SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at, ghost_score, ghost_flagged_at, ghost_cleared_at FROM postings WHERE id = ?
 `
 
 func (q *Queries) GetPosting(ctx context.Context, id int64) (Posting, error) {
@@ -202,12 +208,15 @@ func (q *Queries) GetPosting(ctx context.Context, id int64) (Posting, error) {
 		&i.SnapshotVersionID,
 		&i.StatusChangedAt,
 		&i.NoResponseDismissedAt,
+		&i.GhostScore,
+		&i.GhostFlaggedAt,
+		&i.GhostClearedAt,
 	)
 	return i, err
 }
 
 const getPostingByKey = `-- name: GetPostingByKey :one
-SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings WHERE external_key = ?
+SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at, ghost_score, ghost_flagged_at, ghost_cleared_at FROM postings WHERE external_key = ?
 `
 
 func (q *Queries) GetPostingByKey(ctx context.Context, externalKey string) (Posting, error) {
@@ -239,6 +248,9 @@ func (q *Queries) GetPostingByKey(ctx context.Context, externalKey string) (Post
 		&i.SnapshotVersionID,
 		&i.StatusChangedAt,
 		&i.NoResponseDismissedAt,
+		&i.GhostScore,
+		&i.GhostFlaggedAt,
+		&i.GhostClearedAt,
 	)
 	return i, err
 }

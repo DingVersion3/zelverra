@@ -276,6 +276,29 @@ export interface Education {
 }
 
 /**
+ * EvergreenInfo says whether a posting reads as evergreen: one always kept
+ * open to collect applications ("always accepting applications", "join our
+ * talent community"). Evergreen postings stay visible, ranked lower.
+ */
+export interface EvergreenInfo {
+    "evergreen": boolean;
+
+    /**
+     * Phrases are the phrases from Zelverra's fixed list found in the
+     * posting's title or text, as evidence; empty, never null.
+     */
+    "phrases": string[] | null;
+}
+
+/**
+ * EvergreenPosting is one row of the evergreen list.
+ */
+export interface EvergreenPosting {
+    "summary": PostingSummary;
+    "evergreen": EvergreenInfo;
+}
+
+/**
  * Experience is one job. ID 0 means not saved yet. Start and End are as the
  * user writes them ("Mar 2021", "Present").
  */
@@ -456,6 +479,162 @@ export interface FilterSummary {
 }
 
 /**
+ * GhostAgeSetting is the ghost age threshold: how long a posting is open
+ * before its age counts as a ghost signal.
+ */
+export interface GhostAgeSetting {
+    /**
+     * Days is the threshold in effect: the user's choice when they made
+     * one, otherwise TunedDays.
+     */
+    "days": number;
+
+    /**
+     * Chosen is true when the user picked Days; false means "Let Zelverra
+     * choose".
+     */
+    "chosen": boolean;
+
+    /**
+     * TunedDays is what Zelverra picks from history: once GhostTuneMinClosed
+     * postings have closed, the 75th percentile of how long they stayed
+     * open, rounded to 30, 60 or 90; until then 60.
+     */
+    "tunedDays": number;
+
+    /**
+     * Tuned is true when TunedDays comes from history, not the default.
+     */
+    "tuned": boolean;
+}
+
+/**
+ * GhostInfo is a posting's ghost score and the signals behind it.
+ */
+export interface GhostInfo {
+    /**
+     * Score is the sum of the signals' points, 0 to 100.
+     */
+    "score": number;
+
+    /**
+     * Flagged is true when Score reached GhostFlagScore and the user has
+     * not un-flagged it. A flagged posting is hidden from the postings
+     * list and Home's match counts; a tracked one stays in the tracker,
+     * marked.
+     */
+    "flagged": boolean;
+
+    /**
+     * FlaggedAt is when it was flagged, RFC 3339; empty unless Flagged.
+     */
+    "flaggedAt": string;
+
+    /**
+     * Unflagged is true when the user un-flagged it: it stays un-flagged
+     * whatever its score.
+     */
+    "unflagged": boolean;
+
+    /**
+     * Signals lists every signal, highest points first; empty, never null.
+     */
+    "signals": GhostSignal[] | null;
+}
+
+/**
+ * GhostLists is the ghost and evergreen screen. Both lists are empty,
+ * never null.
+ */
+export interface GhostLists {
+    /**
+     * Ghosts are the flagged postings, highest score first.
+     */
+    "ghosts": GhostPosting[] | null;
+
+    /**
+     * Evergreen are the evergreen postings that are not flagged.
+     */
+    "evergreen": EvergreenPosting[] | null;
+
+    /**
+     * AgeDays is the ghost age threshold in effect.
+     */
+    "ageDays": number;
+}
+
+/**
+ * GhostPosting is one row of the ghost list.
+ */
+export interface GhostPosting {
+    "summary": PostingSummary;
+    "ghost": GhostInfo;
+}
+
+/**
+ * GhostSignal is one signal behind a posting's ghost score.
+ */
+export interface GhostSignal {
+    "kind": GhostSignalKind;
+    "points": number;
+
+    /**
+     * Detail is plain words the app writes, for example "Open 74 days,
+     * past your 60-day threshold". It never holds text from the posting.
+     */
+    "detail": string;
+
+    /**
+     * RelatedPostingID is the earlier posting a repost or comeback points
+     * to, or 0 when there is none (or it has been removed).
+     */
+    "relatedPostingId": number;
+
+    /**
+     * At is when the signal was found, RFC 3339.
+     */
+    "at": string;
+}
+
+/**
+ * GhostSignalKind is one reason a posting may be a ghost job: one that
+ * stays up with no real opening behind it.
+ */
+export enum GhostSignalKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * GhostAge: open past the ghost age threshold, counted from the posted
+     * date, or from when Zelverra first saw it when the source gives none.
+     * 40 points, so age alone never flags a posting.
+     */
+    GhostAge = "age",
+
+    /**
+     * GhostRepost: an earlier posting with the same company, title and
+     * location closed before this one appeared. 30 points for each, up to
+     * 60. The same company and title open at the same time in different
+     * locations is one multi-location posting, not a repost.
+     */
+    GhostRepost = "repost",
+
+    /**
+     * GhostNoResponseComeback: the user logged no response on an earlier
+     * posting of the same role, and it came back. 40 points.
+     */
+    GhostNoResponseComeback = "no_response_comeback",
+
+    /**
+     * GhostYearRound: the same role has been open across 270 days or more
+     * of history. 30 points.
+     */
+    GhostYearRound = "year_round",
+};
+
+/**
  * HomeSlot is the AI slot Home names: the one reading postings now, or the
  * one back first when all are cooling down.
  */
@@ -613,6 +792,13 @@ export interface PostingDetail {
      */
     "skills": SkillCompare;
     "versions": PostingVersion[] | null;
+
+    /**
+     * Ghost is the posting's ghost score and its signals; Evergreen the
+     * evergreen phrases found in it. Their lists are empty, never null.
+     */
+    "ghost": GhostInfo;
+    "evergreen": EvergreenInfo;
 }
 
 /**
@@ -812,6 +998,20 @@ export interface PostingSummary {
      * shortlisted, so the screen offers the action only then.
      */
     "canShortlist": boolean;
+
+    /**
+     * GhostFlagged is true when ghost scoring flagged the posting and the
+     * user has not un-flagged it; GhostScore is its score, 0 to 100 (see
+     * GhostInfo). Flagged postings are left out of the postings list.
+     */
+    "ghostFlagged": boolean;
+    "ghostScore": number;
+
+    /**
+     * Evergreen is true when the posting reads as evergreen: it stays
+     * listed, ranked lower, with an evergreen label.
+     */
+    "evergreen": boolean;
 }
 
 /**
@@ -1583,6 +1783,13 @@ export interface TrackedJob {
      * DaysSinceChange is whole days since StatusChangedAt.
      */
     "daysSinceChange": number;
+
+    /**
+     * GhostFlagged is true when ghost scoring flagged the posting: it
+     * stays in the tracker, marked. GhostScore is its score, 0 to 100.
+     */
+    "ghostFlagged": boolean;
+    "ghostScore": number;
 }
 
 /**

@@ -15,6 +15,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/poller"
 	"github.com/DingVersion3/zelverra/internal/secrets"
 	"github.com/DingVersion3/zelverra/internal/sources"
@@ -150,6 +151,111 @@ func (s *SettingsService) SetNoResponseDays(ctx context.Context, days int) error
 		return fmt.Errorf("save no-response window: %w", err)
 	}
 	return nil
+}
+
+const ghostAgeKey = "ghost.age_days"
+
+// GhostAgeOptions are the ghost age thresholds the user can pick, in days.
+var GhostAgeOptions = []int{30, 60, 90}
+
+// DefaultGhostAgeDays is the ghost age threshold until there is enough
+// history to tune it.
+const DefaultGhostAgeDays = 60
+
+// GhostTuneMinClosed is how many closed postings the history needs before
+// the ghost age threshold tunes itself.
+const GhostTuneMinClosed = 30
+
+// GhostAgeSetting is the ghost age threshold: how long a posting is open
+// before its age counts as a ghost signal.
+type GhostAgeSetting struct {
+	// Days is the threshold in effect: the user's choice when they made
+	// one, otherwise TunedDays.
+	Days int `json:"days"`
+	// Chosen is true when the user picked Days; false means "Let Zelverra
+	// choose".
+	Chosen bool `json:"chosen"`
+	// TunedDays is what Zelverra picks from history: once GhostTuneMinClosed
+	// postings have closed, the 75th percentile of how long they stayed
+	// open, rounded to 30, 60 or 90; until then 60.
+	TunedDays int `json:"tunedDays"`
+	// Tuned is true when TunedDays comes from history, not the default.
+	Tuned bool `json:"tuned"`
+}
+
+// GetGhostAgeDays returns the ghost age threshold in effect, whether the
+// user chose it, and what Zelverra would choose from history.
+func (s *SettingsService) GetGhostAgeDays(ctx context.Context) (GhostAgeSetting, error) {
+	tuned, ok, err := s.tunedGhostAgeDays(ctx)
+	if err != nil {
+		return GhostAgeSetting{}, err
+	}
+	out := GhostAgeSetting{Days: tuned, TunedDays: tuned, Tuned: ok}
+	v, err := s.q.GetSetting(ctx, ghostAgeKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return GhostAgeSetting{}, fmt.Errorf("read ghost age threshold: %w", err)
+	}
+	if n, err := strconv.Atoi(v); err == nil && slices.Contains(GhostAgeOptions, n) {
+		out.Days, out.Chosen = n, true
+	}
+	return out, nil
+}
+
+// SetGhostAgeDays saves the ghost age threshold: 30, 60 or 90 days, or 0
+// to let Zelverra choose from history.
+func (s *SettingsService) SetGhostAgeDays(ctx context.Context, days int) error {
+	if days == 0 {
+		if err := s.q.DeleteSetting(ctx, ghostAgeKey); err != nil {
+			return fmt.Errorf("let Zelverra choose the ghost age threshold: %w", err)
+		}
+		return nil
+	}
+	if !slices.Contains(GhostAgeOptions, days) {
+		return fmt.Errorf("the ghost age threshold must be 30, 60 or 90 days, not %d", days)
+	}
+	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: ghostAgeKey, Value: strconv.Itoa(days)}); err != nil {
+		return fmt.Errorf("save ghost age threshold: %w", err)
+	}
+	return nil
+}
+
+// tunedGhostAgeDays picks the ghost age threshold from history: with at
+// least GhostTuneMinClosed closed postings, the 75th percentile (nearest
+// rank) of how many days they stayed open, rounded to the nearest of 30,
+// 60 and 90; otherwise DefaultGhostAgeDays and ok false.
+func (s *SettingsService) tunedGhostAgeDays(ctx context.Context) (days int, ok bool, err error) {
+	spans, err := s.q.ListClosedPostingSpans(ctx)
+	if err != nil {
+		return 0, false, fmt.Errorf("read how long closed postings stayed open: %w", err)
+	}
+	if len(spans) < GhostTuneMinClosed {
+		return DefaultGhostAgeDays, false, nil
+	}
+	open := make([]float64, 0, len(spans))
+	for _, sp := range spans {
+		from, err := dbtime.Parse(sp.OpenedAt)
+		if err != nil {
+			return 0, false, fmt.Errorf("read when a closed posting opened: %w", err)
+		}
+		to, err := dbtime.Parse(sp.ClosedAt.String)
+		if err != nil {
+			return 0, false, fmt.Errorf("read when a posting closed: %w", err)
+		}
+		open = append(open, max(to.Sub(from).Hours()/24, 0))
+	}
+	slices.Sort(open)
+	p75 := open[(len(open)*3+3)/4-1] // nearest rank: ceil(0.75 n), from 1
+	switch {
+	case p75 < 45:
+		return 30, true, nil
+	case p75 < 75:
+		return 60, true, nil
+	default:
+		return 90, true, nil
+	}
 }
 
 // eraseSecretsPendingKey is the setting that says "Remove all my data"

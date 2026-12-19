@@ -16,6 +16,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * GetGhostAgeDays returns the ghost age threshold in effect, whether the
+ * user chose it, and what Zelverra would choose from history.
+ */
+export function GetGhostAgeDays(): $CancellablePromise<$models.GhostAgeSetting> {
+    return $Call.ByID(1331751269);
+}
+
+/**
  * GetNoResponseDays returns how many days an applied job waits with
  * nothing logged before the tracker suggests no response: 14 to 30, and 21
  * until the user picks.
@@ -54,6 +62,14 @@ export function GetTheme(): $CancellablePromise<$models.Theme> {
  */
 export function RemoveAllData(): $CancellablePromise<void> {
     return $Call.ByID(4091978311);
+}
+
+/**
+ * SetGhostAgeDays saves the ghost age threshold: 30, 60 or 90 days, or 0
+ * to let Zelverra choose from history.
+ */
+export function SetGhostAgeDays(days: number): $CancellablePromise<void> {
+    return $Call.ByID(207598801, days);
 }
 
 /**

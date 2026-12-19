@@ -171,6 +171,7 @@ func main() {
 			application.NewService(review),
 			application.NewService(services.NewTrackerService(conn, postingStore)),
 			application.NewService(services.NewHomeService(conn, review.CountQuestions, aiRouter.Now)),
+			application.NewService(services.NewGhostService()),
 			application.NewService(factBank),
 			application.NewService(importer),
 			application.NewService(consent),
