@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, RefreshCw, Rss } from "lucide-react";
+import { Pause, Play, Plus, RefreshCw, Rss } from "lucide-react";
 import { toast } from "sonner";
 import { Events } from "@wailsio/runtime";
 
 import {
   SourceService,
+  type CheckingPausedEvent,
   type Source,
   type SourceType,
 } from "../../bindings/github.com/DingVersion3/zelverra/internal/services";
-import { SourcesChecked, SourcesHealth } from "../../bindings/events";
+import {
+  SourcesChecked,
+  SourcesHealth,
+  SourcesPaused,
+} from "../../bindings/events";
 import { layerOrder, typeIndex } from "@/lib/sources";
 import { useSourcesRefresh } from "@/lib/sources-refresh";
 import { EmptyState } from "@/components/EmptyState";
@@ -31,6 +36,8 @@ export function SourcesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Source | null>(null);
   const [checking, setChecking] = useState<Set<number>>(new Set());
+  const [paused, setPaused] = useState(false);
+  const [pausedSaving, setPausedSaving] = useState(false);
   const { refresh: refreshBanner } = useSourcesRefresh();
 
   const reloadSources = useCallback(async () => {
@@ -45,12 +52,14 @@ export function SourcesPage() {
   const load = useCallback(async () => {
     setLoadState({ status: "loading" });
     try {
-      const [sourceList, typeList] = await Promise.all([
+      const [sourceList, typeList, checkingPaused] = await Promise.all([
         SourceService.ListSources(),
         SourceService.SourceTypes(),
+        SourceService.GetCheckingPaused(),
       ]);
       setSources(sourceList ?? []);
       setTypes(typeList ?? []);
+      setPaused(checkingPaused ?? false);
       setLoadState({ status: "ready" });
     } catch {
       setLoadState({ status: "error" });
@@ -80,6 +89,16 @@ export function SourcesPage() {
       offHealth();
     };
   }, [reloadSources]);
+
+  // Follow pause changes from the tray menu or after "Remove all my data".
+  useEffect(() => {
+    const offPaused = Events.On(SourcesPaused, (event) => {
+      const data = event.data as CheckingPausedEvent | undefined;
+      if (typeof data?.paused !== "boolean") return;
+      setPaused(data.paused);
+    });
+    return () => offPaused();
+  }, []);
 
   const openAdd = () => {
     setEditing(null);
@@ -135,6 +154,19 @@ export function SourcesPage() {
     }
   };
 
+  const handleTogglePaused = async () => {
+    const next = !paused;
+    setPausedSaving(true);
+    try {
+      await SourceService.SetCheckingPaused(next);
+      setPaused(next);
+    } catch {
+      toast.error(next ? "Couldn't pause checking." : "Couldn't resume checking.");
+    } finally {
+      setPausedSaving(false);
+    }
+  };
+
   const handleRemove = async (source: Source) => {
     await SourceService.RemoveSource(source.id);
     await reloadSources();
@@ -186,6 +218,18 @@ export function SourcesPage() {
         <div className="flex shrink-0 items-center gap-2">
           <Button
             variant="outline"
+            onClick={() => void handleTogglePaused()}
+            disabled={pausedSaving || loadState.status !== "ready"}
+          >
+            {paused ? (
+              <Play aria-hidden="true" />
+            ) : (
+              <Pause aria-hidden="true" />
+            )}
+            {paused ? "Resume checking" : "Pause checking"}
+          </Button>
+          <Button
+            variant="outline"
             onClick={() => void handleCheckAll()}
             disabled={anyChecking}
           >
@@ -201,6 +245,22 @@ export function SourcesPage() {
           </Button>
         </div>
       </div>
+
+      {loadState.status === "ready" && paused ? (
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-3 rounded-lg border border-border bg-muted/50 px-4 py-3 text-sm text-foreground"
+        >
+          <Pause
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <p>
+            Checking is paused. Sources aren't checked on their schedule; Check
+            all now still works.
+          </p>
+        </div>
+      ) : null}
 
       {loadState.status === "loading" ? (
         <LoadingSkeleton lines={5} />
