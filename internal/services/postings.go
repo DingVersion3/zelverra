@@ -204,6 +204,14 @@ type PostingSummary struct {
 	// CanShortlist is true when Shortlist would move this posting to
 	// shortlisted, so the screen offers the action only then.
 	CanShortlist bool `json:"canShortlist"`
+	// GhostFlagged is true when ghost scoring flagged the posting and the
+	// user has not un-flagged it; GhostScore is its score, 0 to 100 (see
+	// GhostInfo). Flagged postings are left out of the postings list.
+	GhostFlagged bool `json:"ghostFlagged"`
+	GhostScore   int  `json:"ghostScore"`
+	// Evergreen is true when the posting reads as evergreen: it stays
+	// listed, ranked lower, with an evergreen label.
+	Evergreen bool `json:"evergreen"`
 }
 
 // PostingPage is one page of the postings list.
@@ -265,6 +273,10 @@ type PostingDetail struct {
 	// Skills compares Facts.Stack with the user's skills.
 	Skills   SkillCompare     `json:"skills"`
 	Versions []PostingVersion `json:"versions"`
+	// Ghost is the posting's ghost score and its signals; Evergreen the
+	// evergreen phrases found in it. Their lists are empty, never null.
+	Ghost     GhostInfo     `json:"ghost"`
+	Evergreen EvergreenInfo `json:"evergreen"`
 }
 
 // PostingLinkInput is a link the user pasted. Title and Company are needed
@@ -411,11 +423,13 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	}
 	matched, missing := rules.CompareSkills(facts.Stack, skills)
 	d := PostingDetail{
-		Summary:  summary(r),
-		ApplyURL: r.ApplyUrl,
-		Facts:    facts,
-		Skills:   SkillCompare{Matched: matched, Missing: missing, NoSkills: len(skills) == 0},
-		Versions: []PostingVersion{},
+		Summary:   summary(r),
+		ApplyURL:  r.ApplyUrl,
+		Facts:     facts,
+		Skills:    SkillCompare{Matched: matched, Missing: missing, NoSkills: len(skills) == 0},
+		Versions:  []PostingVersion{},
+		Ghost:     emptyGhost(),
+		Evergreen: emptyEvergreen(),
 	}
 	for i, v := range versions {
 		if i == 0 {

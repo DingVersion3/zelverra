@@ -11,7 +11,8 @@ OpenCode builds every screen. Claude builds every backend service, writes OpenCo
 | Screen | Backend service | Personal data |
 | --- | --- | --- |
 | Home | `HomeService` | No |
-| Postings list, posting detail, ghost and evergreen lists | `PostingService` | No |
+| Postings list, posting detail | `PostingService` | No |
+| Ghost and evergreen lists | `GhostService` | No |
 | Review queue | `ReviewService` | No |
 | Tracker | `TrackerService` | No |
 | Rules, companies | `RulesService` | No |
@@ -108,7 +109,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Postings list
 
-- **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where one applies. Ghost-flagged postings are hidden here.
+- **Shows:** postings that passed the user's rules, one row each: title, company, company tier, locations and work modes, salary, date found, status, and an evergreen label where `evergreen` is true. Ghost-flagged postings (`ghostFlagged`) are hidden here; the backend leaves them out and ranks evergreen postings lower.
 - **Actions:** sort, filter by status, tier or work mode, search by title or company, open a posting, shortlist it, and paste a link to a posting found anywhere (manual link source).
 - **Pasted links:** a link on Greenhouse, Lever, Ashby or SmartRecruiters is read through that board's public API. Any other site (LinkedIn included) is never fetched, so the user also types the job title and company.
 - **Hidden by rules:** postings the user's rules filter out are hidden by default.
@@ -120,7 +121,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Posting detail
 
-- **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the posting's full text, the version history (first seen, edited, closed, reopened, each with the text as it was then), and the ghost signals behind any ghost score.
+- **Shows:** the extracted facts (seniority, years required, stack, work modes, locations, salary), the posting link, the posting's full text, the version history (first seen, edited, closed, reopened, each with the text as it was then), the ghost score (`ghost.score`, 0 to 100, flagged at 60) with each signal's points and plain-words detail, and the evergreen phrases found (`evergreen.phrases`).
 - **Actions:** open the posting in the browser, shortlist, and report a bad posting as misread, wrong match or scam.
 - **States:**
   - A posting with no AI extraction yet shows its title and link, with the facts marked as pending.
@@ -144,12 +145,14 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 - **Shows:** a sortable table of every shortlisted job, with a filter tab per status, showing its status (shortlisted, ready, applied, interviewing, rejected, offer, no response), posting URL, apply URL and the saved posting snapshot.
 - **Actions:** open the apply link in the browser, change status, accept or dismiss the app's no-response suggestion, and open the copy panel beside the job.
-- **States:** a no-response suggestion appears after 21 days with nothing logged (the user can set 14 to 30 days).
+- **States:** a no-response suggestion appears after 21 days with nothing logged (the user can set 14 to 30 days). A ghost-flagged job (`ghostFlagged`) stays in the tracker with a ghost flag and its score.
 
 ### Ghost and evergreen lists
 
-- **Shows:** ghost-flagged postings with the signals that flagged them, and evergreen postings in their own list, ranked lower.
-- **Actions:** un-flag a ghost posting, which returns it to the postings list.
+- **Shows:** `GhostService.GetGhostLists`: ghost-flagged postings, highest score first, each with its score and the signals that flagged it (kind, points, the backend's plain-words detail, and a link to the earlier posting when there is one); and evergreen postings in their own list, each with the phrases that matched as evidence. The current age threshold (`ageDays`) is named above the ghost list.
+  - Signal kinds: **age** (open past the threshold, 40 points), **repost** (the same company, title and location closed and came back, 30 each, up to 60), **no_response_comeback** (a role the user logged no response on came back, 40) and **year_round** (the same role open across 270+ days, 30). A posting is flagged at 60, so age alone never flags it.
+- **Actions:** un-flag a ghost posting (`Unflag`), which returns it to the postings list and keeps it un-flagged.
+- **States:** empty lists say nothing has been flagged or found evergreen.
 
 ### Rules
 
@@ -219,8 +222,8 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Tracking and data settings
 
-- **Shows:** the ghost age threshold (default 60 days, with 30 or 90 as options), the no-response window (default 21 days, 14 to 30), and a "Remove all my data" button.
-- **Actions:** change either setting; a changed setting always overrides the tuned default. "Remove all my data" deletes the database and every stored key and account secret, after a confirm dialog that names what goes.
+- **Shows:** the ghost age threshold (`GetGhostAgeDays`): 30, 60 or 90 days, or "Let Zelverra choose", which shows the tuned value (`tunedDays`; 60 until 30 postings have closed, then tuned from how long they stayed open). The no-response window (default 21 days, 14 to 30), and a "Remove all my data" button.
+- **Actions:** change either setting; a chosen threshold always overrides the tuned one (`SetGhostAgeDays` with 30, 60 or 90, or 0 for "Let Zelverra choose"). "Remove all my data" deletes the database and every stored key and account secret, after a confirm dialog that names what goes.
 
 ### Personal-data screens
 

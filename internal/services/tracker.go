@@ -71,6 +71,10 @@ type TrackedJob struct {
 	SuggestNoResponse bool `json:"suggestNoResponse"`
 	// DaysSinceChange is whole days since StatusChangedAt.
 	DaysSinceChange int `json:"daysSinceChange"`
+	// GhostFlagged is true when ghost scoring flagged the posting: it
+	// stays in the tracker, marked. GhostScore is its score, 0 to 100.
+	GhostFlagged bool `json:"ghostFlagged"`
+	GhostScore   int  `json:"ghostScore"`
 }
 
 // TrackerCount is how many tracked jobs have one status.
