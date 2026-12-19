@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -370,5 +371,42 @@ func TestFactsFillInWhereAndSeniority(t *testing.T) {
 	e.read(t, bare, remote)
 	if s := e.summaryOf(t, bare); s.Status != StatusFound {
 		t.Errorf("bare with remote entry facts = %+v", s)
+	}
+}
+
+// TestPostingDetailShowsAnswers: posting detail marks each unclear phrase
+// with the user's answer: saved, skipped, or still waiting.
+func TestPostingDetailShowsAnswers(t *testing.T) {
+	e := newReviewEnv(t)
+	ctx := context.Background()
+	id := e.post(t, onsite("t:1", "Acme Robotics", "Backend Engineer"))
+	e.read(t, id, extract.Facts{Ambiguities: []extract.Ambiguity{
+		amb("salary", "competitive pay"), amb("work_modes", "flexible location"), amb("other", "occasional travel"),
+	}})
+	answer := func(phrase string, a ReviewAnswer) {
+		t.Helper()
+		for _, q := range e.questions(t) {
+			if q.Phrase == phrase {
+				if _, err := e.review.AnswerQuestion(ctx, q.Key, a); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
+		t.Fatalf("no question for %q", phrase)
+	}
+	answer("competitive pay", AnswerFine)
+	answer("flexible location", AnswerSkip)
+	d, err := e.postings.GetPosting(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]ReviewAnswer{}
+	for _, a := range d.Facts.Ambiguities {
+		got[a.Phrase] = a.Answer
+	}
+	want := map[string]ReviewAnswer{"competitive pay": AnswerFine, "flexible location": AnswerSkip, "occasional travel": ""}
+	if !maps.Equal(got, want) {
+		t.Errorf("answers = %v, want %v", got, want)
 	}
 }

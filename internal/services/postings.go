@@ -135,6 +135,10 @@ type Ambiguity struct {
 	// Question is written by the app from Field (see FieldQuestion), never
 	// the model's own wording, so a posting cannot put words in it.
 	Question string `json:"question"`
+	// Answer is the user's answer from the review queue: fine or
+	// rules_out (a saved answer), skip (skipped for this text), or "" when
+	// the question is still waiting or the phrase cannot be asked.
+	Answer ReviewAnswer `json:"answer"`
 }
 
 // SkillCompare compares a posting's stack with the skills the user is
@@ -327,6 +331,42 @@ func (s *PostingService) ListPostings(ctx context.Context, query PostingQuery) (
 	return page, nil
 }
 
+// markAnswers sets each ambiguity's Answer from the user's saved answers
+// and the questions skipped for the posting's current text.
+func (s *PostingService) markAnswers(ctx context.Context, id int64, as []Ambiguity) error {
+	if len(as) == 0 {
+		return nil
+	}
+	set, err := rules.Load(ctx, s.q)
+	if err != nil {
+		return err
+	}
+	answers := map[string]rules.Answer{}
+	for _, r := range set.Rules {
+		if r.Kind != rules.KindAnswer {
+			continue
+		}
+		if k, ok := rules.AnswerKey(r.Field, r.Value); ok {
+			answers[k] = r.Answer
+		}
+	}
+	skips, err := postings.CurrentSkips(ctx, s.q, id, id)
+	if err != nil {
+		return err
+	}
+	for i := range as {
+		k, ok := rules.AnswerKey(string(as[i].Field), as[i].Phrase)
+		switch {
+		case !ok:
+		case answers[k] != "":
+			as[i].Answer = ReviewAnswer(answers[k])
+		case skips[id][k]:
+			as[i].Answer = AnswerSkip
+		}
+	}
+	return nil
+}
+
 // GetPosting returns one posting with its history.
 func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetail, error) {
 	r, err := s.store.Get(ctx, id)
@@ -342,6 +382,9 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	}
 	facts, err := s.facts(ctx, r)
 	if err != nil {
+		return PostingDetail{}, err
+	}
+	if err := s.markAnswers(ctx, r.ID, facts.Ambiguities); err != nil {
 		return PostingDetail{}, err
 	}
 	skills, err := s.q.ListSkills(ctx)
