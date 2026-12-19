@@ -39,6 +39,7 @@ func init() {
 	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
+	application.RegisterEvent[services.LocalModelView](services.EventLocalModel)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -208,6 +209,7 @@ func main() {
 			application.NewService(importer),
 			application.NewService(consent),
 			application.NewService(copyPanel),
+			application.NewService(services.NewLocalModelService(emit)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

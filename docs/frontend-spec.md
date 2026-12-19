@@ -222,9 +222,18 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Local model
 
-- **Shows:** the hardware check (RAM, GPU memory, processor, free disk space), the tier the computer falls in, and the model matched to it.
-- **Actions:** turn local models on, approve installing Ollama if it is missing, watch the download progress bar, and remove the model.
-- **States:** below the minimum spec, local models are switched off and the screen explains which part of the hardware fell short.
+- **Shows:** `GetLocalModel` returns one view, and `localmodel:changed` sends it again on every change of state or download progress.
+  - The hardware check: memory, GPU memory (each GPU found, or none), processor and cores, and free disk space, with when it ran. `RecheckHardware` runs it again.
+  - The tier the computer falls in (below the minimum, small, or standard) and the model matched to it: its label, download size, and whether it runs on the GPU or the processor.
+  - Where Ollama comes from: none yet, the user's own (Zelverra only adds and removes its own model there), or Zelverra's private copy.
+- **Actions:**
+  - Turn local models on (`TurnOn`). With the user's own Ollama running, the model download starts at once.
+  - Approve installing Ollama. When Ollama is missing, `TurnOn(false)` comes back in `needs_approval`, and the screen asks before anything downloads. The approval names Ollama's download size and says that it installs only inside Zelverra's folder, needs no admin rights, and runs only while Zelverra runs. Approving calls `TurnOn(true)`.
+  - Watch the progress bar, first for Ollama (`downloading_ollama`), then for the model (`downloading_model`), each with bytes done of the total. Cancel (`CancelInstall`) stops either download and returns to off.
+  - Remove the model (`Remove`) with the confirm dialog. It names the model and, when Ollama is Zelverra's private copy, says the copy goes too.
+- **States:**
+  - `off`, `needs_approval`, `downloading_ollama`, `downloading_model`, `ready` (the model fills an AI slot, shown in AI providers and router), `failed` (the error in plain words, and a button to try again), and `removing`.
+  - Below the minimum, local models are switched off and the screen lists each part that fell short, in the backend's words (for example, "This computer has 6 GB of memory; local models need 8 GB."). Zelverra uses free cloud models instead.
 
 ### Tracking and data settings
 

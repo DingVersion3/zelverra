@@ -13,6 +13,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "import:reading": services$0.ImportReadingEvent;
+            "localmodel:changed": services$0.LocalModelView;
             "postings:facts": services$0.FactsReadyEvent;
             "postings:new": services$0.NewPostingsEvent;
             "router:slot": services$0.SlotChangedEvent;
