@@ -117,15 +117,30 @@ func (s *Scorer) Recompute(ctx context.Context) error {
 		noResponse[id] = true
 	}
 
+	// A posting whose stored times or locations do not read is left out of
+	// this pass, keeping what it had, so one bad row never stops the rest
+	// from being scored.
 	ps := make([]Posting, 0, len(rows))
+	kept := rows[:0:0]
+	var skipped int
+	var firstSkip error
 	for _, r := range rows {
 		p, err := toPosting(r)
 		if err != nil {
-			return err
+			if skipped == 0 {
+				firstSkip = err
+			}
+			skipped++
+			continue
 		}
 		p.NoResponse = noResponse[r.ID]
 		ps = append(ps, p)
+		kept = append(kept, r)
 	}
+	if skipped > 0 {
+		log.Printf("ghost scoring: left out %d postings that could not be read, first %v", skipped, firstSkip)
+	}
+	rows = kept
 
 	// Evergreen phrases, read outside the transaction: texts can be long,
 	// and only new texts are read.

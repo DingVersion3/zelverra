@@ -368,3 +368,32 @@ func TestPhraseIsListWording(t *testing.T) {
 		}
 	}
 }
+
+// TestRecomputeSkipsUnreadableRow: a posting whose stored time does not
+// read is left out, and every other posting is still scored.
+func TestRecomputeSkipsUnreadableRow(t *testing.T) {
+	ctx := context.Background()
+	e := newScoreEnv(t)
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.add(t, tx, "Backend Engineer", "Build things.", daysAgo(200), true)
+	flagged := e.add(t, tx, "Backend Engineer", "Build things.", daysAgo(90), false)
+	bad := e.add(t, tx, "Platform Engineer", "Build things.", daysAgo(90), false)
+	if _, err := tx.Exec(`UPDATE postings SET first_seen_at = 'not a time' WHERE id = ?`, bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Recompute(ctx); err != nil {
+		t.Fatalf("one unreadable row stopped the pass: %v", err)
+	}
+	if n := e.count(t, fmt.Sprintf(`SELECT count(*) FROM postings WHERE id = %d AND ghost_flagged_at IS NOT NULL`, flagged)); n != 1 {
+		t.Error("the readable reposted posting was not flagged")
+	}
+	if n := e.count(t, fmt.Sprintf(`SELECT ghost_score FROM postings WHERE id = %d`, bad)); n != 0 {
+		t.Errorf("the unreadable posting was scored %d", n)
+	}
+}
