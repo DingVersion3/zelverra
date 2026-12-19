@@ -11,72 +11,8 @@ import (
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 )
 
-// Contract tests for the phase 6 stubs. They are replaced by tests of the
-// real services as each is built.
-
-func TestGhostListsStub(t *testing.T) {
-	ctx := context.Background()
-	s := NewGhostService()
-	lists, err := s.GetGhostLists(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(lists.Ghosts) == 0 || len(lists.Evergreen) == 0 || lists.AgeDays != DefaultGhostAgeDays {
-		t.Fatalf("lists = %d ghosts, %d evergreen, %d days", len(lists.Ghosts), len(lists.Evergreen), lists.AgeDays)
-	}
-	kinds := map[GhostSignalKind]bool{}
-	for _, g := range lists.Ghosts {
-		sum := 0
-		for _, sg := range g.Ghost.Signals {
-			sum += sg.Points
-			kinds[sg.Kind] = true
-			if sg.Detail == "" || sg.At == "" {
-				t.Errorf("posting %d has a signal with no detail or time: %+v", g.Summary.ID, sg)
-			}
-		}
-		if g.Ghost.Signals == nil || len(g.Ghost.Signals) < 2 || !g.Ghost.Flagged || g.Ghost.Unflagged ||
-			g.Ghost.Score != sum || g.Ghost.Score < GhostFlagScore || g.Ghost.Score > 100 ||
-			!g.Summary.GhostFlagged || g.Summary.GhostScore != g.Ghost.Score || g.Ghost.FlaggedAt == "" {
-			t.Errorf("ghost %d = %+v", g.Summary.ID, g.Ghost)
-		}
-	}
-	for _, k := range []GhostSignalKind{GhostAge, GhostRepost, GhostNoResponseComeback, GhostYearRound} {
-		if !kinds[k] {
-			t.Errorf("no stub ghost has a %s signal", k)
-		}
-	}
-	for _, e := range lists.Evergreen {
-		if !e.Evergreen.Evergreen || len(e.Evergreen.Phrases) == 0 || !e.Summary.Evergreen || e.Summary.GhostFlagged {
-			t.Errorf("evergreen %d = %+v", e.Summary.ID, e.Evergreen)
-		}
-	}
-
-	id := lists.Ghosts[0].Summary.ID
-	g, err := s.Unflag(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if g.Summary.ID != id || g.Ghost.Flagged || !g.Ghost.Unflagged || g.Ghost.FlaggedAt != "" || g.Summary.GhostFlagged || g.Ghost.Signals == nil {
-		t.Errorf("unflagged = %+v", g)
-	}
-	after, _ := s.GetGhostLists(ctx)
-	if len(after.Ghosts) != len(lists.Ghosts)-1 {
-		t.Errorf("ghosts after un-flagging = %d, want %d", len(after.Ghosts), len(lists.Ghosts)-1)
-	}
-	if _, err := s.Unflag(ctx, id); err == nil {
-		t.Error("un-flagging the same posting twice did not fail")
-	}
-	if _, err := s.Unflag(ctx, 424242); err == nil {
-		t.Error("un-flagging an unknown posting did not fail")
-	}
-
-	// The lists handed out are copies.
-	after.Ghosts[0].Ghost.Signals[0].Detail = "changed"
-	again, _ := s.GetGhostLists(ctx)
-	if again.Ghosts[0].Ghost.Signals[0].Detail == "changed" {
-		t.Error("a caller changed the stub's own list")
-	}
-}
+// Phase 6 contract tests: the shapes the screens read, and the ghost age
+// threshold. Ghost scoring itself is tested in ghost_test.go.
 
 func TestGhostZeroValuesMarshal(t *testing.T) {
 	ctx := context.Background()

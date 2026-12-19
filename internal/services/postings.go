@@ -428,8 +428,10 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 		Facts:     facts,
 		Skills:    SkillCompare{Matched: matched, Missing: missing, NoSkills: len(skills) == 0},
 		Versions:  []PostingVersion{},
-		Ghost:     emptyGhost(),
-		Evergreen: emptyEvergreen(),
+		Evergreen: evergreenInfo(r),
+	}
+	if d.Ghost, err = ghostInfo(ctx, s.q, r.Posting); err != nil {
+		return PostingDetail{}, err
 	}
 	for i, v := range versions {
 		if i == 0 {
@@ -592,6 +594,7 @@ func summary(r postings.Row) PostingSummary {
 		FilterSettings: filterSettings(r.FilterCode),
 		FoundAt:        rfc3339(r.FirstSeenAt), Closed: r.ClosedAt.Valid, SourceName: r.SourceName, URL: r.Url,
 		CanShortlist: canShortlist(PostingStatus(r.Status)),
+		GhostFlagged: r.GhostFlaggedAt.Valid, GhostScore: int(r.GhostScore), Evergreen: r.Evergreen,
 	}
 	if out.Locations == nil {
 		out.Locations = []string{}

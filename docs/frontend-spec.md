@@ -137,7 +137,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Review queue
 
-- **Shows:** one question per ambiguity, quoting the exact phrase from the posting (for example "backend-leaning generalist") with a link to the posting. A phrase used for the same fact in several postings is asked once, listing each posting. The backend writes each question from the fact and the phrase (for example "Is this work mode fine for you?"); the screen never shows a question the AI wrote.
+- **Shows:** one question per ambiguity, quoting the exact phrase from the posting (for example "backend-leaning generalist") with a link to the posting. A phrase used for the same fact in several postings is asked once, listing each posting. The backend writes each question from the fact and the phrase (for example "Is this work mode fine for you?"); the screen never shows a question the AI wrote. A ghost-flagged posting asks nothing until it is un-flagged.
 - **Actions:** answer with one of three buttons: Fine with me, Rules it out, or Skip. Fine with me and Rules it out are saved as a rule, and the screen shows the rule it created so the user knows it will not be asked again.
 - **States:** an empty queue says no questions are waiting.
 
@@ -149,8 +149,8 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 
 ### Ghost and evergreen lists
 
-- **Shows:** `GhostService.GetGhostLists`: ghost-flagged postings, highest score first, each with its score and the signals that flagged it (kind, points, the backend's plain-words detail, and a link to the earlier posting when there is one); and evergreen postings in their own list, each with the phrases that matched as evidence. The current age threshold (`ageDays`) is named above the ghost list.
-  - Signal kinds: **age** (open past the threshold, 40 points), **repost** (the same company, title and location closed and came back, 30 each, up to 60), **no_response_comeback** (a role the user logged no response on came back, 40) and **year_round** (the same role open across 270+ days, 30). A posting is flagged at 60, so age alone never flags it.
+- **Shows:** `GhostService.GetGhostLists`: ghost-flagged postings, highest score first, each with its score and the signals that flagged it (kind, points, the backend's plain-words detail, and a link to the earlier posting when there is one); and evergreen postings in their own list, each with the phrases that matched as evidence. The current age threshold (`ageDays`) is named above the ghost list. Both lists hold the postings the postings list would show (open, passing the user's rules, not duplicates) plus every tracked job.
+  - Signal kinds: **age** (open past the threshold, 40 points), **repost** (the same company, title and location closed and came back, 30 each, up to 60), **no_response_comeback** (a role the user logged no response on came back, 40) and **year_round** (the same role open across 270+ days and back at least once, 30). A posting is flagged at 60, so age alone never flags it.
 - **Actions:** un-flag a ghost posting (`Unflag`), which returns it to the postings list and keeps it un-flagged.
 - **States:** empty lists say nothing has been flagged or found evergreen.
 

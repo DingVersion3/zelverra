@@ -42,6 +42,10 @@ type SettingsService struct {
 	registry *sources.Registry
 	hooks    []EraseHook
 	eraseMu  sync.Mutex // one RemoveAllData at a time
+
+	// Rescore, when set, is called after the ghost age threshold changes,
+	// so ghost scores follow it. It must not block.
+	Rescore func()
 }
 
 // NewSettingsService returns the service. RemoveAllData deletes the
@@ -211,6 +215,7 @@ func (s *SettingsService) SetGhostAgeDays(ctx context.Context, days int) error {
 		if err := s.q.DeleteSetting(ctx, ghostAgeKey); err != nil {
 			return fmt.Errorf("let Zelverra choose the ghost age threshold: %w", err)
 		}
+		s.rescore()
 		return nil
 	}
 	if !slices.Contains(GhostAgeOptions, days) {
@@ -219,7 +224,14 @@ func (s *SettingsService) SetGhostAgeDays(ctx context.Context, days int) error {
 	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: ghostAgeKey, Value: strconv.Itoa(days)}); err != nil {
 		return fmt.Errorf("save ghost age threshold: %w", err)
 	}
+	s.rescore()
 	return nil
+}
+
+func (s *SettingsService) rescore() {
+	if s.Rescore != nil {
+		s.Rescore()
+	}
 }
 
 // tunedGhostAgeDays picks the ghost age threshold from history: with at

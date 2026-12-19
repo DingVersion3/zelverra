@@ -35,9 +35,9 @@ type Store struct {
 	q   *store.Queries
 	now func() time.Time
 
-	// OnChange, when set, is called after postings were stored or the
-	// rules re-run over them, so work that reads postings (AI extraction)
-	// can start. It must not block.
+	// OnChange, when set, is called after postings were stored or closed,
+	// or the rules re-run over them, so work that reads postings (AI
+	// extraction, ghost scoring) can start. It must not block.
 	OnChange func()
 }
 
@@ -138,7 +138,7 @@ func (s *Store) Ingest(ctx context.Context, sourceID int64, res sources.Result) 
 		}
 		return nil
 	})
-	if err == nil && out.New+out.Changed+out.Reopen > 0 {
+	if err == nil && out.New+out.Changed+out.Reopen+out.Closed > 0 {
 		s.changed()
 	}
 	return out, err

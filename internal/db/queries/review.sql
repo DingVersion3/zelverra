@@ -35,8 +35,10 @@ SELECT value FROM rules WHERE kind = 'skill' ORDER BY id;
 -- name: ListReviewPostings :many
 -- Open, listed postings waiting for the user's call, newest first, with
 -- the facts read from their current text under this schema version.
+-- Ghost-flagged postings ask nothing: they are hidden from Postings too.
 SELECT p.id, p.title, p.company, p.url, p.content_hash, f.facts
 FROM postings p
 JOIN posting_facts f ON f.content_hash = p.content_hash AND f.schema_version = sqlc.arg(schema_version) AND f.state = 'done'
 WHERE p.status = 'needs_your_call' AND p.closed_at IS NULL AND p.duplicate_of IS NULL
+  AND p.ghost_flagged_at IS NULL
 ORDER BY p.first_seen_at DESC, p.id DESC;
