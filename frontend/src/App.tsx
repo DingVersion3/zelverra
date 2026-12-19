@@ -10,6 +10,7 @@ import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
 import { FactBankPage } from "@/pages/FactBankPage";
+import { GhostPage } from "@/pages/GhostPage";
 import { HomePage } from "@/pages/HomePage";
 import { ImportPage } from "@/pages/ImportPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
@@ -32,6 +33,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/postings": PostingsPage,
   "/review": ReviewPage,
   "/tracker": TrackerPage,
+  "/ghost": GhostPage,
   "/fact-bank": FactBankPage,
   "/import": ImportPage,
 };

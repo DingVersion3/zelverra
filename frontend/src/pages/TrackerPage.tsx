@@ -33,6 +33,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { ExternalLink } from "@/components/ExternalLink";
+import { GhostLabel } from "@/components/GhostEvergreenLabels";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -527,6 +528,11 @@ export function TrackerPage() {
                             >
                               {job.title}
                             </Link>
+                            {job.ghostFlagged ? (
+                              <div className="mt-1">
+                                <GhostLabel score={job.ghostScore} />
+                              </div>
+                            ) : null}
                           </TableCell>
                           <TableCell
                             className={`${CELL_X} whitespace-normal break-words text-foreground`}
