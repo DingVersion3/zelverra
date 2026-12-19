@@ -13,6 +13,7 @@ import { FactBankPage } from "@/pages/FactBankPage";
 import { GhostPage } from "@/pages/GhostPage";
 import { HomePage } from "@/pages/HomePage";
 import { ImportPage } from "@/pages/ImportPage";
+import { LocalModelPage } from "@/pages/LocalModelPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
@@ -29,6 +30,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/rules": RulesPage,
   "/settings/companies": CompaniesPage,
   "/settings/ai-providers": AiProvidersPage,
+  "/settings/local-model": LocalModelPage,
   "/settings/tracking": TrackingPage,
   "/postings": PostingsPage,
   "/review": ReviewPage,
