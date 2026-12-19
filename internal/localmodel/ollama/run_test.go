@@ -36,6 +36,13 @@ func TestStartStop(t *testing.T) {
 	if m.Addr() != addr || !m.Running() {
 		t.Fatal("Addr/Running disagree with Start")
 	}
+	pid := m.PID()
+	if pid <= 0 || pid != m.proc.cmd.Process.Pid {
+		t.Fatalf("PID() = %d, want the server's pid", pid)
+	}
+	if m.ModelsDir() != filepath.Join(m.Dir(), "models") {
+		t.Fatalf("ModelsDir() = %q", m.ModelsDir())
+	}
 	// Start again returns the same server.
 	if again, err := m.Start(t.Context()); err != nil || again != addr {
 		t.Fatalf("second start = %q, %v", again, err)
@@ -79,7 +86,7 @@ func TestStartStop(t *testing.T) {
 	if time.Since(began) > time.Second {
 		t.Errorf("a polite stop took %s", time.Since(began))
 	}
-	if m.Running() || m.Addr() != "" {
+	if m.Running() || m.Addr() != "" || m.PID() != 0 {
 		t.Fatal("still running after Stop")
 	}
 	if _, err := ServerVersion(t.Context(), addr); err == nil {

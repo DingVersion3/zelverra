@@ -39,6 +39,7 @@ Ding has asked for this more than once. It is not optional.
 ```bash
 scripts/check.sh                       # every CI check; run it before each push
 go test ./internal/...                 # backend tests
+go test -tags localmodel_e2e -v -timeout 40m ./internal/localmodel/e2e  # real local model install, extract, remove (downloads ~3 GB)
 sqlc generate                          # after changing internal/db/queries or migrations
 wails3 task common:generate:bindings   # after changing a service in internal/services
 npm --prefix frontend run build        # type-check and build the frontend
