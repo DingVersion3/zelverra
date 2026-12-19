@@ -87,7 +87,10 @@ type PersonalStore struct {
 	emit    func(name string, data any)
 	now     func() time.Time
 	mu      sync.Mutex // one import or reading change at a time
-	reads   sync.WaitGroup
+	// writes is held for reading by fact bank and consent writes that do
+	// not take mu, and for writing by hold, so erasing waits for them.
+	writes sync.RWMutex
+	reads  sync.WaitGroup
 	// stop cancels the running reading; set while one runs, under mu.
 	stop context.CancelCauseFunc
 }
@@ -138,11 +141,8 @@ func (s *PersonalStore) erase(ctx context.Context) error {
 	if s.secrets == nil {
 		return errors.New("erasing personal data is not available")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stop != nil {
-		s.stop(errors.New("personal data erased"))
-	}
+	release := s.hold()
+	defer release()
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("erase personal data: %w", err)
@@ -160,12 +160,46 @@ func (s *PersonalStore) erase(ctx context.Context) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("erase personal data: %w", err)
 	}
-	v, check, err := vault.Reset(ctx, s.secrets)
-	if err != nil {
-		return err
+	return s.newKey(ctx)
+}
+
+// hold stops personal-data work for an erase: it stops a running reading
+// and waits for it to record how it ended, then keeps imports, readings
+// and fact bank and consent writes waiting until release is called.
+func (s *PersonalStore) hold() (release func()) {
+	for {
+		s.mu.Lock()
+		if s.stop == nil {
+			break
+		}
+		s.stop(errors.New("personal data erased"))
+		s.mu.Unlock()
+		s.reads.Wait()
 	}
-	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
-		return fmt.Errorf("save the personal data key check: %w", err)
+	s.writes.Lock()
+	return func() {
+		s.writes.Unlock()
+		s.mu.Unlock()
+	}
+}
+
+// newKey deletes the data key and starts again with a new one, once the
+// data sealed with the old key is gone. Call it holding hold.
+func (s *PersonalStore) newKey(ctx context.Context) error {
+	if s.secrets == nil {
+		return errors.New("erasing personal data is not available")
+	}
+	v, check, err := vault.Reset(ctx, s.secrets)
+	if err == nil {
+		if err = s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: keyCheckSetting, Value: base64.StdEncoding.EncodeToString(check)}); err != nil {
+			err = fmt.Errorf("save the personal data key check: %w", err)
+		}
+	}
+	if err != nil {
+		// The old key may be gone: lock rather than seal new data with
+		// it. A restart (or erasing again) makes a new key.
+		s.vault.Store(nil)
+		return err
 	}
 	s.vault.Store(v)
 	return nil
@@ -463,6 +497,8 @@ func (s *PersonalStore) saveEntry(ctx context.Context, q *store.Queries, section
 }
 
 func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	c = cleanContact(c)
 	if !contactLinksOK(c) {
 		return Contact{}, errBadLink
@@ -484,6 +520,8 @@ func (s *PersonalStore) saveContact(ctx context.Context, c Contact) (Contact, er
 }
 
 func (s *PersonalStore) saveExperience(ctx context.Context, e Experience) (Experience, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	e = cleanExperience(e)
 	if e.Title == "" && e.Company == "" && e.Summary == "" {
 		return Experience{}, errEmptyEntry
@@ -494,6 +532,8 @@ func (s *PersonalStore) saveExperience(ctx context.Context, e Experience) (Exper
 }
 
 func (s *PersonalStore) saveEducation(ctx context.Context, e Education) (Education, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	e = cleanEducation(e)
 	if e.School == "" && e.Degree == "" && e.Field == "" {
 		return Education{}, errEmptyEntry
@@ -504,6 +544,8 @@ func (s *PersonalStore) saveEducation(ctx context.Context, e Education) (Educati
 }
 
 func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	p = cleanProject(p)
 	if p.Name == "" && p.Summary == "" {
 		return Project{}, errEmptyEntry
@@ -517,6 +559,8 @@ func (s *PersonalStore) saveProject(ctx context.Context, p Project) (Project, er
 }
 
 func (s *PersonalStore) saveSkill(ctx context.Context, sk Skill) (Skill, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	sk = cleanSkill(sk)
 	if sk.Name == "" {
 		return Skill{}, errors.New("enter the skill")
@@ -542,6 +586,8 @@ func withoutID[T Experience | Education | Project | Skill](v T) T {
 }
 
 func (s *PersonalStore) deleteEntry(ctx context.Context, section string, id int64) error {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	switch section {
 	case sectionExperience, sectionEducation, sectionProject, sectionSkill:
 	default:
@@ -1025,6 +1071,8 @@ var errConsentStale = errors.New("the cloud models changed since this list was s
 // gone, or another cloud model is not covered and not shown, nothing is
 // recorded.
 func (s *PersonalStore) giveConsent(ctx context.Context, keys []string) (CloudConsent, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	if len(keys) == 0 {
 		return CloudConsent{}, errors.New("there is no cloud model to opt in to")
 	}

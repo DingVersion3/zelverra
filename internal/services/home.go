@@ -1,6 +1,16 @@
 package services
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/ai"
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+)
 
 // HomeSlotState is how the AI slot Home names is doing.
 type HomeSlotState string
@@ -45,26 +55,134 @@ type HomeView struct {
 }
 
 // HomeService serves the Home screen.
-//
-// Contract stub: it serves made-up counts until Home is built on the
-// database.
-type HomeService struct{}
+type HomeService struct {
+	q *store.Queries
+	// questions counts the review queue's waiting questions.
+	questions func(context.Context) (int, error)
+	// now is the AI router's clock, so cooldowns read as the router reads
+	// them.
+	now func() time.Time
+}
 
-func NewHomeService() *HomeService { return &HomeService{} }
+// lastVisitKey holds the previous Home visit, RFC 3339.
+const lastVisitKey = "home.last_visit"
+
+// NewHomeService returns the service. questions counts the review queue
+// (ReviewService.CountQuestions); now is the AI router's clock.
+func NewHomeService(conn *sql.DB, questions func(context.Context) (int, error), now func() time.Time) *HomeService {
+	return &HomeService{q: store.New(conn), questions: questions, now: now}
+}
 
 // GetHome returns the Home screen's counts.
 func (s *HomeService) GetHome(ctx context.Context) (HomeView, error) {
-	tracked := make([]TrackerCount, 0, len(TrackerStatuses))
-	for i, st := range TrackerStatuses {
-		tracked = append(tracked, TrackerCount{Status: st, Count: []int{3, 1, 4, 1, 2, 0, 1}[i]})
+	var v HomeView
+	checked, err := s.q.HasSourceRun(ctx)
+	if err != nil {
+		return HomeView{}, fmt.Errorf("read whether a source was checked: %w", err)
 	}
-	return HomeView{
-		NewMatches: 5, LastVisit: "2026-12-17T18:00:00Z", QuestionsWaiting: 3, Matches: 42, Tracked: tracked,
-		Slot: HomeSlot{State: HomeSlotActive, SlotID: 1, Model: "qwen3:8b"},
-	}, nil
+	v.FirstRun = !checked
+
+	since := ""
+	visit, err := s.lastVisit(ctx)
+	if err != nil {
+		return HomeView{}, err
+	}
+	if !visit.IsZero() {
+		v.LastVisit = visit.Format(time.RFC3339)
+		since = dbtime.Format(visit)
+	}
+	n, err := s.q.CountNewMatches(ctx, since)
+	if err != nil {
+		return HomeView{}, fmt.Errorf("count new matches: %w", err)
+	}
+	v.NewMatches = int(n)
+	if n, err = s.q.CountMatches(ctx); err != nil {
+		return HomeView{}, fmt.Errorf("count matches: %w", err)
+	}
+	v.Matches = int(n)
+
+	if s.questions != nil {
+		if v.QuestionsWaiting, err = s.questions(ctx); err != nil {
+			return HomeView{}, fmt.Errorf("count questions waiting: %w", err)
+		}
+	}
+
+	rows, err := s.q.CountTrackedByStatus(ctx)
+	if err != nil {
+		return HomeView{}, fmt.Errorf("count tracked jobs: %w", err)
+	}
+	by := map[PostingStatus]int{}
+	for _, r := range rows {
+		by[PostingStatus(r.Status)] = int(r.N)
+	}
+	v.Tracked = make([]TrackerCount, 0, len(TrackerStatuses))
+	for _, st := range TrackerStatuses {
+		v.Tracked = append(v.Tracked, TrackerCount{Status: st, Count: by[st]})
+	}
+
+	if v.Slot, err = s.slot(ctx); err != nil {
+		return HomeView{}, err
+	}
+	return v, nil
+}
+
+// lastVisit reads the saved visit; zero when none is saved or it does not
+// read as a time.
+func (s *HomeService) lastVisit(ctx context.Context) (time.Time, error) {
+	raw, err := s.q.GetSetting(ctx, lastVisitKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read the last Home visit: %w", err)
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, nil
+	}
+	return t.UTC(), nil
+}
+
+// slot names the AI slot Home shows, using the router's own reading of
+// each slot's state: the first, by rank, that can read postings now; or,
+// when every usable slot is cooling down, the one back first.
+func (s *HomeService) slot(ctx context.Context) (HomeSlot, error) {
+	slots, err := s.q.ListSlots(ctx)
+	if err != nil {
+		return HomeSlot{}, fmt.Errorf("list AI slots: %w", err)
+	}
+	if len(slots) == 0 {
+		return HomeSlot{State: HomeSlotNone}, nil
+	}
+	now := s.now()
+	var (
+		cooling store.ProviderSlot
+		back    time.Time
+	)
+	for _, sl := range slots {
+		switch ai.StateOf(sl, now) {
+		case ai.StateAvailable:
+			return HomeSlot{State: HomeSlotActive, SlotID: sl.ID, Model: sl.Model}, nil
+		case ai.StateCoolingDown:
+			if until, _ := ai.CoolingUntil(sl, now); back.IsZero() || until.Before(back) {
+				cooling, back = sl, until
+			}
+		}
+	}
+	if !back.IsZero() {
+		return HomeSlot{State: HomeSlotCooling, SlotID: cooling.ID, Model: cooling.Model, CoolingUntil: back.UTC().Format(time.RFC3339)}, nil
+	}
+	// Nothing can read postings: name the first slot, the one to fix.
+	return HomeSlot{State: HomeSlotDown, SlotID: slots[0].ID, Model: slots[0].Model}, nil
 }
 
 // MarkHomeVisited records a visit: the next GetHome counts new matches
 // from now. Call it when the user leaves Home, so the counts they saw stay
 // put while they look.
-func (s *HomeService) MarkHomeVisited(ctx context.Context) error { return nil }
+func (s *HomeService) MarkHomeVisited(ctx context.Context) error {
+	now := s.now().UTC().Truncate(time.Millisecond)
+	if err := s.q.UpsertSetting(ctx, store.UpsertSettingParams{Key: lastVisitKey, Value: now.Format(time.RFC3339Nano)}); err != nil {
+		return fmt.Errorf("save the Home visit: %w", err)
+	}
+	return nil
+}

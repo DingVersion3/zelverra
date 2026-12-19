@@ -29,6 +29,7 @@ type fakeAdapter struct {
 	block     chan struct{}
 	entered   chan struct{} // if set, Fetch signals it before blocking
 	needsCred bool
+	waitCtx   bool // if set, Fetch blocks until its context ends
 }
 
 func (f *fakeAdapter) Info() sources.Info {
@@ -46,6 +47,10 @@ func (f *fakeAdapter) Validate(cfg sources.Config) (sources.Config, string, erro
 func (f *fakeAdapter) Fetch(ctx context.Context, cfg sources.Config, creds sources.Credentials) (sources.Result, error) {
 	if f.entered != nil {
 		f.entered <- struct{}{}
+	}
+	if f.waitCtx {
+		<-ctx.Done()
+		return sources.Result{}, ctx.Err()
 	}
 	if f.block != nil {
 		<-f.block
@@ -260,7 +265,7 @@ func TestRunSourceRefusesOverlap(t *testing.T) {
 	// Wait until the first run holds the lock.
 	for {
 		e.p.mu.Lock()
-		busy := e.p.running[src.ID]
+		busy := e.p.running[src.ID] != nil
 		e.p.mu.Unlock()
 		if busy {
 			break
@@ -285,6 +290,48 @@ func TestCancelledRunIsNotRecorded(t *testing.T) {
 	}
 	if _, err := e.q.LatestSourceRun(context.Background(), src.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Error("a cancelled run should not be recorded as a failure")
+	}
+}
+
+func TestHoldCancelsRunningPollsAndBlocksNewOnes(t *testing.T) {
+	e := setup(t)
+	src := e.addSource(t, true)
+	e.fake.entered = make(chan struct{}, 1)
+	e.fake.waitCtx = true
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.p.RunSource(context.Background(), src.ID)
+		done <- err
+	}()
+	<-e.fake.entered
+	release := e.p.Hold()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("held poll err = %v, want cancelled", err)
+	}
+	if _, err := e.q.LatestSourceRun(context.Background(), src.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Error("a poll cancelled by Hold recorded a run")
+	}
+
+	e.fake.waitCtx = false
+	e.fake.entered = nil
+	started := make(chan struct{})
+	go func() {
+		e.p.RunSource(context.Background(), src.ID)
+		close(started)
+	}()
+	select {
+	case <-started:
+		t.Fatal("a poll ran while polling was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the poll did not run after release")
+	}
+	if _, err := e.q.LatestSourceRun(context.Background(), src.ID); err != nil {
+		t.Errorf("the poll after release recorded no run: %v", err)
 	}
 }
 

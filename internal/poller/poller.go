@@ -179,9 +179,15 @@ type Poller struct {
 	// OnChecked is called after every recorded run.
 	OnChecked func(Outcome)
 
-	mu      sync.Mutex
-	running map[int64]bool
-	wake    chan struct{}
+	mu sync.Mutex
+	// running holds the cancel func of each source being polled.
+	running map[int64]context.CancelFunc
+	// held is set while Hold keeps polls from running.
+	held bool
+	// gate is held for reading by every poll and for writing by Hold, so
+	// Hold waits for running polls and new ones wait for its release.
+	gate sync.RWMutex
+	wake chan struct{}
 }
 
 // New returns a poller.
@@ -193,7 +199,7 @@ func New(db *sql.DB, registry *sources.Registry, ps *postings.Store, sec secrets
 		postings: ps,
 		secrets:  sec,
 		now:      time.Now,
-		running:  map[int64]bool{},
+		running:  map[int64]context.CancelFunc{},
 		wake:     make(chan struct{}, 1),
 	}
 }
@@ -281,6 +287,23 @@ func (p *Poller) Paused(ctx context.Context) (bool, error) {
 	return v == "true", nil
 }
 
+// Hold stops polling for "Remove all my data": it cancels every running
+// poll (a cancelled poll records nothing), waits for them to end, and makes
+// new polls wait until release is called.
+func (p *Poller) Hold() (release func()) {
+	p.mu.Lock()
+	p.held = true
+	for _, cancel := range p.running {
+		cancel()
+	}
+	p.mu.Unlock()
+	p.gate.Lock()
+	p.mu.Lock()
+	p.held = false
+	p.mu.Unlock()
+	return p.gate.Unlock
+}
+
 // ErrAlreadyRunning means the source is being polled right now.
 var ErrAlreadyRunning = errors.New("this source is already being checked")
 
@@ -290,12 +313,20 @@ var ErrAlreadyRunning = errors.New("this source is already being checked")
 // is skipped quietly, and one edited during the run keeps the schedule the
 // edit gave it.
 func (p *Poller) RunSource(ctx context.Context, id int64) (Outcome, error) {
+	p.gate.RLock()
+	defer p.gate.RUnlock()
 	p.mu.Lock()
-	if p.running[id] {
+	if p.running[id] != nil {
 		p.mu.Unlock()
 		return Outcome{}, ErrAlreadyRunning
 	}
-	p.running[id] = true
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if p.held {
+		// Hold is waiting for running polls: this one records nothing.
+		cancel()
+	}
+	p.running[id] = cancel
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()

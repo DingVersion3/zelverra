@@ -19,18 +19,6 @@ func TestFieldQuestions(t *testing.T) {
 	}
 }
 
-func TestHomeStub(t *testing.T) {
-	ctx := context.Background()
-	s := NewHomeService()
-	v, err := s.GetHome(ctx)
-	if err != nil || len(v.Tracked) != len(TrackerStatuses) {
-		t.Fatalf("home = %+v, %v", v, err)
-	}
-	if err := s.MarkHomeVisited(ctx); err != nil {
-		t.Error(err)
-	}
-}
-
 func TestNoResponseDays(t *testing.T) {
 	ctx := context.Background()
 	s := newSettings(t)

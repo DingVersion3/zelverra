@@ -7,10 +7,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strconv"
+	"sync"
 
+	"github.com/DingVersion3/zelverra/internal/ai"
+	"github.com/DingVersion3/zelverra/internal/db"
 	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/poller"
+	"github.com/DingVersion3/zelverra/internal/secrets"
+	"github.com/DingVersion3/zelverra/internal/sources"
+	"github.com/DingVersion3/zelverra/internal/vault"
 )
 
 // Theme is the user's colour scheme choice.
@@ -24,13 +32,23 @@ const (
 
 const themeKey = "appearance.theme"
 
-// SettingsService reads and saves non-personal settings.
+// SettingsService reads and saves non-personal settings, and removes all
+// data.
 type SettingsService struct {
-	q *store.Queries
+	db       *sql.DB
+	q        *store.Queries
+	secrets  secrets.Store
+	registry *sources.Registry
+	hooks    []EraseHook
+	eraseMu  sync.Mutex // one RemoveAllData at a time
 }
 
-func NewSettingsService(q *store.Queries) *SettingsService {
-	return &SettingsService{q: q}
+// NewSettingsService returns the service. RemoveAllData deletes the
+// secrets in sec, finding source credentials through registry, and takes
+// every part of the app that runs work or keeps state through hooks: they
+// are held in the order given and released in reverse.
+func NewSettingsService(conn *sql.DB, sec secrets.Store, registry *sources.Registry, hooks ...EraseHook) *SettingsService {
+	return &SettingsService{db: conn, q: store.New(conn), secrets: sec, registry: registry, hooks: hooks}
 }
 
 // GetTheme returns the saved theme, or ThemeSystem if none is saved.
@@ -139,5 +157,159 @@ func (s *SettingsService) SetNoResponseDays(ctx context.Context, days int) error
 // the system's credential store. The app is then as on first run; reload
 // to the start screen when it returns.
 //
-// Contract stub: it deletes nothing yet.
-func (s *SettingsService) RemoveAllData(ctx context.Context) error { return nil }
+// Background work is stopped first and waited for, so nothing old is
+// written back; the database is emptied in one transaction; secrets are
+// deleted after it commits; then every part forgets what it kept in memory
+// and starts again. When deleting a secret fails, the data is still gone
+// and the error says so; running it again finishes the job.
+func (s *SettingsService) RemoveAllData(ctx context.Context) error {
+	if s.db == nil || s.secrets == nil {
+		return errors.New("removing all data is not available")
+	}
+	s.eraseMu.Lock()
+	defer s.eraseMu.Unlock()
+
+	var releases []func()
+	defer func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}()
+	for _, h := range s.hooks {
+		if h.Hold != nil {
+			if release := h.Hold(ctx); release != nil {
+				releases = append(releases, release)
+			}
+		}
+	}
+
+	names, err := s.secretNames(ctx)
+	if err != nil {
+		return fmt.Errorf("remove all your data: %w", err)
+	}
+	if err := s.eraseDatabase(ctx); err != nil {
+		return fmt.Errorf("remove all your data: %w", err)
+	}
+
+	// The data is gone: finish even if the caller gives up waiting.
+	ctx = context.WithoutCancel(ctx)
+	var errs []error
+	if err := s.eraseSecrets(ctx, names); err != nil {
+		errs = append(errs, err)
+	}
+	for _, h := range s.hooks {
+		if h.Reset != nil {
+			if err := h.Reset(ctx); err != nil {
+				errs = append(errs, fmt.Errorf("start %s again: %w", h.Name, err))
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("your data was removed, but: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+// secretNames lists the credential-store names the data points to: every
+// credential and private feed part a source may have (of any source type,
+// in case a source's type is unknown to this version), every AI slot key
+// and the personal data key. DeleteAll removes the rest.
+func (s *SettingsService) secretNames(ctx context.Context) ([]string, error) {
+	names := []string{vault.KeyName}
+	srcs, err := s.q.ListSources(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list sources: %w", err)
+	}
+	var infos []sources.Info
+	if s.registry != nil {
+		infos = s.registry.Infos()
+	}
+	for _, src := range srcs {
+		for _, info := range infos {
+			for _, f := range info.CredentialFields {
+				names = append(names, poller.SecretName(src.ID, f.Key))
+			}
+			for _, f := range info.PrivateURLFields {
+				names = append(names, poller.PrivatePartName(src.ID, f))
+			}
+		}
+	}
+	slots, err := s.q.ListSlots(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list AI slots: %w", err)
+	}
+	for _, sl := range slots {
+		names = append(names, ai.SlotKeyName(sl.ID))
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// eraseDatabase empties every app table in one transaction, on one
+// connection, which keeps every other database user waiting until it is
+// done. Deleted rows are overwritten (secure_delete), and the file is then
+// rebuilt and its write-ahead log emptied, so the old data does not linger
+// in free pages.
+func (s *SettingsService) eraseDatabase(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open the database: %w", err)
+	}
+	defer conn.Close()
+	var secure int
+	if err := conn.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&secure); err != nil {
+		return fmt.Errorf("read secure delete: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete = ON"); err != nil {
+		return fmt.Errorf("turn on secure delete: %w", err)
+	}
+	defer func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA secure_delete = "+strconv.Itoa(secure)); err != nil {
+			log.Printf("remove all data: restore secure delete: %v", err)
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+	if err := db.EraseAll(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+
+	// The rows are gone; these only tidy the file.
+	ctx = context.WithoutCancel(ctx)
+	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+		log.Printf("remove all data: compact the database: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		log.Printf("remove all data: empty the write-ahead log: %v", err)
+	}
+	return nil
+}
+
+// eraseSecrets deletes the named secrets and then every other Zelverra
+// secret. Errors never name a secret or hold its value.
+func (s *SettingsService) eraseSecrets(ctx context.Context, names []string) error {
+	failed := 0
+	var first error
+	for _, name := range names {
+		if err := s.secrets.Delete(ctx, name); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			failed++
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	if err := s.secrets.DeleteAll(ctx); err != nil {
+		return fmt.Errorf("remove the saved keys from your system's credential store: %w", err)
+	}
+	if first != nil {
+		return fmt.Errorf("remove %d saved keys from your system's credential store: %w", failed, first)
+	}
+	return nil
+}

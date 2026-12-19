@@ -143,6 +143,45 @@ func TestFallbackKeyFilePersistsAndIsPrivate(t *testing.T) {
 	}
 }
 
+func TestFallbackDeleteAllReplacesKey(t *testing.T) {
+	ctx := context.Background()
+	s, q, keyFile := newTestFallback(t)
+	if err := s.Set(ctx, "a", "value"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(key) != keySize || bytes.Equal(key, old) {
+		t.Fatal("DeleteAll kept the old key")
+	}
+	if info, err := os.Stat(keyFile); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Errorf("new key file = %v, %v; want owner-only", info, err)
+	}
+	if _, err := os.Stat(keyFile + ".new"); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the temporary key file was left behind")
+	}
+	// Secrets saved after work, here and in a store reopened on the file.
+	if err := s.Set(ctx, "b", "after"); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := newFallbackStore(q, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s2.Get(ctx, "b"); err != nil || got != "after" {
+		t.Errorf("reopened Get = %q, %v; want after", got, err)
+	}
+}
+
 func TestFallbackRejectsBadKeyFile(t *testing.T) {
 	_, q, _ := newTestFallback(t)
 	bad := filepath.Join(t.TempDir(), "bad.key")
