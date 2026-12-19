@@ -9,6 +9,7 @@ import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
 import { FactBankPage } from "@/pages/FactBankPage";
+import { HomePage } from "@/pages/HomePage";
 import { ImportPage } from "@/pages/ImportPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
@@ -19,6 +20,7 @@ import { TrackingPage } from "@/pages/TrackingPage";
 
 /** Screens that exist; every other nav item gets a placeholder. */
 const pages: Record<string, () => React.JSX.Element> = {
+  "/": HomePage,
   "/settings/sources": SourcesPage,
   "/settings/rules": RulesPage,
   "/settings/companies": CompaniesPage,
