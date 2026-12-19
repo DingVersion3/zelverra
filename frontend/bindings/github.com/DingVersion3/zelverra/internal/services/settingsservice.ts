@@ -49,7 +49,8 @@ export function GetTheme(): $CancellablePromise<$models.Theme> {
  * written back; the database is emptied in one transaction; secrets are
  * deleted after it commits; then every part forgets what it kept in memory
  * and starts again. When deleting a secret fails, the data is still gone
- * and the error says so; running it again finishes the job.
+ * and the error says so; running it again, or the next start, finishes
+ * the job.
  */
 export function RemoveAllData(): $CancellablePromise<void> {
     return $Call.ByID(4091978311);

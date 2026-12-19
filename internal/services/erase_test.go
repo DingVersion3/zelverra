@@ -53,7 +53,7 @@ func newEraseEnv(t *testing.T) *eraseEnv {
 	e.bg.Start()
 	t.Cleanup(func() { e.bg.Stop() })
 	e.settings = NewSettingsService(e.conn, e.sec, e.reg,
-		e.bg.EraseHook(), PollerEraseHook(e.poller), PersonalEraseHook(p),
+		e.bg.EraseHook(), PollerEraseHook(e.poller), SourceEraseHook(e.sources), PersonalEraseHook(p),
 		RouterEraseHook(e.rs, e.router), ExtractionEraseHook(e.worker))
 	e.home = NewHomeService(e.conn, func(context.Context) (int, error) { return 0, nil }, e.router.Now)
 	return e
@@ -256,11 +256,19 @@ func TestRemoveAllDataReportsSecretFailures(t *testing.T) {
 			t.Error("the error holds a secret's value")
 		}
 	}
-	// The database part still happened.
+	// The database part still happened, but for the note that the secrets
+	// step is not finished.
 	for table, n := range counts(t, e.conn) {
-		if n != 0 {
+		want := 0
+		if table == "settings" {
+			want = 1
+		}
+		if n != want {
 			t.Errorf("%s has %d rows", table, n)
 		}
+	}
+	if _, err := e.settings.q.GetSetting(ctx, eraseSecretsPendingKey); err != nil {
+		t.Errorf("no note that the secrets step is unfinished: %v", err)
 	}
 }
 

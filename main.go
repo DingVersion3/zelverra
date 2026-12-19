@@ -69,6 +69,12 @@ func main() {
 	}
 
 	registry := sources.NewRegistry(sources.NewClient())
+	// A "Remove all my data" that emptied the database but could not
+	// delete every saved key (or was cut short) finishes now, before
+	// anything reads the keys.
+	if err := services.FinishRemoveAllData(ctx, conn, secretStore, registry); err != nil {
+		log.Print(err)
+	}
 	postingStore := postings.New(conn)
 	checker := poller.New(conn, registry, postingStore, secretStore)
 
@@ -135,13 +141,17 @@ func main() {
 		wg.Wait()
 	})
 
+	sourceService := services.NewSourceService(conn, registry, checker, secretStore, emit)
+
 	// "Remove all my data" holds these in this order (and releases them in
 	// reverse): the loops first, since extraction can start a check-set
 	// run and a resume reading can too, so both must end before the router
-	// is held.
+	// is held. Source edits only wake the poller, so they can be held
+	// anywhere; the router's own hook waits for slot edits.
 	settings := services.NewSettingsService(conn, secretStore, registry,
 		background.EraseHook(),
 		services.PollerEraseHook(checker),
+		services.SourceEraseHook(sourceService),
 		services.PersonalEraseHook(personal),
 		services.RouterEraseHook(routerService, aiRouter),
 		services.ExtractionEraseHook(extractor),
@@ -152,7 +162,7 @@ func main() {
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
 			application.NewService(settings),
-			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
+			application.NewService(sourceService),
 			application.NewService(services.NewPostingService(conn, postingStore, registry, extractor)),
 			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),

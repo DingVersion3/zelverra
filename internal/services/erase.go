@@ -100,14 +100,17 @@ func ExtractionEraseHook(w *extract.Worker) EraseHook {
 	}}
 }
 
-// RouterEraseHook stops running check-set runs, keeps new ones from
-// recording a result until release, and makes the router forget every
-// slot's in-memory state (edit counts, refusals), so requests still running
-// on the old slots record nothing against new ones that reuse their ids.
+// RouterEraseHook waits for slot edits that save a key and keeps new ones
+// waiting, stops running check-set runs, keeps new ones from recording a
+// result until release, and makes the router forget every slot's in-memory
+// state (edit counts, refusals), so requests still running on the old
+// slots record nothing against new ones that reuse their ids.
 func RouterEraseHook(s *RouterService, r *ai.Router) EraseHook {
 	return EraseHook{
 		Name: "AI models",
 		Hold: func(context.Context) func() {
+			// writes before mu, as the slot edits take them.
+			s.writes.Lock()
 			s.mu.Lock()
 			s.runsMu.Lock()
 			ids := make([]int64, 0, len(s.runs))
@@ -120,7 +123,10 @@ func RouterEraseHook(s *RouterService, r *ai.Router) EraseHook {
 			}
 			// A run's result is stored under mu, after dropRun: a dropped
 			// run stores nothing.
-			return s.mu.Unlock
+			return func() {
+				s.mu.Unlock()
+				s.writes.Unlock()
+			}
 		},
 		Reset: func(context.Context) error {
 			r.Forget()

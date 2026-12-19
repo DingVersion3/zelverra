@@ -152,6 +152,13 @@ func (s *SettingsService) SetNoResponseDays(ctx context.Context, days int) error
 	return nil
 }
 
+// eraseSecretsPendingKey is the setting that says "Remove all my data"
+// emptied the database but has not yet deleted every secret. It is saved
+// in the same transaction that empties the database and removed only once
+// the secrets are gone, so a failure or a crash in between is finished by
+// FinishRemoveAllData at the next start.
+const eraseSecretsPendingKey = "erase.secrets_pending"
+
 // RemoveAllData deletes everything Zelverra stored: every posting, rule,
 // source, AI slot, setting and personal file, and every key and secret in
 // the system's credential store. The app is then as on first run; reload
@@ -161,7 +168,8 @@ func (s *SettingsService) SetNoResponseDays(ctx context.Context, days int) error
 // written back; the database is emptied in one transaction; secrets are
 // deleted after it commits; then every part forgets what it kept in memory
 // and starts again. When deleting a secret fails, the data is still gone
-// and the error says so; running it again finishes the job.
+// and the error says so; running it again, or the next start, finishes
+// the job.
 func (s *SettingsService) RemoveAllData(ctx context.Context) error {
 	if s.db == nil || s.secrets == nil {
 		return errors.New("removing all data is not available")
@@ -183,10 +191,11 @@ func (s *SettingsService) RemoveAllData(ctx context.Context) error {
 		}
 	}
 
-	names, err := s.secretNames(ctx)
+	names, err := secretNames(ctx, s.q, s.registry)
 	if err != nil {
 		return fmt.Errorf("remove all your data: %w", err)
 	}
+	names = append(names, vault.KeyName)
 	if err := s.eraseDatabase(ctx); err != nil {
 		return fmt.Errorf("remove all your data: %w", err)
 	}
@@ -196,6 +205,8 @@ func (s *SettingsService) RemoveAllData(ctx context.Context) error {
 	var errs []error
 	if err := s.eraseSecrets(ctx, names); err != nil {
 		errs = append(errs, err)
+	} else if err := s.q.DeleteSetting(ctx, eraseSecretsPendingKey); err != nil {
+		errs = append(errs, fmt.Errorf("clear the note that saved keys are left: %w", err))
 	}
 	for _, h := range s.hooks {
 		if h.Reset != nil {
@@ -210,31 +221,79 @@ func (s *SettingsService) RemoveAllData(ctx context.Context) error {
 	return nil
 }
 
+// FinishRemoveAllData finishes a "Remove all my data" that emptied the
+// database but did not delete every secret, because deleting one failed or
+// the app stopped in between. Run it at startup, once the database and the
+// credential store are open and before anything reads either; it does
+// nothing when no erase is pending. It is not a service method: the
+// frontend never calls it.
+//
+// Every Zelverra secret is deleted except those the data saved since the
+// erase points to (sources and AI slots added since clear their names
+// before saving, and a personal data key is kept only when its check was
+// saved after the erase): those are read first and saved again. Errors
+// never name a secret or hold its value.
+func FinishRemoveAllData(ctx context.Context, conn *sql.DB, sec secrets.Store, registry *sources.Registry) error {
+	q := store.New(conn)
+	if _, err := q.GetSetting(ctx, eraseSecretsPendingKey); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("finish removing all your data: %w", err)
+	}
+	names, err := secretNames(ctx, q, registry)
+	if err != nil {
+		return fmt.Errorf("finish removing all your data: %w", err)
+	}
+	if _, err := q.GetSetting(ctx, keyCheckSetting); err == nil {
+		names = append(names, vault.KeyName)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("finish removing all your data: read the personal data key check: %w", err)
+	}
+	keep := map[string]string{}
+	for _, name := range names {
+		v, err := sec.Get(ctx, name)
+		if errors.Is(err, secrets.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			// The store's error can name the secret: leave it out.
+			return errors.New("finish removing all your data: a key saved since could not be read from your system's credential store")
+		}
+		keep[name] = v
+	}
+	if err := sec.DeleteAll(ctx); err != nil {
+		return fmt.Errorf("finish removing all your data: remove the saved keys from your system's credential store: %w", err)
+	}
+	failed := 0
+	for name, v := range keep {
+		if err := sec.Set(ctx, name, v); err != nil {
+			failed++
+		}
+	}
+	if err := q.DeleteSetting(ctx, eraseSecretsPendingKey); err != nil {
+		return fmt.Errorf("finish removing all your data: clear the note that saved keys are left: %w", err)
+	}
+	if failed > 0 {
+		return fmt.Errorf("finish removing all your data: %d keys saved since could not be saved again; enter them again", failed)
+	}
+	return nil
+}
+
 // secretNames lists the credential-store names the data points to: every
 // credential and private feed part a source may have (of any source type,
-// in case a source's type is unknown to this version), every AI slot key
-// and the personal data key. DeleteAll removes the rest.
-func (s *SettingsService) secretNames(ctx context.Context) ([]string, error) {
-	names := []string{vault.KeyName}
-	srcs, err := s.q.ListSources(ctx)
+// in case a source's type is unknown to this version) and every AI slot
+// key. The personal data key, vault.KeyName, is not listed. DeleteAll
+// removes the rest.
+func secretNames(ctx context.Context, q *store.Queries, registry *sources.Registry) ([]string, error) {
+	var names []string
+	srcs, err := q.ListSources(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
 	}
-	var infos []sources.Info
-	if s.registry != nil {
-		infos = s.registry.Infos()
-	}
 	for _, src := range srcs {
-		for _, info := range infos {
-			for _, f := range info.CredentialFields {
-				names = append(names, poller.SecretName(src.ID, f.Key))
-			}
-			for _, f := range info.PrivateURLFields {
-				names = append(names, poller.PrivatePartName(src.ID, f))
-			}
-		}
+		names = append(names, sourceSecretNames(registry, src.ID)...)
 	}
-	slots, err := s.q.ListSlots(ctx)
+	slots, err := q.ListSlots(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list AI slots: %w", err)
 	}
@@ -243,6 +302,25 @@ func (s *SettingsService) secretNames(ctx context.Context) ([]string, error) {
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil
+}
+
+// sourceSecretNames lists every credential and private feed part name a
+// source with this id may have, of any source type in registry.
+func sourceSecretNames(registry *sources.Registry, id int64) []string {
+	if registry == nil {
+		return nil
+	}
+	var names []string
+	for _, info := range registry.Infos() {
+		for _, f := range info.CredentialFields {
+			names = append(names, poller.SecretName(id, f.Key))
+		}
+		for _, f := range info.PrivateURLFields {
+			names = append(names, poller.PrivatePartName(id, f))
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // eraseDatabase empties every app table in one transaction, on one
@@ -276,6 +354,11 @@ func (s *SettingsService) eraseDatabase(ctx context.Context) error {
 	defer tx.Rollback()
 	if err := db.EraseAll(ctx, tx); err != nil {
 		return err
+	}
+	// Committed with the erase: the secrets step is finished later if it
+	// does not finish now.
+	if err := s.q.WithTx(tx).UpsertSetting(ctx, store.UpsertSettingParams{Key: eraseSecretsPendingKey, Value: "true"}); err != nil {
+		return fmt.Errorf("note that saved keys are left: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
