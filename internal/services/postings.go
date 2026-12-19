@@ -267,6 +267,7 @@ type PostingLinkInput struct {
 
 // PostingService serves the postings list and posting detail.
 type PostingService struct {
+	db       *sql.DB
 	q        *store.Queries
 	store    *postings.Store
 	registry *sources.Registry
@@ -276,7 +277,7 @@ type PostingService struct {
 // NewPostingService returns the service. worker is the extraction worker
 // that reads postings' facts; it may be nil, in tests.
 func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry, worker *extract.Worker) *PostingService {
-	return &PostingService{q: store.New(db), store: ps, registry: registry, worker: worker}
+	return &PostingService{db: db, q: store.New(db), store: ps, registry: registry, worker: worker}
 }
 
 // ListPostings returns one page of postings.
@@ -424,7 +425,10 @@ func (s *PostingService) AddPostingLink(ctx context.Context, input PostingLinkIn
 	return summary(r), nil
 }
 
-// Shortlist marks a posting as one the user will apply to.
+// Shortlist marks a posting as one the user will apply to, which puts it
+// in the tracker: its text as it is now is kept as the tracker's snapshot,
+// and its history starts. Shortlisting a shortlisted posting changes
+// nothing.
 func (s *PostingService) Shortlist(ctx context.Context, id int64) (PostingSummary, error) {
 	r, err := s.store.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -436,13 +440,29 @@ func (s *PostingService) Shortlist(ctx context.Context, id int64) (PostingSummar
 	switch status := PostingStatus(r.Status); {
 	case status == StatusShortlisted:
 		return summary(r), nil
-	case !canShortlist(status):
+	case !canShortlist(status) || r.ShortlistedAt.Valid:
 		return PostingSummary{}, fmt.Errorf("this posting is already %s", strings.ReplaceAll(r.Status, "_", " "))
 	}
-	if err := s.store.SetStatus(ctx, id, string(StatusShortlisted)); err != nil {
+	err = runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
+		at := dbtime.Format(nowFunc())
+		n, err := q.ShortlistPosting(ctx, store.ShortlistPostingParams{At: at, ID: id})
+		if err != nil {
+			return fmt.Errorf("shortlist posting %d: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("posting %d changed while it was being shortlisted; try again", id)
+		}
+		if err := q.CreateStatusChange(ctx, store.CreateStatusChangeParams{PostingID: id, Status: string(StatusShortlisted), ChangedAt: at}); err != nil {
+			return fmt.Errorf("log shortlisting of posting %d: %w", id, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return PostingSummary{}, err
 	}
-	r.Status = string(StatusShortlisted)
+	if r, err = s.store.Get(ctx, id); err != nil {
+		return PostingSummary{}, err
+	}
 	return summary(r), nil
 }
 

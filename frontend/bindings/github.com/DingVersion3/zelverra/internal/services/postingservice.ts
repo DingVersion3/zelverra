@@ -47,7 +47,10 @@ export function ReadPostingAgain(id: number): $CancellablePromise<$models.Postin
 }
 
 /**
- * Shortlist marks a posting as one the user will apply to.
+ * Shortlist marks a posting as one the user will apply to, which puts it
+ * in the tracker: its text as it is now is kept as the tracker's snapshot,
+ * and its history starts. Shortlisting a shortlisted posting changes
+ * nothing.
  */
 export function Shortlist(id: number): $CancellablePromise<$models.PostingSummary> {
     return $Call.ByID(3219644107, id);

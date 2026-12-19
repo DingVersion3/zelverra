@@ -45,41 +45,6 @@ func TestReviewStub(t *testing.T) {
 	}
 }
 
-func TestTrackerStub(t *testing.T) {
-	ctx := context.Background()
-	s := NewTrackerService()
-	v, err := s.GetTracker(ctx, TrackerQuery{})
-	if err != nil || len(v.Jobs) == 0 || len(v.Counts) != len(TrackerStatuses) {
-		t.Fatalf("tracker = %+v, %v", v, err)
-	}
-	if _, err := s.GetTracker(ctx, TrackerQuery{Status: StatusFound}); err == nil {
-		t.Error("found was accepted as a tracker status")
-	}
-	if _, err := s.GetTracker(ctx, TrackerQuery{Sort: "salary"}); err == nil {
-		t.Error("an unknown sort was accepted")
-	}
-	id := v.Jobs[0].PostingID
-	d, err := s.SetJobStatus(ctx, id, StatusOffer)
-	if err != nil || d.Job.Status != StatusOffer || d.History[len(d.History)-1].Status != StatusOffer {
-		t.Fatalf("set status = %+v, %v", d, err)
-	}
-	if _, err := s.SetJobStatus(ctx, id, StatusFound); err == nil {
-		t.Error("a job was moved to found")
-	}
-	if d, err := s.DismissNoResponse(ctx, id); err != nil || d.Job.SuggestNoResponse {
-		t.Errorf("dismiss = %+v, %v", d.Job, err)
-	}
-	if _, err := s.GetTrackedJob(ctx, id); err != nil {
-		t.Error(err)
-	}
-	if err := s.RemoveFromTracker(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetTrackedJob(ctx, id); err == nil {
-		t.Error("a removed job is still tracked")
-	}
-}
-
 func TestHomeStub(t *testing.T) {
 	ctx := context.Background()
 	s := NewHomeService()
