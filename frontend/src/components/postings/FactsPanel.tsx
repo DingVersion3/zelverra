@@ -7,7 +7,9 @@ import {
   FactField,
   type Ambiguity,
   type PostingFacts,
+  ReviewAnswer,
   SeniorityLevel,
+  type SkillCompare,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { formatDate, workModeLabel } from "@/lib/postings";
 import { levelLabel } from "@/lib/rules";
@@ -16,6 +18,7 @@ import { Button } from "@/components/ui/button";
 
 interface FactsPanelProps {
   facts: PostingFacts;
+  skills: SkillCompare;
   /** True while ReadPostingAgain is in flight. */
   reading: boolean;
   onReadAgain: () => void;
@@ -49,9 +52,29 @@ function splitAmbiguities(ambiguities: Ambiguity[] | null): {
   return { byField, other };
 }
 
+function AnswerLabel({ answer }: { answer: ReviewAnswer }) {
+  switch (answer) {
+    case ReviewAnswer.AnswerFine:
+      return <Badge variant="success">Fine with you</Badge>;
+    case ReviewAnswer.AnswerRulesOut:
+      return <Badge variant="destructive">Rules it out</Badge>;
+    case ReviewAnswer.AnswerSkip:
+      return <Badge variant="muted">Skipped</Badge>;
+    default:
+      return (
+        <Link
+          to="/review"
+          className="text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          Answer in the review queue
+        </Link>
+      );
+  }
+}
+
 /**
- * The exact quoted phrase and plain-words question for one ambiguity. These
- * are read-only for now; they become review-queue questions in phase 5.
+ * The exact quoted phrase and plain-words question for one ambiguity, with the
+ * user's review-queue answer once there is one.
  */
 function AmbiguityNotes({ items }: { items: Ambiguity[] }) {
   if (items.length === 0) return null;
@@ -66,6 +89,9 @@ function AmbiguityNotes({ items }: { items: Ambiguity[] }) {
             &ldquo;{ambiguity.phrase}&rdquo;
           </p>
           <p className="text-sm text-muted-foreground">{ambiguity.question}</p>
+          <div className="mt-1.5">
+            <AnswerLabel answer={ambiguity.answer} />
+          </div>
         </li>
       ))}
     </ul>
@@ -114,12 +140,78 @@ function StateNotice({
   );
 }
 
+function SkillGroup({
+  label,
+  items,
+  variant,
+}: {
+  label: string;
+  items: string[];
+  variant: "secondary" | "muted";
+}) {
+  return (
+    <div role="group" aria-label={label} className="space-y-1.5">
+      <p className="text-[13px] font-medium text-muted-foreground">{label}</p>
+      {items.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {items.map((item) => (
+            <Badge key={item} variant={variant}>
+              {item}
+            </Badge>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">None</p>
+      )}
+    </div>
+  );
+}
+
+function SkillsRow({ skills }: { skills: SkillCompare }) {
+  return (
+    <div className="border-b border-border py-2.5">
+      <dt className="text-sm text-muted-foreground">Skills</dt>
+      <dd className="mt-2 text-sm text-foreground">
+        {skills.noSkills ? (
+          <p>
+            Add the skills you&apos;re applying with to compare.{" "}
+            <Link
+              to="/settings/rules"
+              className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              Go to Rules
+            </Link>
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SkillGroup
+              label="Matched"
+              items={skills.matched ?? []}
+              variant="secondary"
+            />
+            <SkillGroup
+              label="Missing"
+              items={skills.missing ?? []}
+              variant="muted"
+            />
+          </div>
+        )}
+      </dd>
+    </div>
+  );
+}
+
 /**
  * The facts panel on Posting detail, rendered from the backend's `PostingFacts`
  * state. It never computes or guesses facts: it only shows what the backend
  * returns, with a dash for anything a posting does not state.
  */
-export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
+export function FactsPanel({
+  facts,
+  skills,
+  reading,
+  onReadAgain,
+}: FactsPanelProps) {
   const state = facts.state;
 
   if (state === ExtractionState.ExtractionPending) {
@@ -214,6 +306,7 @@ export function FactsPanel({ facts, reading, onReadAgain }: FactsPanelProps) {
           }
           ambiguities={byField.get(FactField.FactStack) ?? []}
         />
+        <SkillsRow skills={skills} />
         <FactRow
           label={FACT_LABELS[FactField.FactWorkModes] ?? "Work modes"}
           value={

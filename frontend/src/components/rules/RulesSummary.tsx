@@ -16,6 +16,7 @@ export function RulesSummary({ summary }: RulesSummaryProps) {
     { label: "Seniority", count: summary.bySeniority },
     { label: "Work mode and location", count: summary.byWhere },
     { label: "Keywords", count: summary.byKeyword },
+    { label: "Review answers", count: summary.byAnswer },
   ];
 
   return (
@@ -37,7 +38,7 @@ export function RulesSummary({ summary }: RulesSummaryProps) {
         </span>
         .
       </p>
-      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {reasons.map((reason) => (
           <div
             key={reason.label}

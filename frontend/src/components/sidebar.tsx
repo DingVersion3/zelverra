@@ -4,6 +4,7 @@ import { ChevronDown, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-rea
 
 import { cn } from "@/lib/utils";
 import { mainNav, settingsNav, type NavItem } from "@/lib/navigation";
+import { useReviewCount } from "@/lib/review-count";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -16,7 +17,16 @@ import { ThemeSwitcher } from "./theme-switcher";
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
-function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+function NavLinkItem({
+  item,
+  collapsed,
+  count,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  /** Optional waiting count shown beside the item, such as for Review queue. */
+  count?: number | null;
+}) {
   const location = useLocation();
   // Match by prefix so a sub-route (e.g. /postings/:id) keeps its parent's
   // item selected. The home item matches only exactly, so every other route
@@ -26,6 +36,27 @@ function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
       ? location.pathname === "/"
       : location.pathname === item.path ||
         location.pathname.startsWith(`${item.path}/`);
+  const hasCount = count !== undefined && count !== null;
+  const countLabel = hasCount
+    ? `${count} ${count === 1 ? "question" : "questions"} waiting`
+    : "";
+
+  const countBadge = hasCount ? (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums",
+          isActive
+            ? "bg-primary/15 text-primary"
+            : "bg-muted text-zinc-600 dark:text-muted-foreground",
+        )}
+      >
+        {count}
+      </span>
+      <span className="sr-only">{countLabel}</span>
+    </>
+  ) : null;
 
   const link = (
     <NavLink
@@ -37,10 +68,27 @@ function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
           ? "bg-primary/10 text-primary"
           : "text-muted-foreground hover:bg-accent hover:text-foreground",
         collapsed && "justify-center px-2",
+        collapsed && hasCount && "relative",
       )}
     >
       <item.icon className="size-5 shrink-0" aria-hidden="true" />
-      {!collapsed && <span className="truncate">{item.title}</span>}
+      {!collapsed && (
+        <>
+          <span className="flex-1 truncate">{item.title}</span>
+          {countBadge}
+        </>
+      )}
+      {collapsed && hasCount ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="absolute top-0.5 right-0.5 min-w-4 rounded px-1 text-[10px] leading-4 font-semibold tabular-nums bg-muted text-zinc-600 dark:text-muted-foreground"
+          >
+            {count}
+          </span>
+          <span className="sr-only">{countLabel}</span>
+        </>
+      ) : null}
     </NavLink>
   );
 
@@ -50,6 +98,7 @@ function NavLinkItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
         <TooltipTrigger asChild>{link}</TooltipTrigger>
         <TooltipContent side="right" align="center">
           {item.title}
+          {hasCount ? ` (${countLabel})` : ""}
         </TooltipContent>
       </Tooltip>
     );
@@ -63,6 +112,7 @@ export function Sidebar() {
   const [settingsOpen, setSettingsOpen] = useState(true);
   const location = useLocation();
   const inSettings = location.pathname.startsWith("/settings");
+  const { count: reviewCount } = useReviewCount();
 
   const toggleSettings = () => {
     if (collapsed) {
@@ -147,7 +197,12 @@ export function Sidebar() {
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
           {mainNav.map((item) => (
-            <NavLinkItem key={item.path} item={item} collapsed={collapsed} />
+            <NavLinkItem
+              key={item.path}
+              item={item}
+              collapsed={collapsed}
+              count={item.path === "/review" ? reviewCount : undefined}
+            />
           ))}
 
           {collapsed ? (
