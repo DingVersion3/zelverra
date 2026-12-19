@@ -83,7 +83,7 @@ export function ConfirmDialog({
           size={triggerSize}
           aria-label={triggerAriaLabel}
           className={
-            destructive
+            destructive && triggerVariant !== "destructive"
               ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
               : undefined
           }
