@@ -1,4 +1,4 @@
-import { HashRouter, Navigate, Route, Routes } from "react-router";
+import { HashRouter, Navigate, Route, Routes, useParams } from "react-router";
 
 import { Sidebar } from "@/components/sidebar";
 import { SourceFailureBanner } from "@/components/SourceFailureBanner";
@@ -38,6 +38,11 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/import": ImportPage,
 };
 
+function PostingDetailRoute() {
+  const { id } = useParams();
+  return <PostingDetailPage key={id} />;
+}
+
 function AppShell() {
   const { resolvedTheme } = useTheme();
 
@@ -55,7 +60,7 @@ function AppShell() {
                   {Object.entries(pages).map(([path, Page]) => (
                     <Route key={path} path={path} element={<Page />} />
                   ))}
-                  <Route path="/postings/:id" element={<PostingDetailPage />} />
+                  <Route path="/postings/:id" element={<PostingDetailRoute />} />
                   {allNavItems
                     .filter((item) => !(item.path in pages))
                     .map((item) => (
