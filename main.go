@@ -125,7 +125,7 @@ func main() {
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 			application.NewService(services.NewSystemService()),
-			application.NewService(services.NewReviewService()),
+			application.NewService(services.NewReviewService(conn, postingStore)),
 			application.NewService(services.NewTrackerService(conn, postingStore)),
 			application.NewService(services.NewHomeService()),
 			application.NewService(factBank),

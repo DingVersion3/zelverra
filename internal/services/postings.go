@@ -15,6 +15,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/postings"
+	"github.com/DingVersion3/zelverra/internal/rules"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
@@ -343,13 +344,16 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	if err != nil {
 		return PostingDetail{}, err
 	}
+	skills, err := s.q.ListSkills(ctx)
+	if err != nil {
+		return PostingDetail{}, fmt.Errorf("read skills: %w", err)
+	}
+	matched, missing := rules.CompareSkills(facts.Stack, skills)
 	d := PostingDetail{
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
 		Facts:    facts,
-		// Contract stub: the comparison with the user's skills comes later
-		// in phase 5.
-		Skills:   SkillCompare{Matched: []string{}, Missing: append([]string{}, facts.Stack...), NoSkills: true},
+		Skills:   SkillCompare{Matched: matched, Missing: missing, NoSkills: len(skills) == 0},
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {

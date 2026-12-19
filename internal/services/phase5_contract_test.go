@@ -19,32 +19,6 @@ func TestFieldQuestions(t *testing.T) {
 	}
 }
 
-func TestReviewStub(t *testing.T) {
-	ctx := context.Background()
-	s := NewReviewService()
-	qs, err := s.ListQuestions(ctx)
-	if err != nil || len(qs) == 0 {
-		t.Fatalf("questions = %v, %v", qs, err)
-	}
-	if _, err := s.AnswerQuestion(ctx, qs[0].Key, "maybe"); err == nil {
-		t.Error("an unknown answer was accepted")
-	}
-	res, err := s.AnswerQuestion(ctx, qs[0].Key, AnswerRulesOut)
-	if err != nil || res.Saved == nil || res.Saved.Answer != AnswerRulesOut || res.Remaining != len(qs)-1 {
-		t.Fatalf("answer = %+v, %v", res, err)
-	}
-	if n, _ := s.CountQuestions(ctx); n != len(qs)-1 {
-		t.Errorf("count = %d after answering", n)
-	}
-	if _, err := s.AnswerQuestion(ctx, qs[0].Key, AnswerFine); err == nil {
-		t.Error("an answered question was answered again")
-	}
-	res, err = s.AnswerQuestion(ctx, qs[1].Key, AnswerSkip)
-	if err != nil || res.Saved != nil {
-		t.Errorf("skip = %+v, %v; want no rule", res, err)
-	}
-}
-
 func TestHomeStub(t *testing.T) {
 	ctx := context.Background()
 	s := NewHomeService()
