@@ -205,9 +205,10 @@ func TestTrackerSortsFiltersAndCounts(t *testing.T) {
 		{TrackerQuery{Sort: TrackerSortUpdated}, []string{"t:j", "t:g", "t:a", "t:i"}},
 		{TrackerQuery{Sort: TrackerSortUpdated, Desc: true}, []string{"t:i", "t:a", "t:g", "t:j"}},
 		{TrackerQuery{Sort: TrackerSortStatus}, []string{"t:j", "t:i", "t:a", "t:g"}},
-		{TrackerQuery{Sort: TrackerSortStatus, Desc: true}, []string{"t:g", "t:a", "t:i", "t:j"}},
+		// Ties are newest change first in either direction.
+		{TrackerQuery{Sort: TrackerSortStatus, Desc: true}, []string{"t:g", "t:a", "t:j", "t:i"}},
 		{TrackerQuery{Sort: TrackerSortCompany}, []string{"t:a", "t:g", "t:j", "t:i"}},
-		{TrackerQuery{Sort: TrackerSortCompany, Desc: true}, []string{"t:i", "t:j", "t:g", "t:a"}},
+		{TrackerQuery{Sort: TrackerSortCompany, Desc: true}, []string{"t:j", "t:i", "t:g", "t:a"}},
 		// Case is ignored: "backend" sorts before "Data".
 		{TrackerQuery{Sort: TrackerSortTitle}, []string{"t:a", "t:j", "t:g", "t:i"}},
 		{TrackerQuery{Sort: TrackerSortTitle, Desc: true}, []string{"t:i", "t:g", "t:j", "t:a"}},
@@ -232,14 +233,6 @@ func TestTrackerSortsFiltersAndCounts(t *testing.T) {
 		if c.Status != TrackerStatuses[i] || c.Count != want[c.Status] {
 			t.Errorf("count %d = %+v", i, c)
 		}
-	}
-
-	// A duplicate is never listed.
-	if _, err := e.conn.Exec("UPDATE postings SET duplicate_of = ? WHERE id = ?", g, e.id(t, "t:j")); err != nil {
-		t.Fatal(err)
-	}
-	if v, _ := e.tracker.GetTracker(ctx, TrackerQuery{}); v.Total != 3 || len(v.Jobs) != 3 {
-		t.Errorf("duplicate listed: total %d, %d jobs", v.Total, len(v.Jobs))
 	}
 
 	if _, err := e.tracker.GetTracker(ctx, TrackerQuery{Status: StatusFound}); err == nil {
@@ -506,5 +499,23 @@ func TestSnapshotSurvivesEditsAndClosing(t *testing.T) {
 	}
 	if d := e.job(t, id); d.Snapshot.Title != "Senior Go Developer" || d.Snapshot.Description != "Write and run services in Go." {
 		t.Errorf("fallback snapshot = %+v", d.Snapshot)
+	}
+}
+
+// TestTrackedDuplicateStaysListed: a later copy that hides a tracked job as
+// a duplicate does not take it out of the user's tracker.
+func TestTrackedDuplicateStaysListed(t *testing.T) {
+	e := newTrackerEnv(t)
+	e.ingest(t, false, trackPost("t:a", "Acme Robotics", "Backend Engineer", "Robots."), trackPost("t:b", "Globex", "Go Developer", "Services."))
+	a := e.shortlist(t, "t:a")
+	if _, err := e.conn.Exec("UPDATE postings SET duplicate_of = ? WHERE id = ?", e.id(t, "t:b"), a); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.tracker.GetTracker(context.Background(), TrackerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Total != 1 || len(v.Jobs) != 1 || v.Jobs[0].PostingID != a || v.Counts[0].Count != 1 {
+		t.Errorf("tracker = %+v, want the tracked duplicate listed and counted", v)
 	}
 }

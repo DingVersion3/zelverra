@@ -48,28 +48,30 @@ DELETE FROM status_changes WHERE posting_id = ?;
 
 -- name: CountTrackedByStatus :many
 SELECT status, count(*) AS n FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
 GROUP BY status;
 
 -- The tracker list, one query per sort and direction so the ORDER BY is
 -- fixed SQL. An empty status lists every tracked job. The status rank
--- follows services.TrackerStatuses.
+-- follows services.TrackerStatuses. Ties are always newest change first.
+-- A tracked job stays listed even if a later copy hides it as a duplicate:
+-- the tracker is the user's own list.
 
 -- name: ListTrackedUpdatedDesc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY status_changed_at DESC, id DESC;
 
 -- name: ListTrackedUpdatedAsc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY status_changed_at ASC, id ASC;
 
 -- name: ListTrackedStatusAsc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY CASE status
            WHEN 'shortlisted' THEN 0 WHEN 'ready' THEN 1 WHEN 'applied' THEN 2
@@ -79,34 +81,34 @@ ORDER BY CASE status
 
 -- name: ListTrackedStatusDesc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY CASE status
            WHEN 'shortlisted' THEN 0 WHEN 'ready' THEN 1 WHEN 'applied' THEN 2
            WHEN 'interviewing' THEN 3 WHEN 'rejected' THEN 4 WHEN 'offer' THEN 5
            WHEN 'no_response' THEN 6 ELSE 7 END DESC,
-         status_changed_at ASC, id ASC;
+         status_changed_at DESC, id DESC;
 
 -- name: ListTrackedCompanyAsc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY company COLLATE NOCASE ASC, status_changed_at DESC, id DESC;
 
 -- name: ListTrackedCompanyDesc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
-ORDER BY company COLLATE NOCASE DESC, status_changed_at ASC, id ASC;
+ORDER BY company COLLATE NOCASE DESC, status_changed_at DESC, id DESC;
 
 -- name: ListTrackedTitleAsc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
 ORDER BY title COLLATE NOCASE ASC, status_changed_at DESC, id DESC;
 
 -- name: ListTrackedTitleDesc :many
 SELECT * FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR status = CAST(sqlc.arg(status) AS TEXT))
-ORDER BY title COLLATE NOCASE DESC, status_changed_at ASC, id ASC;
+ORDER BY title COLLATE NOCASE DESC, status_changed_at DESC, id DESC;

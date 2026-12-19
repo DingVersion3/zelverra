@@ -12,7 +12,7 @@ import (
 
 const countTrackedByStatus = `-- name: CountTrackedByStatus :many
 SELECT status, count(*) AS n FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
 GROUP BY status
 `
 
@@ -182,7 +182,7 @@ func (q *Queries) ListStatusChanges(ctx context.Context, postingID int64) ([]Lis
 
 const listTrackedCompanyAsc = `-- name: ListTrackedCompanyAsc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY company COLLATE NOCASE ASC, status_changed_at DESC, id DESC
 `
@@ -238,9 +238,9 @@ func (q *Queries) ListTrackedCompanyAsc(ctx context.Context, status string) ([]P
 
 const listTrackedCompanyDesc = `-- name: ListTrackedCompanyDesc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
-ORDER BY company COLLATE NOCASE DESC, status_changed_at ASC, id ASC
+ORDER BY company COLLATE NOCASE DESC, status_changed_at DESC, id DESC
 `
 
 func (q *Queries) ListTrackedCompanyDesc(ctx context.Context, status string) ([]Posting, error) {
@@ -294,7 +294,7 @@ func (q *Queries) ListTrackedCompanyDesc(ctx context.Context, status string) ([]
 
 const listTrackedStatusAsc = `-- name: ListTrackedStatusAsc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY CASE status
            WHEN 'shortlisted' THEN 0 WHEN 'ready' THEN 1 WHEN 'applied' THEN 2
@@ -354,13 +354,13 @@ func (q *Queries) ListTrackedStatusAsc(ctx context.Context, status string) ([]Po
 
 const listTrackedStatusDesc = `-- name: ListTrackedStatusDesc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY CASE status
            WHEN 'shortlisted' THEN 0 WHEN 'ready' THEN 1 WHEN 'applied' THEN 2
            WHEN 'interviewing' THEN 3 WHEN 'rejected' THEN 4 WHEN 'offer' THEN 5
            WHEN 'no_response' THEN 6 ELSE 7 END DESC,
-         status_changed_at ASC, id ASC
+         status_changed_at DESC, id DESC
 `
 
 func (q *Queries) ListTrackedStatusDesc(ctx context.Context, status string) ([]Posting, error) {
@@ -414,7 +414,7 @@ func (q *Queries) ListTrackedStatusDesc(ctx context.Context, status string) ([]P
 
 const listTrackedTitleAsc = `-- name: ListTrackedTitleAsc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY title COLLATE NOCASE ASC, status_changed_at DESC, id DESC
 `
@@ -470,9 +470,9 @@ func (q *Queries) ListTrackedTitleAsc(ctx context.Context, status string) ([]Pos
 
 const listTrackedTitleDesc = `-- name: ListTrackedTitleDesc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
-ORDER BY title COLLATE NOCASE DESC, status_changed_at ASC, id ASC
+ORDER BY title COLLATE NOCASE DESC, status_changed_at DESC, id DESC
 `
 
 func (q *Queries) ListTrackedTitleDesc(ctx context.Context, status string) ([]Posting, error) {
@@ -526,7 +526,7 @@ func (q *Queries) ListTrackedTitleDesc(ctx context.Context, status string) ([]Po
 
 const listTrackedUpdatedAsc = `-- name: ListTrackedUpdatedAsc :many
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY status_changed_at ASC, id ASC
 `
@@ -583,14 +583,16 @@ func (q *Queries) ListTrackedUpdatedAsc(ctx context.Context, status string) ([]P
 const listTrackedUpdatedDesc = `-- name: ListTrackedUpdatedDesc :many
 
 SELECT id, source_id, external_key, company, title, locations, work_modes, salary, url, apply_url, status, content_hash, duplicate_of, posted_at, first_seen_at, last_seen_at, closed_at, tier, filter_code, filter_rule_id, filter_detail, shortlisted_at, snapshot_version_id, status_changed_at, no_response_dismissed_at FROM postings
-WHERE shortlisted_at IS NOT NULL AND duplicate_of IS NULL
+WHERE shortlisted_at IS NOT NULL
   AND (CAST(?1 AS TEXT) = '' OR status = CAST(?1 AS TEXT))
 ORDER BY status_changed_at DESC, id DESC
 `
 
 // The tracker list, one query per sort and direction so the ORDER BY is
 // fixed SQL. An empty status lists every tracked job. The status rank
-// follows services.TrackerStatuses.
+// follows services.TrackerStatuses. Ties are always newest change first.
+// A tracked job stays listed even if a later copy hides it as a duplicate:
+// the tracker is the user's own list.
 func (q *Queries) ListTrackedUpdatedDesc(ctx context.Context, status string) ([]Posting, error) {
 	rows, err := q.db.QueryContext(ctx, listTrackedUpdatedDesc, status)
 	if err != nil {
