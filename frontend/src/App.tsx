@@ -5,6 +5,7 @@ import { SourceFailureBanner } from "@/components/SourceFailureBanner";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { allNavItems } from "@/lib/navigation";
+import { ReviewCountProvider } from "@/lib/review-count";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
@@ -14,6 +15,7 @@ import { ImportPage } from "@/pages/ImportPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { PostingDetailPage } from "@/pages/PostingDetailPage";
 import { PostingsPage } from "@/pages/PostingsPage";
+import { ReviewPage } from "@/pages/ReviewPage";
 import { RulesPage } from "@/pages/RulesPage";
 import { SourcesPage } from "@/pages/SourcesPage";
 import { TrackerPage } from "@/pages/TrackerPage";
@@ -28,6 +30,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/ai-providers": AiProvidersPage,
   "/settings/tracking": TrackingPage,
   "/postings": PostingsPage,
+  "/review": ReviewPage,
   "/tracker": TrackerPage,
   "/fact-bank": FactBankPage,
   "/import": ImportPage,
@@ -39,8 +42,9 @@ function AppShell() {
   return (
     <>
       <HashRouter>
-        <SourcesRefreshProvider>
-          <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+        <ReviewCountProvider>
+          <SourcesRefreshProvider>
+            <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
             <Sidebar />
             <main className="flex min-w-0 flex-1 flex-col">
               <SourceFailureBanner />
@@ -69,8 +73,9 @@ function AppShell() {
                 </Routes>
               </div>
             </main>
-          </div>
-        </SourcesRefreshProvider>
+            </div>
+          </SourcesRefreshProvider>
+        </ReviewCountProvider>
       </HashRouter>
       <Toaster theme={resolvedTheme} />
     </>
