@@ -343,3 +343,86 @@ func waitFor(cond func() bool) error {
 	}
 	return errors.New("timed out")
 }
+
+// TestStartPrefersPort: Start uses the preferred port when it is free and
+// another one when it is taken; 11434 is never preferred.
+func TestStartPrefersPort(t *testing.T) {
+	m := installedManager(t)
+	want, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.PreferPort(want)
+	addr, err := m.Start(t.Context())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, port, _ := net.SplitHostPort(addr); port != strconv.Itoa(want) {
+		t.Fatalf("addr = %s, want port %d", addr, want)
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Taken by another program: Start picks another port.
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(want)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	addr, err = m.Start(t.Context())
+	if err != nil {
+		t.Fatalf("start with the port taken: %v", err)
+	}
+	if _, port, _ := net.SplitHostPort(addr); port == strconv.Itoa(want) || port == "11434" {
+		t.Fatalf("addr = %s with port %d taken", addr, want)
+	}
+
+	for _, bad := range []int{11434, 80, -1, 70000} {
+		m.PreferPort(bad)
+		if got := m.preferredPort(); got != 0 {
+			t.Errorf("PreferPort(%d) kept %d", bad, got)
+		}
+	}
+}
+
+// TestStartContextLength: the program gets OLLAMA_CONTEXT_LENGTH=8192 by
+// default, SetContextLength changes it, and 0 leaves it out.
+func TestStartContextLength(t *testing.T) {
+	m := installedManager(t)
+	envOut := filepath.Join(t.TempDir(), "env")
+	m.extraEnv = []string{"FAKE_ENV_OUT=" + envOut}
+	readEnv := func() string {
+		t.Helper()
+		b, err := os.ReadFile(envOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, tc := range []struct {
+		set  int // -1: leave the default
+		want string
+	}{
+		{-1, "\nOLLAMA_CONTEXT_LENGTH=8192\n"},
+		{16384, "\nOLLAMA_CONTEXT_LENGTH=16384\n"},
+		{0, ""},
+	} {
+		if tc.set >= 0 {
+			m.SetContextLength(tc.set)
+		}
+		if _, err := m.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		env := readEnv()
+		if tc.want == "" && strings.Contains(env, "OLLAMA_CONTEXT_LENGTH") {
+			t.Errorf("context length passed when set to 0: %q", env)
+		}
+		if tc.want != "" && !strings.Contains(env, tc.want) {
+			t.Errorf("set %d: env = %q, want %q", tc.set, env, tc.want)
+		}
+		if err := m.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

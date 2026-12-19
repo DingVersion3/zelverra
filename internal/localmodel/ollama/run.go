@@ -96,10 +96,15 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 		}
 	}
 	var lastErr error
-	for range startAttempts {
-		port, err := freePort()
-		if err != nil {
-			return "", err
+	for i := range startAttempts {
+		port := 0
+		if i == 0 {
+			port = m.preferredPort()
+		}
+		if port == 0 {
+			if port, err = freePort(); err != nil {
+				return "", err
+			}
 		}
 		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 		p, err := m.spawn(addr)
@@ -129,6 +134,48 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("start private ollama: %w", lastErr)
+}
+
+// PreferPort makes the next Start try port first, when it is free, before
+// asking the system for one: the app passes the port of its last run, so
+// the AI slot's address usually stays the same. 0 means no preference.
+// Ollama's own default port, 11434, is never used: it belongs to a user's
+// own Ollama.
+func (m *Manager) PreferPort(port int) {
+	if port < 1024 || port > 65535 || port == defaultPort {
+		port = 0
+	}
+	m.mu.Lock()
+	m.preferPort = port
+	m.mu.Unlock()
+}
+
+// SetContextLength sets the context window, in tokens, the private copy
+// loads models with (OLLAMA_CONTEXT_LENGTH; DefaultContextLength unless
+// set). It applies from the next Start; 0 leaves Ollama's own default.
+func (m *Manager) SetContextLength(tokens int) {
+	m.mu.Lock()
+	m.contextLen = max(tokens, 0)
+	m.mu.Unlock()
+}
+
+// defaultPort is the port of DefaultAddr.
+const defaultPort = 11434
+
+// preferredPort returns the preferred port if it is free now, or 0.
+func (m *Manager) preferredPort() int {
+	m.mu.Lock()
+	port := m.preferPort
+	m.mu.Unlock()
+	if port == 0 {
+		return 0
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return 0
+	}
+	l.Close()
+	return port
 }
 
 // Addr is the running private copy's address, or "" if it is not running.
@@ -272,6 +319,12 @@ func (m *Manager) childEnv(addr string) []string {
 		"OLLAMA_MODELS=" + m.modelsDir(),
 		"OLLAMA_KEEP_ALIVE=" + keepAlive,
 		"OLLAMA_NO_CLOUD=1",
+	}
+	m.mu.Lock()
+	ctxLen := m.contextLen
+	m.mu.Unlock()
+	if ctxLen > 0 {
+		env = append(env, "OLLAMA_CONTEXT_LENGTH="+strconv.Itoa(ctxLen))
 	}
 	home := m.homeDir()
 	if m.goos == "windows" {

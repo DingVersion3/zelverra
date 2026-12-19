@@ -3,10 +3,11 @@
 
 /**
  * LocalModelService serves the Local model screen: the hardware check, the
- * tier and model matched to it, and installing and removing the model.
- * 
- * This is the contract stub: made-up hardware, and an install that only
- * pretends to download. The real logic replaces it later in phase 7.
+ * tier and model matched to it, and installing, running and removing the
+ * model. If the user's own Ollama is running, the model goes into it;
+ * otherwise, with the user's approval, into Zelverra's private copy,
+ * which runs only while Zelverra runs. The installed model fills one
+ * Zelverra-managed AI slot, first in the router's list.
  * @module
  */
 
@@ -19,16 +20,19 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * CancelInstall stops a running install, deletes what it downloaded, and
- * returns to off. From needs_approval or failed it also returns to off.
- * It does nothing once the model is ready (use Remove).
+ * CancelInstall stops a running install, deletes what it added (the
+ * partly downloaded model, Zelverra's private Ollama copy, the AI slot)
+ * and returns to off. From needs_approval or failed it also returns to
+ * off, deleting what an earlier try left. It does nothing once the model
+ * is ready (use Remove).
  */
 export function CancelInstall(): $CancellablePromise<$models.LocalModelView> {
     return $Call.ByID(2693069806);
 }
 
 /**
- * GetLocalModel returns the Local model screen's view.
+ * GetLocalModel returns the Local model screen's view. The first call runs
+ * the hardware check.
  */
 export function GetLocalModel(): $CancellablePromise<$models.LocalModelView> {
     return $Call.ByID(2391800679);
@@ -36,7 +40,8 @@ export function GetLocalModel(): $CancellablePromise<$models.LocalModelView> {
 
 /**
  * RecheckHardware runs the hardware check again (after adding memory or
- * freeing disk space) and returns the view with the new tier and model.
+ * freeing disk space), looks for Ollama again, and returns the view with
+ * the new tier and model.
  */
 export function RecheckHardware(): $CancellablePromise<$models.LocalModelView> {
     return $Call.ByID(478327572);
@@ -44,8 +49,10 @@ export function RecheckHardware(): $CancellablePromise<$models.LocalModelView> {
 
 /**
  * Remove deletes the local model, and the private Ollama copy with it
- * (the user's own Ollama stays; only Zelverra's model leaves it), drops
- * its AI slot, and returns to off. It fires removing, then off.
+ * (the user's own Ollama stays; only Zelverra's model leaves it, and only
+ * if Zelverra added it), drops its AI slot, and returns to off. It fires
+ * removing, then off. If the user's own Ollama isn't running, the model
+ * stays in it.
  */
 export function Remove(): $CancellablePromise<$models.LocalModelView> {
     return $Call.ByID(463461289);

@@ -111,6 +111,14 @@ func main() {
 	routerService.Waiting = extractor.Waiting
 	routerService.SlotReady = extractor.Wake
 
+	// The local model: the user's own Ollama when it runs, otherwise, with
+	// approval, Zelverra's private copy in the data folder, run only while
+	// Zelverra runs. It fills one managed slot, first in the router.
+	localModel, err := services.NewLocalModelService(ctx, conn, routerService, emit, dataDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	// Personal data is sealed with a key kept in the credential store; if
 	// the key is missing or different, the data opens locked rather than
 	// stopping the app. It goes to an AI model only when the user has a
@@ -159,6 +167,8 @@ func main() {
 	// anywhere; the router's own hook waits for slot edits.
 	settings := services.NewSettingsService(conn, secretStore, registry,
 		background.EraseHook(),
+		// Before the router: an install may be saving its slot.
+		services.LocalModelEraseHook(localModel),
 		services.PollerEraseHook(checker),
 		services.SourceEraseHook(sourceService),
 		services.PersonalEraseHook(personal),
@@ -186,6 +196,9 @@ func main() {
 				// never released: no poll starts while the app quits.
 				desktop.Step{Name: "source checks", Stop: func() { checker.Hold() }},
 				desktop.Step{Name: "resume reading", Stop: personal.StopReading},
+				// Wails calls this again as it shuts the services down;
+				// here it also runs if Run ended without that.
+				desktop.Step{Name: "local model", Stop: func() { _ = localModel.ServiceShutdown() }},
 			)
 		})
 	}
@@ -209,7 +222,7 @@ func main() {
 			application.NewService(importer),
 			application.NewService(consent),
 			application.NewService(copyPanel),
-			application.NewService(services.NewLocalModelService(emit)),
+			application.NewService(localModel),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -249,6 +262,7 @@ func main() {
 
 	startTray(ctx, app, window, sourceService)
 	background.Start()
+	services.ResumeLocalModel(localModel)
 
 	err = app.Run()
 	stopWork()

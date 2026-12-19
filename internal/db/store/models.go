@@ -134,6 +134,7 @@ type ProviderSlot struct {
 	CooldownUntil sql.NullString
 	KeyRefused    int64
 	LastError     string
+	Managed       int64
 }
 
 type ReviewSkip struct {

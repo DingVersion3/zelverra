@@ -30,10 +30,45 @@ func (q *Queries) ClearSlotTrouble(ctx context.Context, id int64) error {
 	return err
 }
 
+const createManagedSlot = `-- name: CreateManagedSlot :one
+INSERT INTO provider_slots (rank, adapter, base_url, model, created_at, managed)
+VALUES ((SELECT COALESCE(MAX(rank), 0) + 1 FROM provider_slots), 'openai', ?, ?, ?, 1)
+RETURNING id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error, managed
+`
+
+type CreateManagedSlotParams struct {
+	BaseUrl   string
+	Model     string
+	CreatedAt string
+}
+
+// The local model's slot. It starts at the bottom; the caller moves it to
+// the top.
+func (q *Queries) CreateManagedSlot(ctx context.Context, arg CreateManagedSlotParams) (ProviderSlot, error) {
+	row := q.db.QueryRowContext(ctx, createManagedSlot, arg.BaseUrl, arg.Model, arg.CreatedAt)
+	var i ProviderSlot
+	err := row.Scan(
+		&i.ID,
+		&i.Rank,
+		&i.Adapter,
+		&i.BaseUrl,
+		&i.Model,
+		&i.CreatedAt,
+		&i.CheckState,
+		&i.CheckScore,
+		&i.CheckedAt,
+		&i.CooldownUntil,
+		&i.KeyRefused,
+		&i.LastError,
+		&i.Managed,
+	)
+	return i, err
+}
+
 const createSlot = `-- name: CreateSlot :one
 INSERT INTO provider_slots (rank, adapter, base_url, model, created_at)
 VALUES ((SELECT COALESCE(MAX(rank), 0) + 1 FROM provider_slots), ?, ?, ?, ?)
-RETURNING id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error
+RETURNING id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error, managed
 `
 
 type CreateSlotParams struct {
@@ -65,6 +100,7 @@ func (q *Queries) CreateSlot(ctx context.Context, arg CreateSlotParams) (Provide
 		&i.CooldownUntil,
 		&i.KeyRefused,
 		&i.LastError,
+		&i.Managed,
 	)
 	return i, err
 }
@@ -79,7 +115,7 @@ func (q *Queries) DeleteSlot(ctx context.Context, id int64) error {
 }
 
 const getSlot = `-- name: GetSlot :one
-SELECT id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error FROM provider_slots WHERE id = ?
+SELECT id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error, managed FROM provider_slots WHERE id = ?
 `
 
 func (q *Queries) GetSlot(ctx context.Context, id int64) (ProviderSlot, error) {
@@ -98,12 +134,54 @@ func (q *Queries) GetSlot(ctx context.Context, id int64) (ProviderSlot, error) {
 		&i.CooldownUntil,
 		&i.KeyRefused,
 		&i.LastError,
+		&i.Managed,
 	)
 	return i, err
 }
 
+const listManagedSlots = `-- name: ListManagedSlots :many
+SELECT id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error, managed FROM provider_slots WHERE managed = 1 ORDER BY id
+`
+
+func (q *Queries) ListManagedSlots(ctx context.Context) ([]ProviderSlot, error) {
+	rows, err := q.db.QueryContext(ctx, listManagedSlots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProviderSlot
+	for rows.Next() {
+		var i ProviderSlot
+		if err := rows.Scan(
+			&i.ID,
+			&i.Rank,
+			&i.Adapter,
+			&i.BaseUrl,
+			&i.Model,
+			&i.CreatedAt,
+			&i.CheckState,
+			&i.CheckScore,
+			&i.CheckedAt,
+			&i.CooldownUntil,
+			&i.KeyRefused,
+			&i.LastError,
+			&i.Managed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSlots = `-- name: ListSlots :many
-SELECT id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error FROM provider_slots ORDER BY rank
+SELECT id, rank, adapter, base_url, model, created_at, check_state, check_score, checked_at, cooldown_until, key_refused, last_error, managed FROM provider_slots ORDER BY rank
 `
 
 func (q *Queries) ListSlots(ctx context.Context) ([]ProviderSlot, error) {
@@ -128,6 +206,7 @@ func (q *Queries) ListSlots(ctx context.Context) ([]ProviderSlot, error) {
 			&i.CooldownUntil,
 			&i.KeyRefused,
 			&i.LastError,
+			&i.Managed,
 		); err != nil {
 			return nil, err
 		}
@@ -150,6 +229,21 @@ UPDATE provider_slots SET rank = -id
 // by one without breaking the unique index.
 func (q *Queries) ParkSlotRanks(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, parkSlotRanks)
+	return err
+}
+
+const setSlotBaseURL = `-- name: SetSlotBaseURL :exec
+UPDATE provider_slots SET base_url = ? WHERE id = ?
+`
+
+type SetSlotBaseURLParams struct {
+	BaseUrl string
+	ID      int64
+}
+
+// The local model's address changes with its port; its check result stays.
+func (q *Queries) SetSlotBaseURL(ctx context.Context, arg SetSlotBaseURLParams) error {
+	_, err := q.db.ExecContext(ctx, setSlotBaseURL, arg.BaseUrl, arg.ID)
 	return err
 }
 
