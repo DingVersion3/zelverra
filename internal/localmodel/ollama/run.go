@@ -188,6 +188,17 @@ func (m *Manager) Addr() string {
 	return m.proc.addr
 }
 
+// PID is the running private copy's process id, or 0 if it is not
+// running. The models it loads run as its child processes.
+func (m *Manager) PID() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.proc == nil || m.proc.exited() {
+		return 0
+	}
+	return m.proc.cmd.Process.Pid
+}
+
 // Running reports whether the private copy is running.
 func (m *Manager) Running() bool { return m.Addr() != "" }
 

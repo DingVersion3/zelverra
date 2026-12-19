@@ -74,6 +74,9 @@ type Manager struct {
 	stopGrace    time.Duration
 	extraEnv     []string
 
+	// cacheDir, when set, keeps verified downloads (WithDownloadCache).
+	cacheDir string
+
 	busy    sync.Mutex // held by Install and Remove
 	startMu sync.Mutex // held by Start
 
@@ -104,14 +107,33 @@ func (m *Manager) endChange() {
 	m.mu.Unlock()
 }
 
+// Option changes a Manager that New makes. The app uses none.
+type Option func(*Manager) error
+
+// WithDownloadCache keeps a copy of each release file Install downloads in
+// dir, outside the private folder, and has later installs use that copy
+// instead of downloading again. A cached file is checked against its
+// built-in size and SHA-256 like a download; one that fails is deleted and
+// downloaded afresh. Remove leaves dir alone. It is for tests and CI, which
+// install the release over and over.
+func WithDownloadCache(dir string) Option {
+	return func(m *Manager) error {
+		if dir == "" || !filepath.IsAbs(dir) {
+			return errors.New("ollama manager: the download cache must be an absolute path")
+		}
+		m.cacheDir = filepath.Clean(dir)
+		return nil
+	}
+}
+
 // New returns a Manager for the private copy under dataDir, Zelverra's
 // data folder. It creates nothing until Install.
-func New(dataDir string) (*Manager, error) {
+func New(dataDir string, opts ...Option) (*Manager, error) {
 	if dataDir == "" || !filepath.IsAbs(dataDir) {
 		return nil, errors.New("ollama manager: the data folder must be an absolute path")
 	}
 	dataDir = filepath.Clean(dataDir)
-	return &Manager{
+	m := &Manager{
 		dataDir:      dataDir,
 		root:         filepath.Join(dataDir, folderName),
 		goos:         runtime.GOOS,
@@ -120,7 +142,13 @@ func New(dataDir string) (*Manager, error) {
 		startTimeout: 30 * time.Second,
 		stopGrace:    2 * time.Second,
 		contextLen:   DefaultContextLength,
-	}, nil
+	}
+	for _, opt := range opts {
+		if err := opt(m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 
 // Dir is the folder that holds the private copy and its models.
@@ -129,6 +157,10 @@ func (m *Manager) Dir() string { return m.root }
 // LogPath is the private copy's output log. It may contain prompts: never
 // copy it into the app log.
 func (m *Manager) LogPath() string { return filepath.Join(m.root, "serve.log") }
+
+// ModelsDir is the folder the private copy keeps its models in
+// (OLLAMA_MODELS). Remove deletes it with the rest.
+func (m *Manager) ModelsDir() string { return m.modelsDir() }
 
 func (m *Manager) installDir() string { return filepath.Join(m.root, "v"+PinnedVersion) }
 func (m *Manager) modelsDir() string  { return filepath.Join(m.root, "models") }
@@ -272,15 +304,32 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions, progress fun
 	for _, a := range assets {
 		part := filepath.Join(m.downloadDir(), a.Name+".part")
 		base := done
-		err := m.dl.fetch(ctx, m.baseURL+a.Name, a, part, func(d, _ int64) {
+		report := func(d, _ int64) {
 			if progress != nil {
 				progress(Progress{Stage: StageDownload, Done: base + d, Total: total})
 			}
-		})
+		}
+		fromCache, err := m.useCached(ctx, a, part)
+		if err != nil {
+			return fmt.Errorf("copy %s from the download cache: %w", a.Name, err)
+		}
+		err = m.dl.fetch(ctx, m.baseURL+a.Name, a, part, report)
+		if fromCache && errors.Is(err, ErrHashMismatch) {
+			// The cached copy is damaged: fetch deleted it from the
+			// download folder; drop it from the cache and download.
+			_ = os.Remove(m.cachePath(a))
+			fromCache = false
+			err = m.dl.fetch(ctx, m.baseURL+a.Name, a, part, report)
+		}
 		if err != nil {
 			keepDownloads = ctx.Err() == nil && !errors.Is(err, ErrDiskFull) &&
 				!errors.Is(err, ErrHashMismatch) && !errors.Is(err, ErrSizeMismatch)
 			return fmt.Errorf("download %s: %w", a.Name, err)
+		}
+		if !fromCache {
+			if err := m.saveCached(a, part); err != nil {
+				return fmt.Errorf("save %s to the download cache: %w", a.Name, err)
+			}
 		}
 		done += a.Size
 	}
