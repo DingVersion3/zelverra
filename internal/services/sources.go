@@ -162,6 +162,10 @@ type SourceService struct {
 	// its secrets in separate steps, and for writing by "Remove all my
 	// data" (SourceEraseHook), so the two never interleave.
 	writes sync.RWMutex
+	// pause keeps each pause change and its event together, so events
+	// arrive in the order the changes were saved and the last one always
+	// matches the saved state.
+	pause sync.Mutex
 }
 
 // NewSourceService returns the service. It also routes the poller's reports
@@ -519,6 +523,8 @@ func (s *SourceService) GetCheckingPaused(ctx context.Context) (bool, error) {
 func (s *SourceService) SetCheckingPaused(ctx context.Context, paused bool) error {
 	s.writes.RLock()
 	defer s.writes.RUnlock()
+	s.pause.Lock()
+	defer s.pause.Unlock()
 	if err := s.poller.SetPaused(ctx, paused); err != nil {
 		return err
 	}

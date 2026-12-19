@@ -383,3 +383,41 @@ func TestCheckingPaused(t *testing.T) {
 		t.Errorf("events = %v, want %v", got, want)
 	}
 }
+
+// TestCheckingPausedEventOrder: changes made at once (the tray and the
+// Sources screen) send their events in the order they were saved, so the
+// last event always matches the saved state.
+func TestCheckingPausedEventOrder(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for round := 0; round < 20; round++ {
+		var mu sync.Mutex
+		var last *CheckingPausedEvent
+		e.sources.emit = func(name string, data any) {
+			if name == EventCheckingPaused {
+				ev := data.(CheckingPausedEvent)
+				mu.Lock()
+				last = &ev
+				mu.Unlock()
+			}
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(paused bool) {
+				defer wg.Done()
+				if err := e.sources.SetCheckingPaused(ctx, paused); err != nil {
+					t.Error(err)
+				}
+			}(i%2 == 0)
+		}
+		wg.Wait()
+		saved, err := e.sources.GetCheckingPaused(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last == nil || last.Paused != saved {
+			t.Fatalf("round %d: last event %+v, saved paused = %v", round, last, saved)
+		}
+	}
+}
