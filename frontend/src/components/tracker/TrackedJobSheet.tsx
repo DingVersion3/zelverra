@@ -57,7 +57,7 @@ export function TrackedJobSheet({
         if (!next) onClose();
       }}
     >
-      <DialogContent className="fixed inset-y-0 right-0 left-auto top-0 h-full w-full max-w-[calc(100%-1rem)] translate-x-0 translate-y-0 gap-4 overflow-y-auto rounded-none rounded-l-lg border-y-0 border-r-0 border-l border-border p-6 shadow-lg sm:max-w-4xl">
+      <DialogContent className="fixed inset-y-0 right-0 left-auto top-0 h-full w-full max-w-[calc(100%-1rem)] translate-x-0 translate-y-0 content-start gap-4 overflow-y-auto rounded-none rounded-l-lg border-y-0 border-r-0 border-l border-border p-6 shadow-lg sm:max-w-4xl">
         <DialogHeader className="pr-8">
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <span className="break-words">{title}</span>
