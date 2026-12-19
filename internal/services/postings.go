@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -137,8 +138,13 @@ type Ambiguity struct {
 	Question string `json:"question"`
 	// Answer is the user's answer from the review queue: fine or
 	// rules_out (a saved answer), skip (skipped for this text), or "" when
-	// the question is still waiting or the phrase cannot be asked.
+	// there is none.
 	Answer ReviewAnswer `json:"answer"`
+	// Waiting is true when the question is in the review queue for this
+	// posting now. An unanswered phrase that is not waiting is not asked:
+	// the posting is hidden (by another answer or rule), closed or a
+	// duplicate, or the phrase is too long to ask.
+	Waiting bool `json:"waiting"`
 }
 
 // SkillCompare compares a posting's stack with the skills the user is
@@ -354,6 +360,16 @@ func (s *PostingService) markAnswers(ctx context.Context, id int64, as []Ambigui
 	if err != nil {
 		return err
 	}
+	ws, err := questions(ctx, s.q)
+	if err != nil {
+		return err
+	}
+	asked := map[string]bool{} // answer keys the queue asks for this posting
+	for _, w := range ws {
+		if slices.ContainsFunc(w.Postings, func(p ReviewPosting) bool { return p.ID == id }) {
+			asked[string(w.Field)+":"+w.normPhrase] = true
+		}
+	}
 	for i := range as {
 		k, ok := rules.AnswerKey(string(as[i].Field), as[i].Phrase)
 		switch {
@@ -362,6 +378,8 @@ func (s *PostingService) markAnswers(ctx context.Context, id int64, as []Ambigui
 			as[i].Answer = ReviewAnswer(answers[k])
 		case skips[id][k]:
 			as[i].Answer = AnswerSkip
+		default:
+			as[i].Waiting = asked[k]
 		}
 	}
 	return nil

@@ -23,9 +23,17 @@ export interface Ambiguity {
     /**
      * Answer is the user's answer from the review queue: fine or
      * rules_out (a saved answer), skip (skipped for this text), or "" when
-     * the question is still waiting or the phrase cannot be asked.
+     * there is none.
      */
     "answer": ReviewAnswer;
+
+    /**
+     * Waiting is true when the question is in the review queue for this
+     * posting now. An unanswered phrase that is not waiting is not asked:
+     * the posting is hidden (by another answer or rule), closed or a
+     * duplicate, or the phrase is too long to ask.
+     */
+    "waiting": boolean;
 }
 
 /**
@@ -41,6 +49,14 @@ export interface AnswerResult {
      * Remaining is how many questions are still waiting.
      */
     "remaining": number;
+
+    /**
+     * Questions is the queue as it stands after the answer. A rules_out
+     * answer hides its postings, which drops their other questions and
+     * shrinks questions they shared, so the screen shows this list rather
+     * than only removing the question it answered.
+     */
+    "questions": ReviewQuestion[] | null;
 }
 
 /**

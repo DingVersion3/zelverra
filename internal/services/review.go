@@ -90,6 +90,11 @@ type AnswerResult struct {
 	Saved *SavedAnswer `json:"saved"`
 	// Remaining is how many questions are still waiting.
 	Remaining int `json:"remaining"`
+	// Questions is the queue as it stands after the answer. A rules_out
+	// answer hides its postings, which drops their other questions and
+	// shrinks questions they shared, so the screen shows this list rather
+	// than only removing the question it answered.
+	Questions []ReviewQuestion `json:"questions"`
 }
 
 // fieldLabels are the facts in words.
@@ -229,7 +234,7 @@ func (s *ReviewService) ListQuestions(ctx context.Context) ([]ReviewQuestion, er
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ReviewQuestion, len(ws))
+	out := make([]ReviewQuestion, len(ws)) // never null: an empty queue is []
 	for i, w := range ws {
 		out[i] = w.ReviewQuestion
 	}
@@ -293,11 +298,11 @@ func (s *ReviewService) AnswerQuestion(ctx context.Context, key string, answer R
 	if err != nil {
 		return AnswerResult{}, err
 	}
-	n, err := s.CountQuestions(ctx)
+	qs, err := s.ListQuestions(ctx)
 	if err != nil {
 		return AnswerResult{}, err
 	}
-	res := AnswerResult{Remaining: n}
+	res := AnswerResult{Remaining: len(qs), Questions: qs}
 	if saved != nil {
 		a := savedAnswer(*saved, counts)
 		res.Saved = &a
