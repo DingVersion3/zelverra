@@ -273,7 +273,7 @@ func TestNoResponseSuggestion(t *testing.T) {
 	}
 
 	// The window follows the setting.
-	settings := NewSettingsService(e.postings.q)
+	settings := &SettingsService{q: e.postings.q}
 	if err := settings.SetNoResponseDays(ctx, 14); err != nil {
 		t.Fatal(err)
 	}

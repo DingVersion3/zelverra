@@ -119,7 +119,9 @@ type TrackerService struct {
 // posting taken out of the tracker.
 func NewTrackerService(db *sql.DB, ps *postings.Store) *TrackerService {
 	q := store.New(db)
-	return &TrackerService{db: db, q: q, store: ps, settings: NewSettingsService(q)}
+	// The tracker only reads the no-response window, so it needs no secrets
+	// or erase hooks.
+	return &TrackerService{db: db, q: q, store: ps, settings: &SettingsService{q: q}}
 }
 
 // trackerList is one fixed ORDER BY of the tracker list.
