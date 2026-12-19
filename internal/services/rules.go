@@ -282,7 +282,17 @@ func (s *RulesService) view(ctx context.Context, c postings.FilterCounts) (Rules
 	}
 	v := RulesView{Rules: []Rule{}, SavedAnswers: []SavedAnswer{}, Summary: summarize(c), Settings: RuleSettings{Levels: []SeniorityLevel{}, WorkModes: []WorkMode{}, MaxYearsRequired: settings.MaxYearsRequired}}
 	for _, r := range rows {
+		if r.Kind == string(rules.KindAnswer) {
+			continue
+		}
 		v.Rules = append(v.Rules, Rule{ID: r.ID, Kind: RuleKind(r.Kind), Value: r.Value, FilteredOut: c.ByRule[r.ID], CreatedAt: rfc3339(r.CreatedAt)})
+	}
+	answers, err := s.q.ListAnswerRules(ctx)
+	if err != nil {
+		return RulesView{}, fmt.Errorf("read saved answers: %w", err)
+	}
+	for _, r := range answers {
+		v.SavedAnswers = append(v.SavedAnswers, savedAnswer(r, c))
 	}
 	for _, l := range settings.Levels {
 		v.Settings.Levels = append(v.Settings.Levels, SeniorityLevel(l))
@@ -302,6 +312,7 @@ func summarize(c postings.FilterCounts) FilterSummary {
 		BySeniority:    b[rules.CodeSeniority] + b[rules.CodeYears],
 		ByWhere:        b[rules.CodeWhere],
 		ByKeyword:      b[rules.CodeKeywordExclude] + b[rules.CodeKeywordInclude],
+		ByAnswer:       b[rules.CodeAnswer],
 		NoTitleMatch:   b[rules.CodeTitleInclude],
 		NoKeywordMatch: b[rules.CodeKeywordInclude],
 	}
@@ -388,6 +399,10 @@ func filterReason(code, detail, company string) string {
 		return fmt.Sprintf("It mentions %q", detail)
 	case rules.CodeKeywordInclude:
 		return "It mentions none of your keywords"
+	case rules.CodeAnswer:
+		// Detail is "<field>:<phrase>".
+		field, phrase, _ := strings.Cut(detail, ":")
+		return "You said " + answerSummary(FactField(field), phrase, AnswerRulesOut)
 	}
 	return ""
 }

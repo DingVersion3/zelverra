@@ -19,6 +19,13 @@ export interface Ambiguity {
      * the model's own wording, so a posting cannot put words in it.
      */
     "question": string;
+
+    /**
+     * Answer is the user's answer from the review queue: fine or
+     * rules_out (a saved answer), skip (skipped for this text), or "" when
+     * the question is still waiting or the phrase cannot be asked.
+     */
+    "answer": ReviewAnswer;
 }
 
 /**

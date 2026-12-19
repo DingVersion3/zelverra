@@ -2,8 +2,20 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 	"sync"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/extract"
+	"github.com/DingVersion3/zelverra/internal/postings"
+	"github.com/DingVersion3/zelverra/internal/rules"
 )
 
 // Review queue: every unclear phrase AI extraction found in a posting that
@@ -119,42 +131,119 @@ func FieldQuestion(f FactField) string {
 	return fieldQuestions[FactOther]
 }
 
-// ReviewService serves the review queue.
-//
-// Contract stub: it serves made-up questions from memory until the queue is
-// built on the database.
+// ReviewService serves the review queue. A question is one unclear phrase
+// for one fact, asked once across every open posting waiting for the
+// user's call (status needs_your_call) that uses it and has no answer or
+// skip for it. Answers are saved as rules of kind answer; the rules then
+// run again over every posting.
 type ReviewService struct {
-	mu        sync.Mutex
-	questions []ReviewQuestion
-	nextID    int64
+	db    *sql.DB
+	q     *store.Queries
+	store *postings.Store
+	// mu makes answers one at a time, so two answers to one question (a
+	// double click) save one rule and the second is told it is gone.
+	mu sync.Mutex
 }
 
-func NewReviewService() *ReviewService {
-	q := func(key string, field FactField, phrase string, ps ...ReviewPosting) ReviewQuestion {
-		return ReviewQuestion{Key: key, Field: field, FieldLabel: FieldLabel(field), Phrase: phrase, Question: FieldQuestion(field), Postings: ps}
+// NewReviewService returns the service.
+func NewReviewService(db *sql.DB, ps *postings.Store) *ReviewService {
+	return &ReviewService{db: db, q: store.New(db), store: ps}
+}
+
+// waiting is a question with what answering it needs.
+type waiting struct {
+	ReviewQuestion
+	normPhrase string
+	hashes     []string // each posting's current content hash, as Postings
+}
+
+// questionKey names the question for an answer key ("<field>:<normalized
+// phrase>") without carrying the phrase itself.
+func questionKey(answerKey string) string {
+	sum := sha256.Sum256([]byte(answerKey))
+	return hex.EncodeToString(sum[:12])
+}
+
+// questions reads the questions waiting, ordered by their newest posting.
+func questions(ctx context.Context, q *store.Queries) ([]waiting, error) {
+	answers, err := answerRules(ctx, q)
+	if err != nil {
+		return nil, err
 	}
-	acme := ReviewPosting{ID: 1, Title: "Backend Engineer", Company: "Acme Robotics", URL: "https://example.com/jobs/1"}
-	globex := ReviewPosting{ID: 2, Title: "Platform Engineer", Company: "Globex", URL: "https://example.com/jobs/2"}
-	return &ReviewService{nextID: 1, questions: []ReviewQuestion{
-		q("stub-1", FactWorkModes, "flexible location", acme, globex),
-		q("stub-2", FactSalary, "competitive pay", acme),
-		q("stub-3", FactYears, "experience in a similar role", globex),
-	}}
+	rows, err := q.ListReviewPostings(ctx, extract.SchemaVersion)
+	if err != nil {
+		return nil, fmt.Errorf("read postings waiting for review: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	skips, err := postings.CurrentSkips(ctx, q, 0, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	var out []waiting
+	byKey := map[string]int{}
+	for _, r := range rows { // newest first
+		p, err := postings.PostingFacts(r.Facts, skips[r.ID])
+		if err != nil {
+			return nil, fmt.Errorf("posting %d: %w", r.ID, err)
+		}
+		for _, a := range rules.OpenAmbiguities(p, answers) {
+			k, _ := rules.AnswerKey(a.Field, a.Phrase)
+			i, ok := byKey[k]
+			if !ok {
+				field := FactField(a.Field)
+				i = len(out)
+				byKey[k] = i
+				out = append(out, waiting{
+					ReviewQuestion: ReviewQuestion{
+						Key: questionKey(k), Field: field, FieldLabel: FieldLabel(field),
+						Phrase: strings.TrimSpace(a.Phrase), Question: FieldQuestion(field),
+					},
+					normPhrase: strings.TrimPrefix(k, a.Field+":"),
+				})
+			}
+			out[i].Postings = append(out[i].Postings, ReviewPosting{ID: r.ID, Title: r.Title, Company: r.Company, URL: r.Url})
+			out[i].hashes = append(out[i].hashes, r.ContentHash)
+		}
+	}
+	return out, nil
+}
+
+// answerRules reads the saved answers as rules.
+func answerRules(ctx context.Context, q *store.Queries) ([]rules.Rule, error) {
+	rows, err := q.ListAnswerRules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read saved answers: %w", err)
+	}
+	out := make([]rules.Rule, len(rows))
+	for i, r := range rows {
+		out[i] = rules.Rule{ID: r.ID, Kind: rules.KindAnswer, Value: r.Value, Field: r.Field, Answer: rules.Answer(r.Answer)}
+	}
+	return out, nil
 }
 
 // ListQuestions returns the questions waiting, the newest posting first.
 func (s *ReviewService) ListQuestions(ctx context.Context) ([]ReviewQuestion, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]ReviewQuestion{}, s.questions...), nil
+	ws, err := questions(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReviewQuestion, len(ws))
+	for i, w := range ws {
+		out[i] = w.ReviewQuestion
+	}
+	return out, nil
 }
 
 // CountQuestions returns how many questions are waiting.
 func (s *ReviewService) CountQuestions(ctx context.Context) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.questions), nil
+	ws, err := questions(ctx, s.q)
+	return len(ws), err
 }
+
+// errNotWaiting is answering a question that is not waiting (any more).
+var errNotWaiting = errors.New("this question is no longer waiting")
 
 // AnswerQuestion answers the question with this key, saves a rule unless
 // the answer is skip, and re-runs the rules over every posting before it
@@ -163,30 +252,81 @@ func (s *ReviewService) AnswerQuestion(ctx context.Context, key string, answer R
 	switch answer {
 	case AnswerFine, AnswerRulesOut, AnswerSkip:
 	default:
-		return AnswerResult{}, fmt.Errorf("unknown answer %q", answer)
+		return AnswerResult{}, errors.New("unknown answer")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, q := range s.questions {
-		if q.Key != key {
-			continue
+	var saved *store.Rule
+	err := s.inTx(ctx, func(q *store.Queries) error {
+		ws, err := questions(ctx, q)
+		if err != nil {
+			return err
 		}
-		s.questions = append(s.questions[:i:i], s.questions[i+1:]...)
-		res := AnswerResult{Remaining: len(s.questions)}
-		if answer != AnswerSkip {
-			res.Saved = &SavedAnswer{
-				ID: s.nextID, Field: q.Field, FieldLabel: q.FieldLabel, Phrase: q.Phrase, Answer: answer,
-				Summary:   answerSummary(q.Field, q.Phrase, answer),
-				CreatedAt: "2026-12-18T12:00:00Z",
-			}
-			if answer == AnswerRulesOut {
-				res.Saved.FilteredOut = len(q.Postings)
-			}
-			s.nextID++
+		i := slices.IndexFunc(ws, func(w waiting) bool { return w.Key == key })
+		if i < 0 {
+			return errNotWaiting
 		}
-		return res, nil
+		w := ws[i]
+		if answer == AnswerSkip {
+			for j, p := range w.Postings {
+				if err := q.SaveReviewSkip(ctx, store.SaveReviewSkipParams{
+					PostingID: p.ID, Field: string(w.Field), NormPhrase: w.normPhrase, ContentHash: w.hashes[j],
+				}); err != nil {
+					return fmt.Errorf("skip question for posting %d: %w", p.ID, err)
+				}
+			}
+			return nil
+		}
+		r, err := q.SaveAnswerRule(ctx, store.SaveAnswerRuleParams{
+			Field: string(w.Field), Value: w.Phrase, NormValue: string(w.Field) + ":" + w.normPhrase, Answer: string(answer),
+		})
+		if err != nil {
+			return fmt.Errorf("save answer: %w", err)
+		}
+		saved = &r
+		return nil
+	})
+	if err != nil {
+		return AnswerResult{}, err
 	}
-	return AnswerResult{}, fmt.Errorf("this question is no longer waiting")
+	counts, err := s.store.Refilter(ctx)
+	if err != nil {
+		return AnswerResult{}, err
+	}
+	n, err := s.CountQuestions(ctx)
+	if err != nil {
+		return AnswerResult{}, err
+	}
+	res := AnswerResult{Remaining: n}
+	if saved != nil {
+		a := savedAnswer(*saved, counts)
+		res.Saved = &a
+	}
+	return res, nil
+}
+
+func (s *ReviewService) inTx(ctx context.Context, fn func(q *store.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// savedAnswer maps an answer rule to the screen's shape.
+func savedAnswer(r store.Rule, c postings.FilterCounts) SavedAnswer {
+	field, answer := FactField(r.Field), ReviewAnswer(r.Answer)
+	return SavedAnswer{
+		ID: r.ID, Field: field, FieldLabel: FieldLabel(field), Phrase: r.Value, Answer: answer,
+		Summary: answerSummary(field, r.Value, answer), FilteredOut: c.ByRule[r.ID], CreatedAt: rfc3339(r.CreatedAt),
+	}
 }
 
 // answerSummary is a saved answer in words.

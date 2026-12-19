@@ -13,56 +13,112 @@ import (
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
-// The two statuses the rules move a posting between. Every later status
+// The statuses the rules move a posting between. Every later status
 // (shortlisted, applied ...) is the user's own and the rules never touch it.
 const (
-	statusFound       = "found"
-	statusFilteredOut = "filtered_out"
+	statusFound         = "found"
+	statusNeedsYourCall = "needs_your_call"
+	statusFilteredOut   = "filtered_out"
 )
 
 // applyRules evaluates one posting and stores the verdict. Facts already
 // read from the same text (hash) count, so a text read before needs no
-// new AI call for the years rule to apply.
+// new AI call for the fact rules to apply.
 func applyRules(ctx context.Context, q *store.Queries, id int64, status, hash string, p sources.Posting, set rules.Set) error {
-	years, err := cachedYears(ctx, q, hash)
+	facts, err := cachedFacts(ctx, q, hash)
 	if err != nil {
 		return err
 	}
-	v := rules.Evaluate(rules.Posting{
-		Company: p.Company, Title: p.Title, Description: p.Description, Locations: p.Locations, WorkModes: p.WorkModes,
-		YearsRequired: years,
-	}, set)
-	return storeVerdict(ctx, q, id, status, v)
+	rp := rules.Posting{Company: p.Company, Title: p.Title, Description: p.Description, Locations: p.Locations, WorkModes: p.WorkModes}
+	if err := addFacts(&rp, facts); err != nil {
+		return err
+	}
+	skips, err := CurrentSkips(ctx, q, id, id)
+	if err != nil {
+		return err
+	}
+	markSkipped(&rp, skips[id])
+	return storeVerdict(ctx, q, id, status, rules.Evaluate(rp, set))
 }
 
-// cachedYears returns the years required that extraction read from the
-// text with this hash under the current schema version, or nil.
-func cachedYears(ctx context.Context, q *store.Queries, hash string) (*float64, error) {
+// cachedFacts returns the facts JSON extraction read from the text with
+// this hash under the current schema version, or "".
+func cachedFacts(ctx context.Context, q *store.Queries, hash string) (string, error) {
 	f, err := q.GetPostingFacts(ctx, store.GetPostingFactsParams{ContentHash: hash, SchemaVersion: extract.SchemaVersion})
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read cached facts: %w", err)
+		return "", fmt.Errorf("read cached facts: %w", err)
 	}
 	if f.State != extract.StateDone {
-		return nil, nil
+		return "", nil
 	}
-	return yearsOf(f.Facts)
+	return f.Facts, nil
 }
 
-// yearsOf reads years_required from stored facts JSON; "" means none.
-func yearsOf(facts string) (*float64, error) {
+// addFacts adds what the rules read from stored facts JSON to p; "" means
+// none.
+func addFacts(p *rules.Posting, facts string) error {
 	if facts == "" {
-		return nil, nil
+		return nil
 	}
-	var f struct {
-		YearsRequired *float64 `json:"years_required"`
-	}
+	var f extract.Facts
 	if err := json.Unmarshal([]byte(facts), &f); err != nil {
-		return nil, fmt.Errorf("read stored facts: %w", err)
+		return fmt.Errorf("read stored facts: %w", err)
 	}
-	return f.YearsRequired, nil
+	p.YearsRequired = f.YearsRequired
+	p.FactLevel = rules.Level(f.Seniority)
+	p.FactLocations = f.Locations
+	for _, m := range f.WorkModes {
+		p.FactWorkModes = append(p.FactWorkModes, sources.WorkMode(m))
+	}
+	for _, a := range f.Ambiguities {
+		p.Ambiguities = append(p.Ambiguities, rules.Ambiguity{Field: a.Field, Phrase: a.Phrase})
+	}
+	return nil
+}
+
+// markSkipped marks the ambiguities whose key the user skipped.
+func markSkipped(p *rules.Posting, skipped map[string]bool) {
+	if len(skipped) == 0 {
+		return
+	}
+	for i, a := range p.Ambiguities {
+		if k, ok := rules.AnswerKey(a.Field, a.Phrase); ok && skipped[k] {
+			p.Ambiguities[i].Skipped = true
+		}
+	}
+}
+
+// CurrentSkips returns, for postings with ids from..to, the answer keys the
+// user skipped for each posting's current text.
+func CurrentSkips(ctx context.Context, q *store.Queries, from, to int64) (map[int64]map[string]bool, error) {
+	rows, err := q.ListCurrentSkips(ctx, store.ListCurrentSkipsParams{FromID: from, ToID: to})
+	if err != nil {
+		return nil, fmt.Errorf("read skipped questions: %w", err)
+	}
+	out := map[int64]map[string]bool{}
+	for _, r := range rows {
+		if out[r.PostingID] == nil {
+			out[r.PostingID] = map[string]bool{}
+		}
+		out[r.PostingID][r.Field+":"+r.NormPhrase] = true
+	}
+	return out, nil
+}
+
+// PostingFacts returns what the rules read about a posting from its
+// stored facts JSON ("" for none), with the questions skipped for it
+// marked. The review queue reads ambiguities through it, so the queue and
+// the rules always agree.
+func PostingFacts(facts string, skipped map[string]bool) (rules.Posting, error) {
+	var p rules.Posting
+	if err := addFacts(&p, facts); err != nil {
+		return p, err
+	}
+	markSkipped(&p, skipped)
+	return p, nil
 }
 
 // Rejudge runs the user's rules over one posting again, with the facts
@@ -95,16 +151,20 @@ func storeVerdict(ctx context.Context, q *store.Queries, id int64, status string
 	return nil
 }
 
-// statusAfter is a posting's status once the rules have judged it: found
-// and filtered out follow the verdict, any other status stays.
+// statusAfter is a posting's status once the rules have judged it: found,
+// needs your call and filtered out follow the verdict; any other status
+// (shortlisted and later) is the user's and stays.
 func statusAfter(status string, v rules.Verdict) string {
-	if status != statusFound && status != statusFilteredOut {
+	if status != statusFound && status != statusNeedsYourCall && status != statusFilteredOut {
 		return status
 	}
-	if v.Pass() {
-		return statusFound
+	switch {
+	case !v.Pass():
+		return statusFilteredOut
+	case v.NeedsCall:
+		return statusNeedsYourCall
 	}
-	return statusFilteredOut
+	return statusFound
 }
 
 // Refilter runs the user's rules over every stored posting, after a rule
@@ -150,6 +210,13 @@ func (s *Store) Refilter(ctx context.Context) (FilterCounts, error) {
 const refilterBatch = 200
 
 func refilterRows(ctx context.Context, q *store.Queries, set rules.Set, rows []store.ListPostingsToFilterRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	skips, err := CurrentSkips(ctx, q, rows[0].ID, rows[len(rows)-1].ID)
+	if err != nil {
+		return err
+	}
 	for _, r := range rows {
 		p := rules.Posting{Company: r.Company, Title: r.Title, Description: r.Description}
 		if err := json.Unmarshal([]byte(r.Locations), &p.Locations); err != nil {
@@ -158,11 +225,10 @@ func refilterRows(ctx context.Context, q *store.Queries, set rules.Set, rows []s
 		if err := json.Unmarshal([]byte(r.WorkModes), &p.WorkModes); err != nil {
 			return fmt.Errorf("read work modes of posting %d: %w", r.ID, err)
 		}
-		years, err := yearsOf(r.Facts)
-		if err != nil {
+		if err := addFacts(&p, r.Facts); err != nil {
 			return fmt.Errorf("posting %d: %w", r.ID, err)
 		}
-		p.YearsRequired = years
+		markSkipped(&p, skips[r.ID])
 		v := rules.Evaluate(p, set)
 		if statusAfter(r.Status, v) == r.Status && string(v.Tier) == r.Tier && string(v.Code) == r.FilterCode &&
 			r.FilterRuleID.Int64 == v.RuleID && r.FilterDetail == v.Detail {
