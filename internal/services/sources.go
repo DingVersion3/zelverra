@@ -25,6 +25,10 @@ const (
 	// EventSourceChecked fires after every check of a source, so screens
 	// showing it can refresh.
 	EventSourceChecked = "sources:checked"
+	// EventCheckingPaused fires when background checking is paused or
+	// resumed, from the tray or a screen, and after "Remove all my data"
+	// (which resumes it).
+	EventCheckingPaused = "sources:paused"
 )
 
 // Emitter sends an event to the frontend. main.go passes one that calls the
@@ -137,6 +141,11 @@ type SourceCheckedEvent struct {
 	NewPostings int `json:"newPostings"`
 }
 
+// CheckingPausedEvent is the data of EventCheckingPaused.
+type CheckingPausedEvent struct {
+	Paused bool `json:"paused"`
+}
+
 // NewPostingsEvent is the data of EventNewPostings.
 type NewPostingsEvent struct {
 	Count int `json:"count"`
@@ -148,6 +157,7 @@ type SourceService struct {
 	registry *sources.Registry
 	poller   *poller.Poller
 	secrets  secrets.Store
+	emit     Emitter
 	// writes is held for reading by every call that saves a source and
 	// its secrets in separate steps, and for writing by "Remove all my
 	// data" (SourceEraseHook), so the two never interleave.
@@ -164,7 +174,7 @@ func NewSourceService(db *sql.DB, registry *sources.Registry, p *poller.Poller, 
 	p.OnChecked = func(o poller.Outcome) {
 		emit(EventSourceChecked, SourceCheckedEvent{SourceID: o.SourceID, OK: o.OK, NewPostings: o.New})
 	}
-	return &SourceService{q: store.New(db), registry: registry, poller: p, secrets: sec}
+	return &SourceService{q: store.New(db), registry: registry, poller: p, secrets: sec, emit: emit}
 }
 
 // SourceTypes lists every type of source the user can add.
@@ -285,11 +295,21 @@ func (s *SourceService) saveNewSecrets(ctx context.Context, id int64, private ma
 }
 
 // SourceEraseHook keeps source edits that save secrets waiting while "Remove
-// all my data" runs, and waits for running ones before it starts.
+// all my data" runs, and waits for running ones before it starts. Once the
+// data is gone it reports that checking is no longer paused.
 func SourceEraseHook(s *SourceService) EraseHook {
 	return EraseHook{Name: "sources", Hold: func(context.Context) func() {
 		s.writes.Lock()
 		return s.writes.Unlock
+	}, Reset: func(ctx context.Context) error {
+		// Emptying the settings resumed checking: say so to the tray and
+		// any screen showing it.
+		paused, err := s.poller.Paused(ctx)
+		if err != nil {
+			return err
+		}
+		s.emit(EventCheckingPaused, CheckingPausedEvent{Paused: paused})
+		return nil
 	}}
 }
 
@@ -481,9 +501,29 @@ func (s *SourceService) CheckSource(ctx context.Context, id int64) (Source, erro
 }
 
 // CheckAllSources asks every enabled source to be checked now, in the
-// background.
+// background. It checks them even while checking is paused, and leaves the
+// pause on.
 func (s *SourceService) CheckAllSources(ctx context.Context) error {
 	return s.poller.CheckNow(ctx)
+}
+
+// GetCheckingPaused reports whether background checking is paused.
+func (s *SourceService) GetCheckingPaused(ctx context.Context) (bool, error) {
+	return s.poller.Paused(ctx)
+}
+
+// SetCheckingPaused pauses or resumes the background checks of every source.
+// The choice is kept across restarts. Resuming checks the sources that fell
+// due while paused at once. "Check now" and a single source's retry still
+// work while paused. Every change fires EventCheckingPaused.
+func (s *SourceService) SetCheckingPaused(ctx context.Context, paused bool) error {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
+	if err := s.poller.SetPaused(ctx, paused); err != nil {
+		return err
+	}
+	s.emit(EventCheckingPaused, CheckingPausedEvent{Paused: paused})
+	return nil
 }
 
 // FailingSources lists enabled sources whose latest check failed, for the

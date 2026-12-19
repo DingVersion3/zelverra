@@ -23,7 +23,8 @@ export function AddSource(kind: $models.SourceKind, config: { [_ in string]?: st
 
 /**
  * CheckAllSources asks every enabled source to be checked now, in the
- * background.
+ * background. It checks them even while checking is paused, and leaves the
+ * pause on.
  */
 export function CheckAllSources(): $CancellablePromise<void> {
     return $Call.ByID(3892922971);
@@ -53,6 +54,13 @@ export function FailingSources(): $CancellablePromise<$models.SourceFailure[] | 
 }
 
 /**
+ * GetCheckingPaused reports whether background checking is paused.
+ */
+export function GetCheckingPaused(): $CancellablePromise<boolean> {
+    return $Call.ByID(3618999674);
+}
+
+/**
  * ListSources returns every added source with its health.
  */
 export function ListSources(): $CancellablePromise<$models.Source[] | null> {
@@ -65,6 +73,16 @@ export function ListSources(): $CancellablePromise<$models.Source[] | null> {
  */
 export function RemoveSource(id: number): $CancellablePromise<void> {
     return $Call.ByID(1679202137, id);
+}
+
+/**
+ * SetCheckingPaused pauses or resumes the background checks of every source.
+ * The choice is kept across restarts. Resuming checks the sources that fell
+ * due while paused at once. "Check now" and a single source's retry still
+ * work while paused. Every change fires EventCheckingPaused.
+ */
+export function SetCheckingPaused(paused: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1634805238, paused);
 }
 
 /**

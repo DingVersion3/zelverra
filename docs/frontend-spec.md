@@ -101,6 +101,11 @@ A new user goes through five steps in this order, with a progress indicator. Eve
 
 Four items: Open Zelverra, Check now (polls every source at once), Pause checking or Resume checking, and Quit.
 
+- The tray icon shows while Zelverra runs. Closing the window quits Zelverra, as Quit does; the tray never keeps it running on its own.
+- Clicking the icon opens the window where the platform reports clicks; the menu opens on a right-click. Where the desktop has no tray (some Linux desktops), Zelverra runs without one.
+- Pause checking stops the background schedule and is kept across restarts. Check now, and a single source's retry, still check while paused and leave the pause on. Resume checking checks every source that fell due while paused at once. Removing all data resumes checking.
+- The pause state is `SourceService.GetCheckingPaused` and `SetCheckingPaused`; every change, from the tray or a screen, fires `sources:paused` with `CheckingPausedEvent`. The Sources screen may show and change it.
+
 ### Home
 
 - **Shows:** new matches since the last visit, the number of questions waiting in the review queue, counts by status, any failing source, and which AI slot is active or cooling down.

@@ -531,3 +531,100 @@ func TestSourceChangedMidRunKeepsNewSchedule(t *testing.T) {
 		})
 	}
 }
+
+// woken reports whether the loop has a wake-up waiting, and takes it.
+func (e *env) woken() bool {
+	select {
+	case <-e.p.wake:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *env) calls() int {
+	e.fake.mu.Lock()
+	defer e.fake.mu.Unlock()
+	return e.fake.calls
+}
+
+// TestPauseSurvivesRestart: pausing is saved, so a poller opened on the
+// same database later (the app started again) is still paused.
+func TestPauseSurvivesRestart(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if err := e.p.SetPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if e.woken() {
+		t.Error("pausing should not wake the loop")
+	}
+	again := New(e.conn, sources.NewRegistryWith(e.fake), postings.New(e.conn), e.sec)
+	if p, err := again.Paused(ctx); err != nil || !p {
+		t.Fatalf("after a restart paused = %v %v, want true", p, err)
+	}
+	if err := again.SetPaused(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := e.p.Paused(ctx); err != nil || p {
+		t.Errorf("after resuming paused = %v %v, want false", p, err)
+	}
+}
+
+// TestPausedPassSkipsSchedule: while paused, the loop's pass leaves due
+// sources alone; resuming wakes the loop and its next pass checks them.
+func TestPausedPassSkipsSchedule(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.addSource(t, true) // never run, so due
+	if err := e.p.SetPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	e.p.pass(ctx)
+	if n := e.calls(); n != 0 {
+		t.Fatalf("a paused pass checked %d sources", n)
+	}
+	if err := e.p.SetPaused(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !e.woken() {
+		t.Error("resuming should wake the loop")
+	}
+	e.p.pass(ctx)
+	if n := e.calls(); n != 1 {
+		t.Errorf("after resuming the pass made %d checks, want 1", n)
+	}
+}
+
+// TestCheckNowWhilePaused: "Check now" checks every enabled source once
+// even while paused, and the schedule stays paused after it.
+func TestCheckNowWhilePaused(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	src := e.addSource(t, true)
+	if _, err := e.p.RunSource(ctx, src.ID); err != nil { // not due again for an hour
+		t.Fatal(err)
+	}
+	if err := e.p.SetPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.p.CheckNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !e.woken() {
+		t.Error("Check now should wake the loop")
+	}
+	e.p.pass(ctx)
+	if n := e.calls(); n != 2 {
+		t.Fatalf("Check now while paused made %d checks in all, want 2", n)
+	}
+	// The source is due again: the schedule stays paused.
+	*e.now = e.now.Add(2 * DefaultInterval)
+	e.p.pass(ctx)
+	if n := e.calls(); n != 2 {
+		t.Errorf("a paused pass after Check now made %d checks in all, want 2", n)
+	}
+	if p, _ := e.p.Paused(ctx); !p {
+		t.Error("Check now should not resume checking")
+	}
+}
