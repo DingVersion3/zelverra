@@ -6,8 +6,9 @@
  * tier and model matched to it, and installing, running and removing the
  * model. If the user's own Ollama is running, the model goes into it;
  * otherwise, with the user's approval, into Zelverra's private copy,
- * which runs only while Zelverra runs. The installed model fills one
- * Zelverra-managed AI slot, first in the router's list.
+ * which runs only while Zelverra runs. A copy of the installed model set
+ * to an 8192-token context fills one Zelverra-managed AI slot, first in
+ * the router's list.
  * @module
  */
 
@@ -49,10 +50,10 @@ export function RecheckHardware(): $CancellablePromise<$models.LocalModelView> {
 
 /**
  * Remove deletes the local model, and the private Ollama copy with it
- * (the user's own Ollama stays; only Zelverra's model leaves it, and only
- * if Zelverra added it), drops its AI slot, and returns to off. It fires
- * removing, then off. If the user's own Ollama isn't running, the model
- * stays in it.
+ * (the user's own Ollama stays; Zelverra's 8192-token copy of the model
+ * always leaves it, and the model itself only if Zelverra added it),
+ * drops its AI slot, and returns to off. It fires removing, then off. If
+ * the user's own Ollama isn't running, the models stay in it.
  */
 export function Remove(): $CancellablePromise<$models.LocalModelView> {
     return $Call.ByID(463461289);

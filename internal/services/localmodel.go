@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +102,9 @@ const (
 	// OllamaSourceNone: Ollama is not installed, or not running.
 	OllamaSourceNone OllamaSource = "none"
 	// OllamaSourceExisting: the user's own Ollama is installed and
-	// running. Zelverra only adds and removes its own model there.
+	// running. Zelverra only adds and removes its own models there: the
+	// model, if the user didn't have it, and a copy of it set to an
+	// 8192-token context, which the slot calls.
 	OllamaSourceExisting OllamaSource = "existing"
 	// OllamaSourcePrivate: Zelverra's private copy, inside its data
 	// folder, run only while Zelverra runs, on localhost and a private
@@ -176,10 +179,36 @@ type LocalModelView struct {
 // minimum for local models.
 var ErrBelowMinimum = errors.New("this computer is below the minimum for local models")
 
-// LocalContextLength is the context window, in tokens, Zelverra's private
-// Ollama loads models with: Ollama's default is too small for extraction
-// prompts.
+// LocalContextLength is the context window, in tokens, the local model
+// runs with: Ollama's default (4096) is too small for extraction prompts.
+// The OpenAI-compatible API the slot uses can't set it per request, so it
+// is saved in the model itself: the slot calls localModelName(model), a
+// copy of the model made with num_ctx set (it shares the model's files,
+// so nothing more downloads). This holds in the user's own Ollama, whose
+// default Zelverra can't change, and in the private copy, which also runs
+// with it as its default (OLLAMA_CONTEXT_LENGTH).
 const LocalContextLength = ollama.DefaultContextLength
+
+// localModelPrefix is the Ollama namespace of Zelverra's model copies.
+const localModelPrefix = "zelverra/"
+
+// localModelName is the name of base's copy with LocalContextLength
+// saved in it, the model the slot calls: "qwen3.5:9b" becomes
+// "zelverra/qwen3.5:9b". A namespace or host in base is folded into the
+// model part, since Ollama names have one namespace.
+func localModelName(base string) string {
+	name, tag := base, "latest"
+	if i := strings.LastIndex(base, ":"); i > strings.LastIndex(base, "/") {
+		name, tag = base[:i], base[i+1:]
+	}
+	name = strings.TrimPrefix(name, "library/")
+	return localModelPrefix + strings.NewReplacer("/", "-", ":", "-").Replace(name) + ":" + tag
+}
+
+// localModelParams are the Modelfile parameters of the slot's copy.
+func localModelParams() map[string]any {
+	return map[string]any{"num_ctx": LocalContextLength}
+}
 
 const (
 	// localProgressEvery is the least time between progress-only events.
@@ -234,6 +263,7 @@ type localDeps struct {
 	findExisting func(ctx context.Context) ollama.Existing
 	assets       func(opts ollama.InstallOptions) ([]ollama.Asset, error)
 	pull         func(ctx context.Context, addr, model string, progress func(done, total int64)) error
+	create       func(ctx context.Context, addr, model, from string, params map[string]any) error
 	has          func(ctx context.Context, addr, model string) (bool, error)
 	del          func(ctx context.Context, addr, model string) error
 	warm         func(ctx context.Context, addr, model string) error
@@ -242,7 +272,7 @@ type localDeps struct {
 func realLocalDeps() localDeps {
 	return localDeps{
 		detect: hardware.Detect, findExisting: ollama.FindExisting, assets: ollama.Assets,
-		pull: ollama.Pull, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
+		pull: ollama.Pull, create: ollama.Create, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
 	}
 }
 
@@ -259,14 +289,18 @@ type localJob struct {
 	// pulling: the job started pulling model into the user's own Ollama,
 	// which did not have it before.
 	pulling bool
+	// created: the job started creating model's 8192-token copy
+	// (localModelName) in the user's own Ollama.
+	created bool
 }
 
 // LocalModelService serves the Local model screen: the hardware check, the
 // tier and model matched to it, and installing, running and removing the
 // model. If the user's own Ollama is running, the model goes into it;
 // otherwise, with the user's approval, into Zelverra's private copy,
-// which runs only while Zelverra runs. The installed model fills one
-// Zelverra-managed AI slot, first in the router's list.
+// which runs only while Zelverra runs. A copy of the installed model set
+// to an 8192-token context fills one Zelverra-managed AI slot, first in
+// the router's list.
 type LocalModelService struct {
 	q       *store.Queries
 	slots   localSlots
@@ -350,7 +384,8 @@ func newLocalModelService(ctx context.Context, db *sql.DB, slots localSlots, emi
 // ResumeLocalModel brings an installed local model back when the app
 // starts: it starts the private copy in the background and points the
 // managed slot at its new address, or checks that the user's own Ollama
-// is running and still has the model, then warms the model up. It does
+// is running; makes the model's 8192-token copy again if it is gone (see
+// ensureCopy); then warms the model up. It does
 // nothing when local models are off. (A function, not a method, so it is
 // not bound to the frontend.)
 func ResumeLocalModel(s *LocalModelService) { s.resume() }
@@ -814,7 +849,15 @@ func (s *LocalModelService) install(job *localJob, plan localPlan) {
 	if ctx.Err() != nil {
 		return
 	}
-	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), plan.model.Name)
+	derived := localModelName(plan.model.Name)
+	s.mu.Lock()
+	job.created = !plan.private
+	s.mu.Unlock()
+	if err := s.deps.create(ctx, addr, derived, plan.model.Name, localModelParams()); err != nil {
+		s.fail(ctx, errCreateModel, "create the local model's copy in Ollama", err)
+		return
+	}
+	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), derived)
 	if err != nil {
 		s.fail(ctx, "The model is downloaded, but its AI slot couldn't be saved. Try again.", "save the local model slot", err)
 		return
@@ -835,13 +878,13 @@ func (s *LocalModelService) install(job *localJob, plan localPlan) {
 		return
 	}
 	s.mu.Lock()
-	job.pulling = false // the record has the model now
+	job.pulling, job.created = false, false // the record has the models now
 	s.mu.Unlock()
 	if ctx.Err() != nil {
 		return // CancelInstall removes it all again
 	}
 	s.setState(LocalModelReady, LocalProgress{}, "")
-	s.warmUp(addr, plan.model.Name)
+	s.warmUp(addr, derived)
 }
 
 // fail moves to failed with msg for the user, and logs what went wrong
@@ -907,6 +950,10 @@ func portOf(addr string) int {
 	return n
 }
 
+// errCreateModel is the error when Ollama won't make the model's copy with
+// the bigger context.
+const errCreateModel = "The model is downloaded, but Ollama couldn't set it up for Zelverra. Try again."
+
 // errOwnOllamaDown is the start-up error when the local model lives in the
 // user's own Ollama and it isn't running.
 const errOwnOllamaDown = "Your Ollama isn't running. Start it, or remove the local model and turn it on again to use Zelverra's own copy."
@@ -958,17 +1005,12 @@ func (s *LocalModelService) resumeJob(job *localJob, rec localRecord) {
 			return
 		}
 		addr = e.Addr
-		had, err := s.deps.has(ctx, addr, rec.Model)
-		if err != nil {
-			s.fail(ctx, "Zelverra couldn't reach your Ollama. Try again.", "list the models in Ollama", err)
-			return
-		}
-		if !had {
-			s.fail(ctx, "Your Ollama no longer has the local model. Try again to download it.", "find the model in Ollama", errors.New("the model is gone"))
-			return
-		}
 	}
-	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), rec.Model)
+	if !s.ensureCopy(ctx, addr, rec) {
+		return
+	}
+	derived := localModelName(rec.Model)
+	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), derived)
 	if err != nil {
 		s.fail(ctx, "The local model's AI slot couldn't be saved. Try again.", "save the local model slot", err)
 		return
@@ -987,7 +1029,43 @@ func (s *LocalModelService) resumeJob(job *localJob, rec localRecord) {
 		return
 	}
 	s.changed(true)
-	s.warmUp(addr, rec.Model)
+	s.warmUp(addr, derived)
+}
+
+// ensureCopy checks at start-up that the Ollama at addr has the model's
+// 8192-token copy, and makes it again from the model if it is gone (the
+// user deleted it, or an older Zelverra installed only the model). It
+// never pulls: with the model gone too, it fails and TurnOn downloads it
+// again. It reports whether the copy is there; if not, the state is
+// failed.
+func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec localRecord) bool {
+	reach, gone := "Zelverra couldn't reach your Ollama. Try again.", "Your Ollama no longer has the local model. Try again to download it."
+	if rec.Source == OllamaSourcePrivate {
+		reach, gone = "Zelverra couldn't reach its copy of Ollama. Try again.", "Zelverra's copy of Ollama no longer has the local model. Try again to download it."
+	}
+	derived := localModelName(rec.Model)
+	have, err := s.deps.has(ctx, addr, derived)
+	if err != nil {
+		s.fail(ctx, reach, "list the models in Ollama", err)
+		return false
+	}
+	if have {
+		return true
+	}
+	had, err := s.deps.has(ctx, addr, rec.Model)
+	if err != nil {
+		s.fail(ctx, reach, "list the models in Ollama", err)
+		return false
+	}
+	if !had {
+		s.fail(ctx, gone, "find the model in Ollama", errors.New("the model is gone"))
+		return false
+	}
+	if err := s.deps.create(ctx, addr, derived, rec.Model, localModelParams()); err != nil {
+		s.fail(ctx, errCreateModel, "create the local model's copy in Ollama", err)
+		return false
+	}
+	return true
 }
 
 // CancelInstall stops a running install, deletes what it added (the
@@ -1011,10 +1089,10 @@ func (s *LocalModelService) CancelInstall(ctx context.Context) (LocalModelView, 
 }
 
 // Remove deletes the local model, and the private Ollama copy with it
-// (the user's own Ollama stays; only Zelverra's model leaves it, and only
-// if Zelverra added it), drops its AI slot, and returns to off. It fires
-// removing, then off. If the user's own Ollama isn't running, the model
-// stays in it.
+// (the user's own Ollama stays; Zelverra's 8192-token copy of the model
+// always leaves it, and the model itself only if Zelverra added it),
+// drops its AI slot, and returns to off. It fires removing, then off. If
+// the user's own Ollama isn't running, the models stay in it.
 func (s *LocalModelService) Remove(ctx context.Context) (LocalModelView, error) {
 	s.op.Lock()
 	defer s.op.Unlock()
@@ -1025,8 +1103,9 @@ func (s *LocalModelService) Remove(ctx context.Context) (LocalModelView, error) 
 }
 
 // cleanUp deletes everything the local model added: the managed slot and
-// the saved setting (withDB), Zelverra's model in the user's own Ollama
-// (only one Zelverra pulled), and the private copy. It runs every step
+// the saved setting (withDB), Zelverra's models in the user's own Ollama
+// (the 8192-token copy, and the model only if Zelverra pulled it), and
+// the private copy. It runs every step
 // and returns the first failure in plain words. s.op must be held and no
 // job running.
 func (s *LocalModelService) cleanUp(ctx context.Context, withDB bool) error {
@@ -1050,13 +1129,27 @@ func (s *LocalModelService) cleanUp(ctx context.Context, withDB bool) error {
 		}
 	}
 
-	// Models Zelverra pulled into the user's own Ollama.
+	// Models Zelverra added to the user's own Ollama, each copy before
+	// the model it was made from.
 	var models []string
-	if rec.Enabled && rec.Source == OllamaSourceExisting && !rec.KeepModel {
-		models = append(models, rec.Model)
+	add := func(m string) {
+		if !slices.Contains(models, m) {
+			models = append(models, m)
+		}
 	}
-	if last != nil && last.pulling && last.source == OllamaSourceExisting && (len(models) == 0 || last.model != models[0]) {
-		models = append(models, last.model)
+	if rec.Enabled && rec.Source == OllamaSourceExisting {
+		add(localModelName(rec.Model))
+		if !rec.KeepModel {
+			add(rec.Model)
+		}
+	}
+	if last != nil && last.source == OllamaSourceExisting {
+		if last.created {
+			add(localModelName(last.model))
+		}
+		if last.pulling {
+			add(last.model)
+		}
 	}
 	if len(models) > 0 {
 		e := s.deps.findExisting(ctx)

@@ -1023,7 +1023,9 @@ export enum OllamaSource {
 
     /**
      * OllamaSourceExisting: the user's own Ollama is installed and
-     * running. Zelverra only adds and removes its own model there.
+     * running. Zelverra only adds and removes its own models there: the
+     * model, if the user didn't have it, and a copy of it set to an
+     * 8192-token context, which the slot calls.
      */
     OllamaSourceExisting = "existing",
 
