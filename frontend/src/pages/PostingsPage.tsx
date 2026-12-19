@@ -49,6 +49,7 @@ import { AddPostingLinkDialog } from "@/pages/postings/AddPostingLinkDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { PageHeader } from "@/components/PageHeader";
+import { EvergreenLabel } from "@/components/GhostEvergreenLabels";
 import { StatusChip } from "@/components/StatusChip";
 import { HiddenByRulesLine } from "@/components/postings/HiddenByRulesLine";
 import { Button } from "@/components/ui/button";
@@ -729,6 +730,7 @@ export function PostingsPage() {
                   <TableCell className={CELL_X}>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <StatusChip status={posting.status} />
+                      {posting.evergreen ? <EvergreenLabel /> : null}
                       {posting.canShortlist ? (
                         <Button
                           variant="ghost"
