@@ -16,6 +16,7 @@ import (
 	"log"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
@@ -196,6 +197,9 @@ type Poller struct {
 	// Hold waits for running polls and new ones wait for its release.
 	gate sync.RWMutex
 	wake chan struct{}
+	// forced is set by CheckNow: the next pass of Run polls the due
+	// sources even while checking is paused.
+	forced atomic.Bool
 }
 
 // New returns a poller.
@@ -217,17 +221,27 @@ func (p *Poller) Run(ctx context.Context) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
-		if paused, err := p.Paused(ctx); err != nil {
-			log.Printf("poller: %v", err)
-		} else if !paused {
-			p.RunDue(ctx)
-		}
+		p.pass(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		case <-p.wake:
 		}
+	}
+}
+
+// pass is one turn of Run: it polls the due sources unless checking is
+// paused. A "Check now" since the last pass polls them even when paused:
+// pausing stops the schedule, not a check the user asks for.
+func (p *Poller) pass(ctx context.Context) {
+	forced := p.forced.Swap(false)
+	paused, err := p.Paused(ctx)
+	if err != nil {
+		log.Printf("poller: %v", err)
+	}
+	if forced || (err == nil && !paused) {
+		p.RunDue(ctx)
 	}
 }
 
@@ -263,7 +277,8 @@ func (p *Poller) RunDue(ctx context.Context) {
 	wg.Wait()
 }
 
-// CheckNow makes every enabled source due and wakes the loop.
+// CheckNow makes every enabled source due and wakes the loop, which checks
+// them even while checking is paused.
 func (p *Poller) CheckNow(ctx context.Context) error {
 	srcs, err := p.q.ListSources(ctx)
 	if err != nil {
@@ -279,6 +294,7 @@ func (p *Poller) CheckNow(ctx context.Context) error {
 			return fmt.Errorf("schedule source %d: %w", s.ID, err)
 		}
 	}
+	p.forced.Store(true)
 	p.Wake()
 	return nil
 }
@@ -293,6 +309,21 @@ func (p *Poller) Paused(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("read paused setting: %w", err)
 	}
 	return v == "true", nil
+}
+
+// SetPaused pauses or resumes the background schedule. The choice is saved,
+// so it holds after a restart. A check already running finishes; resuming
+// wakes the loop, so sources that fell due while paused are checked at once.
+func (p *Poller) SetPaused(ctx context.Context, paused bool) error {
+	if err := p.q.UpsertSetting(ctx, store.UpsertSettingParams{
+		Key: PausedSetting, Value: strconv.FormatBool(paused),
+	}); err != nil {
+		return fmt.Errorf("save paused setting: %w", err)
+	}
+	if !paused {
+		p.Wake()
+	}
+	return nil
 }
 
 // Hold stops polling for "Remove all my data": it cancels every running

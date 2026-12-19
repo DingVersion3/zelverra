@@ -404,3 +404,28 @@ func TestRemoveAllDataNotAvailable(t *testing.T) {
 		t.Error("removing all data with no database said it worked")
 	}
 }
+
+// TestRemoveAllDataResumesChecking: the pause is a setting, so removing
+// all data resumes checking, and the tray and screens are told.
+func TestRemoveAllDataResumesChecking(t *testing.T) {
+	ctx := context.Background()
+	e := newEraseEnv(t)
+	if err := e.sources.SetCheckingPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	var got []CheckingPausedEvent
+	e.sources.emit = func(name string, data any) {
+		if name == EventCheckingPaused {
+			got = append(got, data.(CheckingPausedEvent))
+		}
+	}
+	if err := e.settings.RemoveAllData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := e.sources.GetCheckingPaused(ctx); err != nil || p {
+		t.Errorf("after removing all data paused = %v %v, want false", p, err)
+	}
+	if len(got) != 1 || got[0].Paused {
+		t.Errorf("events = %v, want one saying checking is not paused", got)
+	}
+}

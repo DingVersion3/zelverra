@@ -77,6 +77,13 @@ export enum CheckState {
 };
 
 /**
+ * CheckingPausedEvent is the data of EventCheckingPaused.
+ */
+export interface CheckingPausedEvent {
+    "paused": boolean;
+}
+
+/**
  * CloudConsent is whether personal data may go to cloud models.
  */
 export interface CloudConsent {

@@ -216,15 +216,15 @@ func main() {
 		// arguments, API keys included.
 		LogLevel:   slog.LevelInfo,
 		OnShutdown: stopWork,
-		// Closing the last window quits the app on every platform; there
-		// is no tray icon to keep it running. (Linux and Windows quit on
-		// the last window closing unless told not to.)
+		// Closing the last window quits the app on every platform, tray
+		// icon or not. (Linux and Windows quit on the last window closing
+		// unless told not to.)
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Zelverra",
 		Width:     1280,
 		Height:    800,
@@ -245,6 +245,7 @@ func main() {
 		application.InvokeSync(showWindowButtons)
 	})
 
+	startTray(ctx, app, window, sourceService)
 	background.Start()
 
 	err = app.Run()

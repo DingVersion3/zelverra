@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -338,5 +339,47 @@ func TestChecksEmitEvents(t *testing.T) {
 	want := []string{EventNewPostings, EventSourceChecked, EventSourceHealth, EventSourceChecked}
 	if strings.Join(e.events, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %v, want %v", e.events, want)
+	}
+}
+
+// TestCheckingPaused: pausing is saved and survives a restart, fires an
+// event, and resuming wakes the schedule. Check now still works while
+// paused and does not resume it.
+func TestCheckingPaused(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if p, err := e.sources.GetCheckingPaused(ctx); err != nil || p {
+		t.Fatalf("new install: paused = %v %v, want false", p, err)
+	}
+	var got []CheckingPausedEvent
+	e.sources.emit = func(name string, data any) {
+		if name == EventCheckingPaused {
+			got = append(got, data.(CheckingPausedEvent))
+		}
+	}
+	if err := e.sources.SetCheckingPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	// A restart: new services on the same database.
+	again := NewSourceService(e.conn, e.reg, poller.New(e.conn, e.reg, postings.New(e.conn), e.sec), e.sec, func(string, any) {})
+	if p, err := again.GetCheckingPaused(ctx); err != nil || !p {
+		t.Fatalf("after a restart: paused = %v %v, want true", p, err)
+	}
+	e.addBoard(t)
+	if err := e.sources.CheckAllSources(ctx); err != nil {
+		t.Fatalf("Check now while paused: %v", err)
+	}
+	if p, _ := e.sources.GetCheckingPaused(ctx); !p {
+		t.Error("Check now should leave checking paused")
+	}
+	if err := e.sources.SetCheckingPaused(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := e.sources.GetCheckingPaused(ctx); p {
+		t.Error("should be resumed")
+	}
+	want := []CheckingPausedEvent{{Paused: true}, {Paused: false}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("events = %v, want %v", got, want)
 	}
 }

@@ -67,6 +67,7 @@ export {
 export type {
     Ambiguity,
     AnswerResult,
+    CheckingPausedEvent,
     CloudConsent,
     CompaniesView,
     Company,
