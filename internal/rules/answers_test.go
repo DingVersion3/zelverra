@@ -19,6 +19,14 @@ func TestAnswerKey(t *testing.T) {
 	if _, ok := AnswerKey("salary", strings.Repeat("x", MaxPhrase)); !ok {
 		t.Error("a phrase at the limit was dropped")
 	}
+	// The limit counts characters, as extraction's does: a phrase of
+	// three-byte characters within it still becomes a question.
+	if _, ok := AnswerKey("work_modes", strings.Repeat("远", MaxPhrase)); !ok {
+		t.Error("a non-Latin phrase within the limit was dropped")
+	}
+	if _, ok := AnswerKey("work_modes", strings.Repeat("远", MaxPhrase+1)); ok {
+		t.Error("a non-Latin phrase over the limit became a question")
+	}
 }
 
 func TestEvaluateAnswers(t *testing.T) {

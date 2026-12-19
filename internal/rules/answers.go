@@ -3,6 +3,7 @@ package rules
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Answers saved from the review queue. When AI extraction finds a phrase
@@ -20,8 +21,9 @@ const (
 	AnswerRulesOut Answer = "rules_out" // postings using the phrase are filtered out
 )
 
-// MaxPhrase is the longest phrase, in bytes after trimming, that can become
-// a question. Phrases come from posting text through the AI, so anything
+// MaxPhrase is the longest phrase, in characters after trimming, that can
+// become a question: the same limit extraction stores, so no phrase it
+// keeps is dropped here. Phrases come from posting text through the AI, so anything
 // longer is ignored rather than stored or shown.
 const MaxPhrase = 300
 
@@ -40,7 +42,7 @@ type Ambiguity struct {
 // MaxPhrase).
 func AnswerKey(field, phrase string) (key string, ok bool) {
 	p := strings.TrimSpace(phrase)
-	if p == "" || len(p) > MaxPhrase || field == "" {
+	if p == "" || utf8.RuneCountInString(p) > MaxPhrase || field == "" {
 		return "", false
 	}
 	return field + ":" + NormValue(p), true
