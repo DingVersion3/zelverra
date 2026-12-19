@@ -237,6 +237,7 @@ export function PostingDetailPage() {
             <h2 className="text-base font-semibold text-foreground">Facts</h2>
             <FactsPanel
               facts={detail.facts}
+              skills={detail.skills}
               reading={reading}
               onReadAgain={() => void handleReadAgain()}
             />

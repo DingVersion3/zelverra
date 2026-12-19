@@ -5,6 +5,8 @@ import (
 	"embed"
 	"log"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -67,6 +69,12 @@ func main() {
 	}
 
 	registry := sources.NewRegistry(sources.NewClient())
+	// A "Remove all my data" that emptied the database but could not
+	// delete every saved key (or was cut short) finishes now, before
+	// anything reads the keys.
+	if err := services.FinishRemoveAllData(ctx, conn, secretStore, registry); err != nil {
+		log.Print(err)
+	}
 	postingStore := postings.New(conn)
 	checker := poller.New(conn, registry, postingStore, secretStore)
 
@@ -113,18 +121,56 @@ func main() {
 	}
 	aiRouter.SetCloudConsent(personal.ConsentFor)
 	factBank, importer, consent, copyPanel := services.NewPersonalServicesWith(personal)
+	review := services.NewReviewService(conn, postingStore)
+
+	// Check sources in the background until the app quits. First re-run the
+	// rules over every stored posting: an update may have changed the rules
+	// code or the big-company list, and postings stored by an older version
+	// would otherwise keep their old verdicts until a rule changes.
+	// "Remove all my data" stops these loops and starts them again.
+	var refiltered atomic.Bool
+	background := services.NewBackground(ctx, func(ctx context.Context) {
+		if !refiltered.Swap(true) {
+			if _, err := postingStore.Refilter(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("re-run rules at start: %v", err)
+			}
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() { extractor.Run(ctx) })
+		checker.Run(ctx)
+		wg.Wait()
+	})
+
+	sourceService := services.NewSourceService(conn, registry, checker, secretStore, emit)
+
+	// "Remove all my data" holds these in this order (and releases them in
+	// reverse): the loops first, since extraction can start a check-set
+	// run and a resume reading can too, so both must end before the router
+	// is held. Source edits only wake the poller, so they can be held
+	// anywhere; the router's own hook waits for slot edits.
+	settings := services.NewSettingsService(conn, secretStore, registry,
+		background.EraseHook(),
+		services.PollerEraseHook(checker),
+		services.SourceEraseHook(sourceService),
+		services.PersonalEraseHook(personal),
+		services.RouterEraseHook(routerService, aiRouter),
+		services.ExtractionEraseHook(extractor),
+	)
 
 	app = application.New(application.Options{
 		Name:        "Zelverra",
 		Description: "Finds jobs that match your rules and gets you ready to apply",
 		Services: []application.Service{
-			application.NewService(services.NewSettingsService(queries)),
-			application.NewService(services.NewSourceService(conn, registry, checker, secretStore, emit)),
+			application.NewService(settings),
+			application.NewService(sourceService),
 			application.NewService(services.NewPostingService(conn, postingStore, registry, extractor)),
 			application.NewService(routerService),
 			application.NewService(services.NewRulesService(conn, postingStore)),
 			application.NewService(services.NewCompanyService(conn, postingStore)),
 			application.NewService(services.NewSystemService()),
+			application.NewService(review),
+			application.NewService(services.NewTrackerService(conn, postingStore)),
+			application.NewService(services.NewHomeService(conn, review.CountQuestions, aiRouter.Now)),
 			application.NewService(factBank),
 			application.NewService(importer),
 			application.NewService(consent),
@@ -153,19 +199,8 @@ func main() {
 		DefaultContextMenuDisabled: true,
 	})
 
-	// Check sources in the background until the app quits. First re-run the
-	// rules over every stored posting: an update may have changed the rules
-	// code or the big-company list, and postings stored by an older version
-	// would otherwise keep their old verdicts until a rule changes.
-	pollCtx, stopPolling := context.WithCancel(ctx)
-	defer stopPolling()
-	go func() {
-		if _, err := postingStore.Refilter(pollCtx); err != nil {
-			log.Printf("re-run rules at start: %v", err)
-		}
-		go extractor.Run(pollCtx)
-		checker.Run(pollCtx)
-	}()
+	background.Start()
+	defer background.Stop()
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

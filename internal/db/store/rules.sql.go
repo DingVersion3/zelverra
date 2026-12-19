@@ -97,7 +97,7 @@ func (q *Queries) CreateCompany(ctx context.Context, arg CreateCompanyParams) (C
 
 const createRule = `-- name: CreateRule :one
 INSERT INTO rules (kind, value, norm_value) VALUES (?, ?, ?)
-RETURNING id, kind, value, norm_value, created_at, updated_at
+RETURNING id, kind, value, norm_value, created_at, updated_at, field, answer
 `
 
 type CreateRuleParams struct {
@@ -116,6 +116,8 @@ func (q *Queries) CreateRule(ctx context.Context, arg CreateRuleParams) (Rule, e
 		&i.NormValue,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Field,
+		&i.Answer,
 	)
 	return i, err
 }
@@ -215,7 +217,7 @@ func (q *Queries) GetPostingToFilter(ctx context.Context, arg GetPostingToFilter
 }
 
 const getRule = `-- name: GetRule :one
-SELECT id, kind, value, norm_value, created_at, updated_at FROM rules WHERE id = ?
+SELECT id, kind, value, norm_value, created_at, updated_at, field, answer FROM rules WHERE id = ?
 `
 
 func (q *Queries) GetRule(ctx context.Context, id int64) (Rule, error) {
@@ -228,6 +230,8 @@ func (q *Queries) GetRule(ctx context.Context, id int64) (Rule, error) {
 		&i.NormValue,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Field,
+		&i.Answer,
 	)
 	return i, err
 }
@@ -340,7 +344,7 @@ func (q *Queries) ListPostingsToFilter(ctx context.Context, arg ListPostingsToFi
 }
 
 const listRules = `-- name: ListRules :many
-SELECT id, kind, value, norm_value, created_at, updated_at FROM rules ORDER BY kind, id
+SELECT id, kind, value, norm_value, created_at, updated_at, field, answer FROM rules ORDER BY kind, id
 `
 
 func (q *Queries) ListRules(ctx context.Context) ([]Rule, error) {
@@ -359,6 +363,8 @@ func (q *Queries) ListRules(ctx context.Context) ([]Rule, error) {
 			&i.NormValue,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Field,
+			&i.Answer,
 		); err != nil {
 			return nil, err
 		}
@@ -470,7 +476,7 @@ func (q *Queries) SetPostingFilter(ctx context.Context, arg SetPostingFilterPara
 const updateRule = `-- name: UpdateRule :one
 UPDATE rules SET value = ?, norm_value = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE id = ?
-RETURNING id, kind, value, norm_value, created_at, updated_at
+RETURNING id, kind, value, norm_value, created_at, updated_at, field, answer
 `
 
 type UpdateRuleParams struct {
@@ -489,6 +495,8 @@ func (q *Queries) UpdateRule(ctx context.Context, arg UpdateRuleParams) (Rule, e
 		&i.NormValue,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Field,
+		&i.Answer,
 	)
 	return i, err
 }

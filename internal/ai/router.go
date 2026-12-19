@@ -105,6 +105,9 @@ type Router struct {
 	// gen counts edits per slot. A failure is recorded only if the slot was
 	// not edited while the request ran: it belonged to the old settings.
 	gen map[int64]uint64
+	// epoch counts Forget calls: a request that started before one records
+	// nothing, whatever slot now has its slot's id.
+	epoch uint64
 	// refused holds, per slot, hashes of the different requests it has
 	// refused (RejectedError) since it last answered.
 	refused map[int64]map[[32]byte]bool
@@ -199,6 +202,7 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 	for id, g := range r.gen {
 		gens[id] = g
 	}
+	epoch := r.epoch
 	r.mu.Unlock()
 
 	slots, err := r.q.ListSlots(ctx)
@@ -245,7 +249,7 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 		cfg.APIKey = key
 		out, err := r.complete(ctx, cfg, req, validate)
 		if err == nil {
-			r.succeeded(ctx, s)
+			r.succeeded(ctx, s, epoch)
 			return Reply{JSON: out, SlotID: s.ID, Model: s.Model}, nil
 		}
 		if cerr := ctx.Err(); cerr != nil {
@@ -270,7 +274,7 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			// waiting for a model that will never take it.
 			badOutput = &OutputError{Err: errors.New(plainFor(req, err, key))}
 		}
-		reasons = append(reasons, name+": "+r.failed(ctx, s, gens[s.ID], err, key, req.Personal))
+		reasons = append(reasons, name+": "+r.failed(ctx, s, epoch, gens[s.ID], err, key, req.Personal))
 	}
 	if badOutput != nil {
 		return Reply{}, fmt.Errorf("every AI model that answered gave an unusable reply (%s): %w", strings.Join(reasons, "; "), badOutput)
@@ -346,14 +350,21 @@ func (r *Router) noteRefusal(id int64, req Request) bool {
 }
 
 // succeeded clears a slot's last error and any old cooldown.
-func (r *Router) succeeded(ctx context.Context, s store.ProviderSlot) {
+func (r *Router) succeeded(ctx context.Context, s store.ProviderSlot, epoch uint64) {
 	r.mu.Lock()
-	delete(r.refused, s.ID)
-	r.mu.Unlock()
-	if s.LastError == "" && !s.CooldownUntil.Valid {
+	if r.epoch != epoch {
+		// The slot was forgotten while the request ran.
+		r.mu.Unlock()
 		return
 	}
-	if err := r.q.ClearSlotError(context.WithoutCancel(ctx), s.ID); err != nil {
+	delete(r.refused, s.ID)
+	if s.LastError == "" && !s.CooldownUntil.Valid {
+		r.mu.Unlock()
+		return
+	}
+	err := r.q.ClearSlotError(context.WithoutCancel(ctx), s.ID)
+	r.mu.Unlock()
+	if err != nil {
 		log.Printf("ai router: clear the last error of slot %d: %v", s.ID, err)
 		return
 	}
@@ -361,7 +372,7 @@ func (r *Router) succeeded(ctx context.Context, s store.ProviderSlot) {
 }
 
 // failed records a slot's failure and returns it in plain words.
-func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, err error, key string, personal bool) string {
+func (r *Router) failed(ctx context.Context, s store.ProviderSlot, epoch, gen uint64, err error, key string, personal bool) string {
 	msg := plainFor(Request{Personal: personal}, err, key)
 	ctx = context.WithoutCancel(ctx)
 
@@ -373,8 +384,9 @@ func (r *Router) failed(ctx context.Context, s store.ProviderSlot, gen uint64, e
 		rej   *RejectedError
 	)
 	r.mu.Lock()
-	if r.gen[s.ID] != gen {
-		// Edited while the request ran: the failure was the old settings'.
+	if r.gen[s.ID] != gen || r.epoch != epoch {
+		// Edited (or every slot forgotten) while the request ran: the
+		// failure was the old settings'.
 		r.mu.Unlock()
 		return msg
 	}
@@ -516,6 +528,17 @@ func (r *Router) ResetSlot(ctx context.Context, id int64) error {
 	r.gen[id]++
 	delete(r.refused, id)
 	return nil
+}
+
+// Forget drops what the router keeps in memory about every slot, for
+// "Remove all my data": slot ids start again from 1, so failures of
+// requests still running are not recorded, and refusal counts start over.
+func (r *Router) Forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.epoch++
+	clear(r.gen)
+	clear(r.refused)
 }
 
 // SetCheck stores a slot's check-set state. checkedAt is zero unless a run

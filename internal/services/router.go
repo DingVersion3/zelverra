@@ -160,6 +160,11 @@ type RouterService struct {
 	base context.Context
 	stop context.CancelFunc
 	wg   sync.WaitGroup
+	// writes is held for reading by calls that save a slot and its key
+	// in separate steps (adding, editing and removing a slot), and for
+	// writing by "Remove all my data" (RouterEraseHook), so the two never
+	// interleave. Take it before mu.
+	writes sync.RWMutex
 	// mu serialises starting and finishing check runs with their writes.
 	mu sync.Mutex
 	// runsMu guards runs, so building a slot's view never waits on mu.
@@ -249,6 +254,8 @@ func (s *RouterService) GetRouter(ctx context.Context) (RouterView, error) {
 // AddSlot adds a slot at the bottom of the list, saves its key in the
 // credential store and starts a check-set run.
 func (s *RouterService) AddSlot(ctx context.Context, in SlotInput) (Slot, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	sl, err := checkSlotInput(in, true)
 	if err != nil {
 		return Slot{}, err
@@ -259,7 +266,9 @@ func (s *RouterService) AddSlot(ctx context.Context, in SlotInput) (Slot, error)
 	if err != nil {
 		return Slot{}, fmt.Errorf("save slot: %w", err)
 	}
-	// Slot ids can be reused after a removal: start from a clean slate.
+	// Slot ids can be reused after a removal or "Remove all my data":
+	// start from a clean slate. saveKey always replaces a key left under
+	// the id, since a new slot must have one.
 	if err := s.router.ResetSlot(ctx, row.ID); err != nil {
 		return Slot{}, err
 	}
@@ -278,6 +287,8 @@ func (s *RouterService) AddSlot(ctx context.Context, in SlotInput) (Slot, error)
 // is removed rather than sent to the new one. The slot gets a fresh start
 // (no cooldown, no refused key) and a new check-set run.
 func (s *RouterService) UpdateSlot(ctx context.Context, id int64, in SlotInput) (Slot, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	old, err := s.row(ctx, id)
 	if err != nil {
 		return Slot{}, err
@@ -337,6 +348,8 @@ func (s *RouterService) deleteKey(ctx context.Context, id int64) error {
 
 // RemoveSlot removes a slot and its saved key.
 func (s *RouterService) RemoveSlot(ctx context.Context, id int64) error {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	if _, err := s.row(ctx, id); err != nil {
 		return err
 	}

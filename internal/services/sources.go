@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"sync"
 
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
@@ -147,6 +148,10 @@ type SourceService struct {
 	registry *sources.Registry
 	poller   *poller.Poller
 	secrets  secrets.Store
+	// writes is held for reading by every call that saves a source and
+	// its secrets in separate steps, and for writing by "Remove all my
+	// data" (SourceEraseHook), so the two never interleave.
+	writes sync.RWMutex
 }
 
 // NewSourceService returns the service. It also routes the poller's reports
@@ -198,6 +203,8 @@ func (s *SourceService) ListSources(ctx context.Context) ([]Source, error) {
 
 // AddSource adds a source of the given kind and checks it right away.
 func (s *SourceService) AddSource(ctx context.Context, kind SourceKind, config map[string]string) (Source, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	a, ok := s.registry.Get(sources.Kind(kind))
 	if !ok {
 		return Source{}, fmt.Errorf("unknown source type %q", kind)
@@ -235,24 +242,55 @@ func (s *SourceService) AddSource(ctx context.Context, kind SourceKind, config m
 	if err != nil {
 		return Source{}, fmt.Errorf("encode source settings: %w", err)
 	}
+	// The source starts off, so the poller leaves it alone until its
+	// secrets are in place.
 	row, err := s.q.CreateSource(ctx, store.CreateSourceParams{
-		Kind: string(kind), Name: name, Enabled: 1, Config: string(raw), CreatedAt: dbtime.Format(nowFunc()),
+		Kind: string(kind), Name: name, Enabled: 0, Config: string(raw), CreatedAt: dbtime.Format(nowFunc()),
 	})
 	if err != nil {
 		return Source{}, fmt.Errorf("save source: %w", err)
 	}
-	for f, v := range private {
-		if err := s.secrets.Set(ctx, poller.PrivatePartName(row.ID, f), v); err != nil {
-			// Without its private part the source would fetch the wrong
-			// address: take it back out.
-			if derr := s.q.DeleteSource(ctx, row.ID); derr != nil {
-				return Source{}, fmt.Errorf("save the private part of the address: %w (and remove the half-added source: %v)", err, derr)
-			}
-			return Source{}, fmt.Errorf("save the private part of the address: %w", err)
+	if err := s.saveNewSecrets(ctx, row.ID, private); err != nil {
+		// Without its secrets the source would fetch with the wrong ones:
+		// take it back out.
+		if derr := s.q.DeleteSource(ctx, row.ID); derr != nil {
+			return Source{}, fmt.Errorf("%w (and remove the half-added source: %v)", err, derr)
 		}
+		return Source{}, err
 	}
+	if err := s.q.SetSourceEnabled(ctx, store.SetSourceEnabledParams{Enabled: 1, ID: row.ID}); err != nil {
+		return Source{}, fmt.Errorf("switch on source %d: %w", row.ID, err)
+	}
+	row.Enabled = 1
 	s.poller.Wake()
 	return s.view(ctx, row)
+}
+
+// saveNewSecrets clears every credential and private part name a source
+// with a new id may have, of any source type (ids are reused, and a secret
+// left by an older source must never reach a new one), then saves the
+// new source's private parts.
+func (s *SourceService) saveNewSecrets(ctx context.Context, id int64, private map[string]string) error {
+	for _, name := range sourceSecretNames(s.registry, id) {
+		if err := s.secrets.Delete(ctx, name); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			return fmt.Errorf("clear old keys for the new source: %w", err)
+		}
+	}
+	for f, v := range private {
+		if err := s.secrets.Set(ctx, poller.PrivatePartName(id, f), v); err != nil {
+			return fmt.Errorf("save the private part of the address: %w", err)
+		}
+	}
+	return nil
+}
+
+// SourceEraseHook keeps source edits that save secrets waiting while "Remove
+// all my data" runs, and waits for running ones before it starts.
+func SourceEraseHook(s *SourceService) EraseHook {
+	return EraseHook{Name: "sources", Hold: func(context.Context) func() {
+		s.writes.Lock()
+		return s.writes.Unlock
+	}}
 }
 
 // splitPrivate returns cfg with the private part of each private URL field
@@ -289,6 +327,8 @@ func (s *SourceService) sameConfig(ctx context.Context, r store.Source, info sou
 
 // UpdateSource changes a source's settings and checks it again soon.
 func (s *SourceService) UpdateSource(ctx context.Context, id int64, config map[string]string) (Source, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	row, a, err := s.get(ctx, id)
 	if err != nil {
 		return Source{}, err
@@ -312,6 +352,9 @@ func (s *SourceService) UpdateSource(ctx context.Context, id int64, config map[s
 		case public[f] == old[f]:
 			if m := old[poller.PrivateMarkKey(f)]; m != "" {
 				public[poller.PrivateMarkKey(f)] = m
+			} else if err := s.secrets.Delete(ctx, poller.PrivatePartName(id, f)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+				// Unmarked, a saved part is not this address's.
+				return Source{}, fmt.Errorf("remove a stray private part of the address: %w", err)
 			}
 		default:
 			// A new address without a private part: the old token
@@ -357,6 +400,8 @@ func (s *SourceService) SetSourceEnabled(ctx context.Context, id int64, enabled 
 // RemoveSource deletes a source and its saved credentials. Postings it found
 // are kept.
 func (s *SourceService) RemoveSource(ctx context.Context, id int64) error {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	_, a, err := s.get(ctx, id)
 	if err != nil {
 		return err
@@ -380,6 +425,8 @@ func (s *SourceService) RemoveSource(ctx context.Context, id int64) error {
 // SetSourceCredentials saves a source's keys in the OS credential store.
 // Blank values leave a saved key unchanged.
 func (s *SourceService) SetSourceCredentials(ctx context.Context, id int64, values map[string]string) (Source, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	row, a, err := s.get(ctx, id)
 	if err != nil {
 		return Source{}, err
@@ -407,6 +454,8 @@ func (s *SourceService) SetSourceCredentials(ctx context.Context, id int64, valu
 
 // ClearSourceCredentials removes a source's saved keys.
 func (s *SourceService) ClearSourceCredentials(ctx context.Context, id int64) (Source, error) {
+	s.writes.RLock()
+	defer s.writes.RUnlock()
 	_, a, err := s.get(ctx, id)
 	if err != nil {
 		return Source{}, err
@@ -497,7 +546,12 @@ func (s *SourceService) view(ctx context.Context, r store.Source) (Source, error
 	}
 	if a, ok := s.registry.Get(sources.Kind(r.Kind)); ok {
 		for _, f := range a.Info().PrivateURLFields {
+			marked := out.Config[poller.PrivateMarkKey(f)] != ""
 			delete(out.Config, poller.PrivateMarkKey(f))
+			if !marked {
+				// A saved part without the mark is not this source's.
+				continue
+			}
 			if _, err := s.secrets.Get(ctx, poller.PrivatePartName(r.ID, f)); err == nil {
 				out.PrivateParts = append(out.PrivateParts, f)
 			} else if !errors.Is(err, secrets.ErrNotFound) {

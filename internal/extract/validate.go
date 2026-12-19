@@ -20,7 +20,7 @@ const (
 	maxStack       = 60
 	maxLocation    = 200
 	maxLocations   = 50
-	maxPhrase      = 300
+	maxPhrase      = 300 // characters; rules.MaxPhrase must match
 	maxQuestion    = 300
 	maxAmbiguities = 20
 	maxYears       = 50

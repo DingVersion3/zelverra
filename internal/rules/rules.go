@@ -77,6 +77,10 @@ const (
 	CodeWhere          Code = "where"           // no work mode and location the user accepts
 	CodeKeywordExclude Code = "keyword_exclude" // the text has an excluded word (RuleID, Detail = the word)
 	CodeKeywordInclude Code = "keyword_include" // the text has none of the wanted words
+	// CodeAnswer: the user answered that a phrase the posting uses rules
+	// it out (RuleID = the answer rule, Detail = "<field>:<phrase as the
+	// posting quotes it>").
+	CodeAnswer Code = "answer"
 )
 
 // Rule is one stored rule.
@@ -84,6 +88,10 @@ type Rule struct {
 	ID    int64
 	Kind  Kind
 	Value string
+	// Field and Answer are set on answer rules only: the fact the phrase
+	// in Value is about, and the user's answer.
+	Field  string
+	Answer Answer
 }
 
 // Settings are the rules that are choices rather than lists of words.
@@ -118,6 +126,16 @@ type Posting struct {
 	// from the posting; nil until it has read it, or when the posting names
 	// none. Unknown years always pass.
 	YearsRequired *float64
+	// What AI extraction read, used only where the source and title say
+	// nothing: FactLevel when the title names no level, FactLocations and
+	// FactWorkModes when the source gave no locations and no work modes.
+	FactLevel     Level
+	FactLocations []string
+	FactWorkModes []sources.WorkMode
+	// Ambiguities are the phrases extraction found unclear. One with a
+	// rules_out answer filters the posting out; one with no answer (and
+	// not skipped) makes a passing posting wait for the user's call.
+	Ambiguities []Ambiguity
 }
 
 // Verdict is what the rules decided about one posting.
@@ -126,6 +144,9 @@ type Verdict struct {
 	Code   Code   // CodeNone when the posting passed
 	RuleID int64  // the rule that filtered it out, if one did
 	Detail string // the word or level that decided it
+	// NeedsCall is true when the posting passed but uses a phrase the
+	// user has not answered yet.
+	NeedsCall bool
 }
 
 // Pass reports whether the posting passed every rule.
@@ -178,14 +199,22 @@ func Evaluate(p Posting, s Set) Verdict {
 		}
 	}
 	if len(s.Settings.Levels) > 0 {
-		if lvl, known := LevelOf(p.Title); known && !hasLevel(s.Settings.Levels, lvl) {
+		lvl, known := LevelOf(p.Title)
+		if !known && hasLevel(Levels, p.FactLevel) {
+			lvl, known = p.FactLevel, true
+		}
+		if known && !hasLevel(s.Settings.Levels, lvl) {
 			return fail(CodeSeniority, 0, string(lvl))
 		}
 	}
 	if max, years := s.Settings.MaxYearsRequired, p.YearsRequired; max != nil && years != nil && *years > float64(*max) {
 		return fail(CodeYears, 0, strconv.FormatFloat(*years, 'f', -1, 64))
 	}
-	if !Fits(p, s.Settings.WorkModes, values(byKind[KindLocation]), values(byKind[KindRemoteLocation])) {
+	where := p
+	if len(nonBlank(p.Locations)) == 0 && len(p.WorkModes) == 0 {
+		where.Locations, where.WorkModes = p.FactLocations, p.FactWorkModes
+	}
+	if !Fits(where, s.Settings.WorkModes, values(byKind[KindLocation]), values(byKind[KindRemoteLocation])) {
 		return fail(CodeWhere, 0, "")
 	}
 	// Keywords are checked in the title and the text separately, so the
@@ -197,6 +226,13 @@ func Evaluate(p Posting, s Set) Verdict {
 		if _, _, ok := firstMatch2(p.Title, p.Description, inc); !ok {
 			return fail(CodeKeywordInclude, 0, "")
 		}
+	}
+	if len(p.Ambiguities) > 0 {
+		answers := answerIndex(byKind[KindAnswer])
+		if r, a, ok := firstRuledOut(p.Ambiguities, answers); ok {
+			return fail(CodeAnswer, r.ID, a.Field+":"+strings.TrimSpace(a.Phrase))
+		}
+		v.NeedsCall = len(openAmbiguities(p.Ambiguities, answers)) > 0
 	}
 	return v
 }
@@ -260,7 +296,7 @@ func Load(ctx context.Context, q *store.Queries) (Set, error) {
 		return s, fmt.Errorf("read rules: %w", err)
 	}
 	for _, r := range rows {
-		s.Rules = append(s.Rules, Rule{ID: r.ID, Kind: Kind(r.Kind), Value: r.Value})
+		s.Rules = append(s.Rules, Rule{ID: r.ID, Kind: Kind(r.Kind), Value: r.Value, Field: r.Field, Answer: Answer(r.Answer)})
 	}
 	if s.Settings, err = LoadSettings(ctx, q); err != nil {
 		return s, err

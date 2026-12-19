@@ -48,8 +48,58 @@ env:
   OLLAMA_SHA256: 6145ff43ff5238ad5ff4ddec271f45ab87e6f068dd6be8c288b95417e78c4bc2
 
 jobs:
+  # The evals only say something when a change can affect how postings are
+  # read, so pushes and pull requests into a phase branch run them only
+  # when they touch the reading code, the eval runner or this workflow.
+  # Nightly and manual runs always run them, and so does every pull request
+  # into main, so each phase gets one full check before it is merged.
+  changes:
+    name: Reading changes
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether the change touches reading
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          paths=(internal/extract internal/ai internal/evals tools/evals .github/workflows/evals.yml go.mod)
+          run=false
+          case "$EVENT" in
+            schedule | workflow_dispatch) run=true ;;
+            pull_request)
+              if [ "$BASE_REF" = main ]; then
+                run=true
+              elif [ -n "$(git diff --name-only "$BASE_SHA" HEAD -- "${paths[@]}")" ]; then
+                run=true
+              fi ;;
+            push)
+              if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] ||
+                ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                run=true
+              elif [ -n "$(git diff --name-only "$BEFORE" HEAD -- "${paths[@]}")" ]; then
+                run=true
+              fi ;;
+            *) run=true ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then
+            echo "::notice title=Evals skipped::Nothing that reads postings changed (${paths[*]})."
+          fi
+
   evals:
     name: Extraction evals
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     # The CI subset takes about 16 minutes on a CPU runner (measured with
     # qwen3:1.7b, thinking off). The nightly full set is 110 postings on

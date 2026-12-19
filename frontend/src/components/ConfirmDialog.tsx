@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +25,8 @@ interface ConfirmDialogProps {
   triggerVariant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
   /** The trigger button's size. */
   triggerSize?: "default" | "sm" | "lg" | "icon";
+  /** Disables the trigger while another action on the same item is saving. */
+  triggerDisabled?: boolean;
   /** The dialog heading, usually an action like "Remove source". */
   title: string;
   /** Names what will be removed, in plain words. */
@@ -49,6 +51,7 @@ export function ConfirmDialog({
   triggerAriaLabel,
   triggerVariant = "ghost",
   triggerSize = "sm",
+  triggerDisabled = false,
   title,
   description,
   confirmLabel = "Remove",
@@ -58,8 +61,10 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
 
   const handleOpenChange = (next: boolean) => {
+    if (!next && busy) return;
     setOpen(next);
     if (!next) setError(null);
   };
@@ -81,8 +86,9 @@ export function ConfirmDialog({
           variant={triggerVariant}
           size={triggerSize}
           aria-label={triggerAriaLabel}
+          disabled={triggerDisabled}
           className={
-            destructive
+            destructive && triggerVariant !== "destructive"
               ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
               : undefined
           }
@@ -90,7 +96,12 @@ export function ConfirmDialog({
           {triggerLabel}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
@@ -104,7 +115,9 @@ export function ConfirmDialog({
           </p>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel ref={cancelRef} disabled={busy}>
+            Cancel
+          </AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? "destructive" : "default"}
             disabled={busy}

@@ -114,9 +114,21 @@ func Origin(base string) string {
 	return scheme + "://" + host
 }
 
-// Fingerprint names where a slot sends requests: its adapter, origin and
-// model. Consent to send personal data is given per fingerprint, so a
-// slot edited to a new server or model needs a new opt-in.
+// Fingerprint names where a slot sends requests: its adapter, origin,
+// path and model. Consent to send personal data is given per fingerprint,
+// so a slot edited to a new server, path or model needs a new opt-in. The
+// path counts because some gateways serve several providers from one host
+// and pick the provider by path.
 func Fingerprint(c SlotConfig) string {
-	return string(c.Adapter) + "|" + Origin(c.BaseURL) + "|" + c.Model
+	return string(c.Adapter) + "|" + Origin(c.BaseURL) + basePath(c.BaseURL) + "|" + c.Model
+}
+
+// basePath is a base URL's path without a trailing slash, as sent: paths
+// are case-sensitive, so case is kept.
+func basePath(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(u.EscapedPath(), "/")
 }

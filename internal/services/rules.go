@@ -128,15 +128,20 @@ type FilterSummary struct {
 	BySeniority    int `json:"bySeniority"`    // seniority levels and years of experience
 	ByWhere        int `json:"byWhere"`        // work modes and locations
 	ByKeyword      int `json:"byKeyword"`      // keywords, either kind
+	ByAnswer       int `json:"byAnswer"`       // review queue answers that rule a posting out
 	NoTitleMatch   int `json:"noTitleMatch"`   // has none of the title include words
 	NoKeywordMatch int `json:"noKeywordMatch"` // has none of the keyword include words
 }
 
 // RulesView is everything on the Rules screen.
 type RulesView struct {
+	// Rules are the word and place lists; answer rules are in SavedAnswers.
 	Rules    []Rule        `json:"rules"`
 	Settings RuleSettings  `json:"settings"`
 	Summary  FilterSummary `json:"summary"`
+	// SavedAnswers are the rules saved from review queue answers, newest
+	// first. DeleteRule removes one by its ID.
+	SavedAnswers []SavedAnswer `json:"savedAnswers"`
 }
 
 // RulesService reads and changes the user's rules. Every change re-runs the
@@ -275,9 +280,19 @@ func (s *RulesService) view(ctx context.Context, c postings.FilterCounts) (Rules
 	if err != nil {
 		return RulesView{}, err
 	}
-	v := RulesView{Rules: []Rule{}, Summary: summarize(c), Settings: RuleSettings{Levels: []SeniorityLevel{}, WorkModes: []WorkMode{}, MaxYearsRequired: settings.MaxYearsRequired}}
+	v := RulesView{Rules: []Rule{}, SavedAnswers: []SavedAnswer{}, Summary: summarize(c), Settings: RuleSettings{Levels: []SeniorityLevel{}, WorkModes: []WorkMode{}, MaxYearsRequired: settings.MaxYearsRequired}}
 	for _, r := range rows {
+		if r.Kind == string(rules.KindAnswer) {
+			continue
+		}
 		v.Rules = append(v.Rules, Rule{ID: r.ID, Kind: RuleKind(r.Kind), Value: r.Value, FilteredOut: c.ByRule[r.ID], CreatedAt: rfc3339(r.CreatedAt)})
+	}
+	answers, err := s.q.ListAnswerRules(ctx)
+	if err != nil {
+		return RulesView{}, fmt.Errorf("read saved answers: %w", err)
+	}
+	for _, r := range answers {
+		v.SavedAnswers = append(v.SavedAnswers, savedAnswer(r, c))
 	}
 	for _, l := range settings.Levels {
 		v.Settings.Levels = append(v.Settings.Levels, SeniorityLevel(l))
@@ -297,6 +312,7 @@ func summarize(c postings.FilterCounts) FilterSummary {
 		BySeniority:    b[rules.CodeSeniority] + b[rules.CodeYears],
 		ByWhere:        b[rules.CodeWhere],
 		ByKeyword:      b[rules.CodeKeywordExclude] + b[rules.CodeKeywordInclude],
+		ByAnswer:       b[rules.CodeAnswer],
 		NoTitleMatch:   b[rules.CodeTitleInclude],
 		NoKeywordMatch: b[rules.CodeKeywordInclude],
 	}
@@ -383,6 +399,10 @@ func filterReason(code, detail, company string) string {
 		return fmt.Sprintf("It mentions %q", detail)
 	case rules.CodeKeywordInclude:
 		return "It mentions none of your keywords"
+	case rules.CodeAnswer:
+		// Detail is "<field>:<phrase>".
+		field, phrase, _ := strings.Cut(detail, ":")
+		return "You said " + answerSummary(FactField(field), phrase, AnswerRulesOut)
 	}
 	return ""
 }

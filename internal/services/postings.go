@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/postings"
+	"github.com/DingVersion3/zelverra/internal/rules"
 	"github.com/DingVersion3/zelverra/internal/sources"
 )
 
@@ -131,8 +133,31 @@ type Ambiguity struct {
 	// Phrase is the exact words from the posting, such as "backend-leaning
 	// generalist".
 	Phrase string `json:"phrase"`
-	// Question asks the user what it means for them, in plain words.
+	// Question is written by the app from Field (see FieldQuestion), never
+	// the model's own wording, so a posting cannot put words in it.
 	Question string `json:"question"`
+	// Answer is the user's answer from the review queue: fine or
+	// rules_out (a saved answer), skip (skipped for this text), or "" when
+	// there is none.
+	Answer ReviewAnswer `json:"answer"`
+	// Waiting is true when the question is in the review queue for this
+	// posting now. An unanswered phrase that is not waiting is not asked:
+	// the posting is hidden (by another answer or rule), closed or a
+	// duplicate, or the phrase is too long to ask.
+	Waiting bool `json:"waiting"`
+}
+
+// SkillCompare compares a posting's stack with the skills the user is
+// applying with (Rules screen). Matching ignores case, spacing and
+// punctuation, so "Node.js" matches "nodejs".
+type SkillCompare struct {
+	// Matched are stack items the user has; Missing are the rest. Both in
+	// the posting's order, empty (never null) until extraction is done.
+	Matched []string `json:"matched"`
+	Missing []string `json:"missing"`
+	// NoSkills is true when the user has saved no skills, so there is
+	// nothing to compare with: link to Rules.
+	NoSkills bool `json:"noSkills"`
 }
 
 // PostingQuery selects and orders the postings list. Empty filters mean no
@@ -235,9 +260,11 @@ type PostingDetail struct {
 	Summary  PostingSummary `json:"summary"`
 	ApplyURL string         `json:"applyUrl"`
 	// Description is the posting's current plain text.
-	Description string           `json:"description"`
-	Facts       PostingFacts     `json:"facts"`
-	Versions    []PostingVersion `json:"versions"`
+	Description string       `json:"description"`
+	Facts       PostingFacts `json:"facts"`
+	// Skills compares Facts.Stack with the user's skills.
+	Skills   SkillCompare     `json:"skills"`
+	Versions []PostingVersion `json:"versions"`
 }
 
 // PostingLinkInput is a link the user pasted. Title and Company are needed
@@ -251,6 +278,7 @@ type PostingLinkInput struct {
 
 // PostingService serves the postings list and posting detail.
 type PostingService struct {
+	db       *sql.DB
 	q        *store.Queries
 	store    *postings.Store
 	registry *sources.Registry
@@ -260,7 +288,7 @@ type PostingService struct {
 // NewPostingService returns the service. worker is the extraction worker
 // that reads postings' facts; it may be nil, in tests.
 func NewPostingService(db *sql.DB, ps *postings.Store, registry *sources.Registry, worker *extract.Worker) *PostingService {
-	return &PostingService{q: store.New(db), store: ps, registry: registry, worker: worker}
+	return &PostingService{db: db, q: store.New(db), store: ps, registry: registry, worker: worker}
 }
 
 // ListPostings returns one page of postings.
@@ -309,6 +337,54 @@ func (s *PostingService) ListPostings(ctx context.Context, query PostingQuery) (
 	return page, nil
 }
 
+// markAnswers sets each ambiguity's Answer from the user's saved answers
+// and the questions skipped for the posting's current text.
+func (s *PostingService) markAnswers(ctx context.Context, id int64, as []Ambiguity) error {
+	if len(as) == 0 {
+		return nil
+	}
+	set, err := rules.Load(ctx, s.q)
+	if err != nil {
+		return err
+	}
+	answers := map[string]rules.Answer{}
+	for _, r := range set.Rules {
+		if r.Kind != rules.KindAnswer {
+			continue
+		}
+		if k, ok := rules.AnswerKey(r.Field, r.Value); ok {
+			answers[k] = r.Answer
+		}
+	}
+	skips, err := postings.CurrentSkips(ctx, s.q, id, id)
+	if err != nil {
+		return err
+	}
+	ws, err := questions(ctx, s.q)
+	if err != nil {
+		return err
+	}
+	asked := map[string]bool{} // answer keys the queue asks for this posting
+	for _, w := range ws {
+		if slices.ContainsFunc(w.Postings, func(p ReviewPosting) bool { return p.ID == id }) {
+			asked[string(w.Field)+":"+w.normPhrase] = true
+		}
+	}
+	for i := range as {
+		k, ok := rules.AnswerKey(string(as[i].Field), as[i].Phrase)
+		switch {
+		case !ok:
+		case answers[k] != "":
+			as[i].Answer = ReviewAnswer(answers[k])
+		case skips[id][k]:
+			as[i].Answer = AnswerSkip
+		default:
+			as[i].Waiting = asked[k]
+		}
+	}
+	return nil
+}
+
 // GetPosting returns one posting with its history.
 func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetail, error) {
 	r, err := s.store.Get(ctx, id)
@@ -326,10 +402,19 @@ func (s *PostingService) GetPosting(ctx context.Context, id int64) (PostingDetai
 	if err != nil {
 		return PostingDetail{}, err
 	}
+	if err := s.markAnswers(ctx, r.ID, facts.Ambiguities); err != nil {
+		return PostingDetail{}, err
+	}
+	skills, err := s.q.ListSkills(ctx)
+	if err != nil {
+		return PostingDetail{}, fmt.Errorf("read skills: %w", err)
+	}
+	matched, missing := rules.CompareSkills(facts.Stack, skills)
 	d := PostingDetail{
 		Summary:  summary(r),
 		ApplyURL: r.ApplyUrl,
 		Facts:    facts,
+		Skills:   SkillCompare{Matched: matched, Missing: missing, NoSkills: len(skills) == 0},
 		Versions: []PostingVersion{},
 	}
 	for i, v := range versions {
@@ -405,7 +490,10 @@ func (s *PostingService) AddPostingLink(ctx context.Context, input PostingLinkIn
 	return summary(r), nil
 }
 
-// Shortlist marks a posting as one the user will apply to.
+// Shortlist marks a posting as one the user will apply to, which puts it
+// in the tracker: its text as it is now is kept as the tracker's snapshot,
+// and its history starts. Shortlisting a shortlisted posting changes
+// nothing.
 func (s *PostingService) Shortlist(ctx context.Context, id int64) (PostingSummary, error) {
 	r, err := s.store.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -417,13 +505,29 @@ func (s *PostingService) Shortlist(ctx context.Context, id int64) (PostingSummar
 	switch status := PostingStatus(r.Status); {
 	case status == StatusShortlisted:
 		return summary(r), nil
-	case !canShortlist(status):
+	case !canShortlist(status) || r.ShortlistedAt.Valid:
 		return PostingSummary{}, fmt.Errorf("this posting is already %s", strings.ReplaceAll(r.Status, "_", " "))
 	}
-	if err := s.store.SetStatus(ctx, id, string(StatusShortlisted)); err != nil {
+	err = runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
+		at := dbtime.Format(nowFunc())
+		n, err := q.ShortlistPosting(ctx, store.ShortlistPostingParams{At: at, ID: id})
+		if err != nil {
+			return fmt.Errorf("shortlist posting %d: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("posting %d changed while it was being shortlisted; try again", id)
+		}
+		if err := q.CreateStatusChange(ctx, store.CreateStatusChangeParams{PostingID: id, Status: string(StatusShortlisted), ChangedAt: at}); err != nil {
+			return fmt.Errorf("log shortlisting of posting %d: %w", id, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return PostingSummary{}, err
 	}
-	r.Status = string(StatusShortlisted)
+	if r, err = s.store.Get(ctx, id); err != nil {
+		return PostingSummary{}, err
+	}
 	return summary(r), nil
 }
 
@@ -539,7 +643,7 @@ func doneFacts(row store.PostingFact) (PostingFacts, error) {
 		}
 	}
 	for _, a := range x.Ambiguities {
-		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: a.Question})
+		f.Ambiguities = append(f.Ambiguities, Ambiguity{Field: FactField(a.Field), Phrase: a.Phrase, Question: FieldQuestion(FactField(a.Field))})
 	}
 	f.Model = row.Model
 	f.ExtractedAt = rfc3339(row.ExtractedAt)

@@ -249,7 +249,7 @@ export function RulesPage() {
 
         <RuleSection
           title="Seniority"
-          description="Read from each posting's title."
+          description="Read from each posting's title, or from the posting itself when the title names no level."
         >
           <div className="space-y-6">
             <CheckboxGroup
@@ -338,7 +338,7 @@ export function RulesPage() {
 
         <RuleSection
           title="Skills"
-          description="The skills you're applying with. They're saved now and compared with each posting's stack once AI reads postings."
+          description="Each posting's detail compares them with the skills it asks for."
         >
           <div className="lg:w-1/2 lg:pr-3">
             <RuleList
