@@ -19,9 +19,9 @@ WHERE closed_at IS NULL
   AND duplicate_of IS NULL
   AND status IN ('found', 'needs_your_call');
 
--- name: CountTrackedByStatus :many
--- Tracked (shortlisted), non-duplicate postings by status.
+-- name: CountTrackedForHome :many
+-- Tracked (shortlisted) postings by status, as the tracker counts them:
+-- a tracked job hidden as a duplicate is still the user's.
 SELECT status, count(*) AS n FROM postings
 WHERE shortlisted_at IS NOT NULL
-  AND duplicate_of IS NULL
 GROUP BY status;

@@ -136,7 +136,8 @@ func TestHomeCountsAndVisits(t *testing.T) {
 	if v.NewMatches != 1 || v.Matches != 2 || v.QuestionsWaiting != 4 || v.LastVisit != "" {
 		t.Errorf("home = %+v", v)
 	}
-	want := map[PostingStatus]int{StatusApplied: 2, StatusOffer: 1}
+	// A tracked job hidden as a duplicate still counts: it is the user's.
+	want := map[PostingStatus]int{StatusApplied: 2, StatusOffer: 1, StatusShortlisted: 1}
 	for _, c := range v.Tracked {
 		if c.Count != want[c.Status] {
 			t.Errorf("tracked %s = %d, want %d", c.Status, c.Count, want[c.Status])

@@ -107,7 +107,7 @@ func (s *HomeService) GetHome(ctx context.Context) (HomeView, error) {
 		}
 	}
 
-	rows, err := s.q.CountTrackedByStatus(ctx)
+	rows, err := s.q.CountTrackedForHome(ctx)
 	if err != nil {
 		return HomeView{}, fmt.Errorf("count tracked jobs: %w", err)
 	}

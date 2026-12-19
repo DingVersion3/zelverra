@@ -42,28 +42,28 @@ func (q *Queries) CountNewMatches(ctx context.Context, since string) (int64, err
 	return count, err
 }
 
-const countTrackedByStatus = `-- name: CountTrackedByStatus :many
+const countTrackedForHome = `-- name: CountTrackedForHome :many
 SELECT status, count(*) AS n FROM postings
 WHERE shortlisted_at IS NOT NULL
-  AND duplicate_of IS NULL
 GROUP BY status
 `
 
-type CountTrackedByStatusRow struct {
+type CountTrackedForHomeRow struct {
 	Status string
 	N      int64
 }
 
-// Tracked (shortlisted), non-duplicate postings by status.
-func (q *Queries) CountTrackedByStatus(ctx context.Context) ([]CountTrackedByStatusRow, error) {
-	rows, err := q.db.QueryContext(ctx, countTrackedByStatus)
+// Tracked (shortlisted) postings by status, as the tracker counts them:
+// a tracked job hidden as a duplicate is still the user's.
+func (q *Queries) CountTrackedForHome(ctx context.Context) ([]CountTrackedForHomeRow, error) {
+	rows, err := q.db.QueryContext(ctx, countTrackedForHome)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CountTrackedByStatusRow
+	var items []CountTrackedForHomeRow
 	for rows.Next() {
-		var i CountTrackedByStatusRow
+		var i CountTrackedForHomeRow
 		if err := rows.Scan(&i.Status, &i.N); err != nil {
 			return nil, err
 		}
