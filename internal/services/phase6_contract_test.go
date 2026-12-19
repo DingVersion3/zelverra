@@ -50,7 +50,7 @@ func TestGhostZeroValuesMarshal(t *testing.T) {
 		t.Errorf("tracked job JSON = %s", b)
 	}
 	b, err = json.Marshal(GhostLists{Ghosts: []GhostPosting{}, Evergreen: []EvergreenPosting{}})
-	if err != nil || string(b) != `{"ghosts":[],"evergreen":[],"ageDays":0}` {
+	if err != nil || string(b) != `{"ghosts":[],"ghostTotal":0,"evergreen":[],"evergreenTotal":0,"ageDays":0}` {
 		t.Errorf("empty lists JSON = %s, %v", b, err)
 	}
 }

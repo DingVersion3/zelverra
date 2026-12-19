@@ -155,6 +155,7 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 ### Ghost and evergreen lists
 
 - **Shows:** `GhostService.GetGhostLists`: ghost-flagged postings, highest score first, each with its score and the signals that flagged it (kind, points, the backend's plain-words detail, and a link to the earlier posting when there is one); and evergreen postings in their own list, each with the phrases that matched as evidence. The current age threshold (`ageDays`) is named above the ghost list. Both lists hold the postings the postings list would show (open, passing the user's rules, not duplicates) plus every tracked job.
+  - Each list shows up to 500 postings. `ghostTotal` and `evergreenTotal` count them all; when a list has more, the screen says "Showing 500 of N" above it.
   - Signal kinds: **age** (open past the threshold, 40 points), **repost** (the same company, title and location closed and came back, 30 each, up to 60), **no_response_comeback** (a role the user logged no response on came back, 40) and **year_round** (the same role open across 270+ days and back at least once, 30). A posting is flagged at 60, so age alone never flags it.
 - **Actions:** un-flag a ghost posting (`Unflag`), which returns it to the postings list and keeps it un-flagged.
 - **States:** empty lists say nothing has been flagged or found evergreen.

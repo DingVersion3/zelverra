@@ -555,14 +555,29 @@ export interface GhostInfo {
  */
 export interface GhostLists {
     /**
-     * Ghosts are the flagged postings, highest score first.
+     * Ghosts are the flagged postings, highest score first, at most
+     * GhostListMax (500) of them.
      */
     "ghosts": GhostPosting[] | null;
 
     /**
-     * Evergreen are the evergreen postings that are not flagged.
+     * GhostTotal is how many postings are flagged, counting any past the
+     * first 500. When it is more than len(Ghosts), the screen says
+     * "Showing 500 of N".
+     */
+    "ghostTotal": number;
+
+    /**
+     * Evergreen are the evergreen postings that are not flagged, newest
+     * first, at most GhostListMax (500) of them.
      */
     "evergreen": EvergreenPosting[] | null;
+
+    /**
+     * EvergreenTotal is how many evergreen postings there are, counting any
+     * past the first 500.
+     */
+    "evergreenTotal": number;
 
     /**
      * AgeDays is the ghost age threshold in effect.

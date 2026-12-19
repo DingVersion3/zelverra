@@ -186,7 +186,9 @@ export function GhostPage() {
       const result = await GhostService.GetGhostLists();
       setLists({
         ghosts: result.ghosts ?? [],
+        ghostTotal: result.ghostTotal,
         evergreen: result.evergreen ?? [],
+        evergreenTotal: result.evergreenTotal,
         ageDays: result.ageDays,
       });
       setLoadState({ status: "ready" });

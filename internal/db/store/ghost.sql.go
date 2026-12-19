@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const clearDuplicateEvergreenSignals = `-- name: ClearDuplicateEvergreenSignals :exec
@@ -258,27 +259,34 @@ func (q *Queries) ListCurrentEvergreenPhrases(ctx context.Context, postingID int
 }
 
 const listEvergreenPostingIDs = `-- name: ListEvergreenPostingIDs :many
-SELECT p.id FROM postings p
+SELECT p.id, count(*) OVER () AS total FROM postings p
 WHERE p.ghost_flagged_at IS NULL
   AND p.duplicate_of IS NULL
   AND (p.shortlisted_at IS NOT NULL OR (p.closed_at IS NULL AND p.status != 'filtered_out'))
   AND EXISTS (SELECT 1 FROM evergreen_signals e WHERE e.posting_id = p.id AND e.content_hash = p.content_hash)
 ORDER BY p.first_seen_at DESC, p.id DESC
+LIMIT ?1
 `
 
-func (q *Queries) ListEvergreenPostingIDs(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listEvergreenPostingIDs)
+type ListEvergreenPostingIDsRow struct {
+	ID    int64
+	Total int64
+}
+
+// At most max postings; total counts every one that matches.
+func (q *Queries) ListEvergreenPostingIDs(ctx context.Context, max int64) ([]ListEvergreenPostingIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEvergreenPostingIDs, max)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []ListEvergreenPostingIDsRow
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var i ListEvergreenPostingIDsRow
+		if err := rows.Scan(&i.ID, &i.Total); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -291,29 +299,36 @@ func (q *Queries) ListEvergreenPostingIDs(ctx context.Context) ([]int64, error) 
 
 const listFlaggedPostingIDs = `-- name: ListFlaggedPostingIDs :many
 
-SELECT id FROM postings
+SELECT id, count(*) OVER () AS total FROM postings
 WHERE ghost_flagged_at IS NOT NULL
   AND duplicate_of IS NULL
   AND (shortlisted_at IS NOT NULL OR (closed_at IS NULL AND status != 'filtered_out'))
 ORDER BY ghost_score DESC, ghost_flagged_at DESC, id DESC
+LIMIT ?1
 `
+
+type ListFlaggedPostingIDsRow struct {
+	ID    int64
+	Total int64
+}
 
 // The ghost and evergreen lists show what the postings list would show
 // without ghost scoring (open, not filtered out, not a duplicate) and
 // every tracked job.
-func (q *Queries) ListFlaggedPostingIDs(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listFlaggedPostingIDs)
+// At most max postings; total counts every one that matches.
+func (q *Queries) ListFlaggedPostingIDs(ctx context.Context, max int64) ([]ListFlaggedPostingIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFlaggedPostingIDs, max)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []ListFlaggedPostingIDsRow
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var i ListFlaggedPostingIDsRow
+		if err := rows.Scan(&i.ID, &i.Total); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -350,6 +365,63 @@ func (q *Queries) ListGhostSignals(ctx context.Context, postingID int64) ([]List
 	for rows.Next() {
 		var i ListGhostSignalsRow
 		if err := rows.Scan(
+			&i.Kind,
+			&i.Points,
+			&i.Detail,
+			&i.RelatedPostingID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGhostSignalsFor = `-- name: ListGhostSignalsFor :many
+SELECT posting_id, kind, points, detail, related_posting_id, created_at
+FROM ghost_signals
+WHERE posting_id IN (/*SLICE:ids*/?)
+ORDER BY posting_id, points DESC, id
+`
+
+type ListGhostSignalsForRow struct {
+	PostingID        int64
+	Kind             string
+	Points           int64
+	Detail           string
+	RelatedPostingID sql.NullInt64
+	CreatedAt        string
+}
+
+// The signals of several postings, each posting's highest points first.
+func (q *Queries) ListGhostSignalsFor(ctx context.Context, ids []int64) ([]ListGhostSignalsForRow, error) {
+	query := listGhostSignalsFor
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGhostSignalsForRow
+	for rows.Next() {
+		var i ListGhostSignalsForRow
+		if err := rows.Scan(
+			&i.PostingID,
 			&i.Kind,
 			&i.Points,
 			&i.Detail,

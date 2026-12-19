@@ -235,28 +235,32 @@ func (s *SettingsService) rescore() {
 }
 
 // tunedGhostAgeDays picks the ghost age threshold from history: with at
-// least GhostTuneMinClosed closed postings, the 75th percentile (nearest
-// rank) of how many days they stayed open, rounded to the nearest of 30,
-// 60 and 90; otherwise DefaultGhostAgeDays and ok false.
+// least GhostTuneMinClosed closed postings whose times read, the 75th
+// percentile (nearest rank) of how many days they stayed open, rounded to
+// the nearest of 30, 60 and 90; otherwise DefaultGhostAgeDays and ok false.
 func (s *SettingsService) tunedGhostAgeDays(ctx context.Context) (days int, ok bool, err error) {
 	spans, err := s.q.ListClosedPostingSpans(ctx)
 	if err != nil {
 		return 0, false, fmt.Errorf("read how long closed postings stayed open: %w", err)
 	}
-	if len(spans) < GhostTuneMinClosed {
-		return DefaultGhostAgeDays, false, nil
-	}
+	// A span whose times do not read (a date a source sent that the stored
+	// layout cannot hold) is left out, as ghost scoring leaves such a
+	// posting out, so one bad row never stops the threshold from being
+	// read.
 	open := make([]float64, 0, len(spans))
 	for _, sp := range spans {
 		from, err := dbtime.Parse(sp.OpenedAt)
 		if err != nil {
-			return 0, false, fmt.Errorf("read when a closed posting opened: %w", err)
+			continue
 		}
 		to, err := dbtime.Parse(sp.ClosedAt.String)
 		if err != nil {
-			return 0, false, fmt.Errorf("read when a posting closed: %w", err)
+			continue
 		}
 		open = append(open, max(to.Sub(from).Hours()/24, 0))
+	}
+	if len(open) < GhostTuneMinClosed {
+		return DefaultGhostAgeDays, false, nil
 	}
 	slices.Sort(open)
 	p75 := open[(len(open)*3+3)/4-1] // nearest rank: ceil(0.75 n), from 1

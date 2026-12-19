@@ -86,19 +86,30 @@ ORDER BY e.id;
 -- every tracked job.
 
 -- name: ListFlaggedPostingIDs :many
-SELECT id FROM postings
+-- At most max postings; total counts every one that matches.
+SELECT id, count(*) OVER () AS total FROM postings
 WHERE ghost_flagged_at IS NOT NULL
   AND duplicate_of IS NULL
   AND (shortlisted_at IS NOT NULL OR (closed_at IS NULL AND status != 'filtered_out'))
-ORDER BY ghost_score DESC, ghost_flagged_at DESC, id DESC;
+ORDER BY ghost_score DESC, ghost_flagged_at DESC, id DESC
+LIMIT sqlc.arg(max);
 
 -- name: ListEvergreenPostingIDs :many
-SELECT p.id FROM postings p
+-- At most max postings; total counts every one that matches.
+SELECT p.id, count(*) OVER () AS total FROM postings p
 WHERE p.ghost_flagged_at IS NULL
   AND p.duplicate_of IS NULL
   AND (p.shortlisted_at IS NOT NULL OR (p.closed_at IS NULL AND p.status != 'filtered_out'))
   AND EXISTS (SELECT 1 FROM evergreen_signals e WHERE e.posting_id = p.id AND e.content_hash = p.content_hash)
-ORDER BY p.first_seen_at DESC, p.id DESC;
+ORDER BY p.first_seen_at DESC, p.id DESC
+LIMIT sqlc.arg(max);
+
+-- name: ListGhostSignalsFor :many
+-- The signals of several postings, each posting's highest points first.
+SELECT posting_id, kind, points, detail, related_posting_id, created_at
+FROM ghost_signals
+WHERE posting_id IN (sqlc.slice(ids))
+ORDER BY posting_id, points DESC, id;
 
 -- name: UnflagPosting :execrows
 UPDATE postings SET ghost_cleared_at = ?, ghost_flagged_at = NULL

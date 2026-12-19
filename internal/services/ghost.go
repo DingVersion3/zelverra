@@ -92,13 +92,26 @@ type EvergreenPosting struct {
 	Evergreen EvergreenInfo  `json:"evergreen"`
 }
 
+// GhostListMax is the most postings each ghost and evergreen list holds;
+// GhostTotal and EvergreenTotal count them all.
+const GhostListMax = 500
+
 // GhostLists is the ghost and evergreen screen. Both lists are empty,
 // never null.
 type GhostLists struct {
-	// Ghosts are the flagged postings, highest score first.
+	// Ghosts are the flagged postings, highest score first, at most
+	// GhostListMax (500) of them.
 	Ghosts []GhostPosting `json:"ghosts"`
-	// Evergreen are the evergreen postings that are not flagged.
+	// GhostTotal is how many postings are flagged, counting any past the
+	// first 500. When it is more than len(Ghosts), the screen says
+	// "Showing 500 of N".
+	GhostTotal int `json:"ghostTotal"`
+	// Evergreen are the evergreen postings that are not flagged, newest
+	// first, at most GhostListMax (500) of them.
 	Evergreen []EvergreenPosting `json:"evergreen"`
+	// EvergreenTotal is how many evergreen postings there are, counting any
+	// past the first 500.
+	EvergreenTotal int `json:"evergreenTotal"`
 	// AgeDays is the ghost age threshold in effect.
 	AgeDays int `json:"ageDays"`
 }
@@ -133,7 +146,8 @@ func NewGhostScorer(conn *sql.DB) *ghost.Scorer {
 }
 
 // GetGhostLists returns the flagged postings, highest score first, and the
-// evergreen postings that are not flagged, newest first. Both hold what the
+// evergreen postings that are not flagged, newest first, at most
+// GhostListMax (500) of each, with how many there are in all. Both hold what the
 // postings list would show without ghost scoring (open postings the rules
 // let through) and every tracked job.
 func (s *GhostService) GetGhostLists(ctx context.Context) (GhostLists, error) {
@@ -142,25 +156,47 @@ func (s *GhostService) GetGhostLists(ctx context.Context) (GhostLists, error) {
 		return GhostLists{}, err
 	}
 	out := GhostLists{Ghosts: []GhostPosting{}, Evergreen: []EvergreenPosting{}, AgeDays: age.Days}
-	ids, err := s.q.ListFlaggedPostingIDs(ctx)
+
+	flagged, err := s.q.ListFlaggedPostingIDs(ctx, GhostListMax)
 	if err != nil {
 		return GhostLists{}, fmt.Errorf("list ghost postings: %w", err)
 	}
-	for _, id := range ids {
-		g, err := s.ghostPosting(ctx, id)
-		if err != nil {
-			return GhostLists{}, err
-		}
-		out.Ghosts = append(out.Ghosts, g)
+	ids := make([]int64, len(flagged))
+	for i, f := range flagged {
+		ids[i] = f.ID
+		out.GhostTotal = int(f.Total)
 	}
-	if ids, err = s.q.ListEvergreenPostingIDs(ctx); err != nil {
+	rows, err := s.store.GetMany(ctx, ids)
+	if err != nil {
+		return GhostLists{}, err
+	}
+	signals, err := s.q.ListGhostSignalsFor(ctx, ids)
+	if err != nil {
+		return GhostLists{}, fmt.Errorf("read ghost signals: %w", err)
+	}
+	byPosting := map[int64][]GhostSignal{}
+	for _, r := range signals {
+		byPosting[r.PostingID] = append(byPosting[r.PostingID], ghostSignal(r.Kind, r.Points, r.Detail, r.RelatedPostingID, r.CreatedAt))
+	}
+	for _, r := range rows {
+		info := ghostScore(r.Posting)
+		info.Signals = append(info.Signals, byPosting[r.ID]...)
+		out.Ghosts = append(out.Ghosts, GhostPosting{Summary: summary(r), Ghost: info})
+	}
+
+	evergreen, err := s.q.ListEvergreenPostingIDs(ctx, GhostListMax)
+	if err != nil {
 		return GhostLists{}, fmt.Errorf("list evergreen postings: %w", err)
 	}
-	for _, id := range ids {
-		r, err := s.store.Get(ctx, id)
-		if err != nil {
-			return GhostLists{}, err
-		}
+	ids = make([]int64, len(evergreen))
+	for i, e := range evergreen {
+		ids[i] = e.ID
+		out.EvergreenTotal = int(e.Total)
+	}
+	if rows, err = s.store.GetMany(ctx, ids); err != nil {
+		return GhostLists{}, err
+	}
+	for _, r := range rows {
 		out.Evergreen = append(out.Evergreen, EvergreenPosting{Summary: summary(r), Evergreen: evergreenInfo(r)})
 	}
 	return out, nil
@@ -202,6 +238,19 @@ func (s *GhostService) ghostPosting(ctx context.Context, id int64) (GhostPosting
 
 // ghostInfo reads a posting's ghost score and signals.
 func ghostInfo(ctx context.Context, q *store.Queries, p store.Posting) (GhostInfo, error) {
+	info := ghostScore(p)
+	rows, err := q.ListGhostSignals(ctx, p.ID)
+	if err != nil {
+		return GhostInfo{}, fmt.Errorf("read ghost signals of posting %d: %w", p.ID, err)
+	}
+	for _, r := range rows {
+		info.Signals = append(info.Signals, ghostSignal(r.Kind, r.Points, r.Detail, r.RelatedPostingID, r.CreatedAt))
+	}
+	return info, nil
+}
+
+// ghostScore is a posting's ghost score and flag, with no signals yet.
+func ghostScore(p store.Posting) GhostInfo {
 	info := emptyGhost()
 	info.Score = int(p.GhostScore)
 	info.Flagged = p.GhostFlaggedAt.Valid
@@ -209,17 +258,14 @@ func ghostInfo(ctx context.Context, q *store.Queries, p store.Posting) (GhostInf
 		info.FlaggedAt = rfc3339(p.GhostFlaggedAt.String)
 	}
 	info.Unflagged = p.GhostClearedAt.Valid
-	rows, err := q.ListGhostSignals(ctx, p.ID)
-	if err != nil {
-		return GhostInfo{}, fmt.Errorf("read ghost signals of posting %d: %w", p.ID, err)
+	return info
+}
+
+func ghostSignal(kind string, points int64, detail string, related sql.NullInt64, at string) GhostSignal {
+	return GhostSignal{
+		Kind: GhostSignalKind(kind), Points: int(points), Detail: detail,
+		RelatedPostingID: related.Int64, At: rfc3339(at),
 	}
-	for _, r := range rows {
-		info.Signals = append(info.Signals, GhostSignal{
-			Kind: GhostSignalKind(r.Kind), Points: int(r.Points), Detail: r.Detail,
-			RelatedPostingID: r.RelatedPostingID.Int64, At: rfc3339(r.CreatedAt),
-		})
-	}
-	return info, nil
 }
 
 // evergreenInfo is a posting's evergreen phrases, as Get read them.

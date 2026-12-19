@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const closePosting = `-- name: ClosePosting :exec
@@ -274,6 +275,52 @@ func (q *Queries) LatestPostingVersion(ctx context.Context, postingID int64) (Po
 	return i, err
 }
 
+const listCurrentEvergreenPhrasesFor = `-- name: ListCurrentEvergreenPhrasesFor :many
+SELECT e.posting_id, e.phrase
+FROM evergreen_signals e JOIN postings p ON p.id = e.posting_id
+WHERE e.posting_id IN (/*SLICE:ids*/?) AND e.content_hash = p.content_hash
+ORDER BY e.posting_id, e.id
+`
+
+type ListCurrentEvergreenPhrasesForRow struct {
+	PostingID int64
+	Phrase    string
+}
+
+// The evergreen phrases found in several postings' current texts.
+func (q *Queries) ListCurrentEvergreenPhrasesFor(ctx context.Context, ids []int64) ([]ListCurrentEvergreenPhrasesForRow, error) {
+	query := listCurrentEvergreenPhrasesFor
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentEvergreenPhrasesForRow
+	for rows.Next() {
+		var i ListCurrentEvergreenPhrasesForRow
+		if err := rows.Scan(&i.PostingID, &i.Phrase); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenPostingKeysForSource = `-- name: ListOpenPostingKeysForSource :many
 SELECT id, external_key FROM postings WHERE source_id = ? AND closed_at IS NULL
 `
@@ -327,6 +374,81 @@ func (q *Queries) ListPostingVersions(ctx context.Context, postingID int64) ([]P
 			&i.Title,
 			&i.Description,
 			&i.SeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPostingsByIDs = `-- name: ListPostingsByIDs :many
+SELECT p.id, p.source_id, p.external_key, p.company, p.title, p.locations, p.work_modes, p.salary, p.url, p.apply_url, p.status, p.content_hash, p.duplicate_of, p.posted_at, p.first_seen_at, p.last_seen_at, p.closed_at, p.tier, p.filter_code, p.filter_rule_id, p.filter_detail, p.shortlisted_at, p.snapshot_version_id, p.status_changed_at, p.no_response_dismissed_at, p.ghost_score, p.ghost_flagged_at, p.ghost_cleared_at, coalesce(s.name, '') AS source_name
+FROM postings p LEFT JOIN sources s ON s.id = p.source_id
+WHERE p.id IN (/*SLICE:ids*/?)
+`
+
+type ListPostingsByIDsRow struct {
+	Posting    Posting
+	SourceName string
+}
+
+// Several postings with their source names, in no set order.
+func (q *Queries) ListPostingsByIDs(ctx context.Context, ids []int64) ([]ListPostingsByIDsRow, error) {
+	query := listPostingsByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPostingsByIDsRow
+	for rows.Next() {
+		var i ListPostingsByIDsRow
+		if err := rows.Scan(
+			&i.Posting.ID,
+			&i.Posting.SourceID,
+			&i.Posting.ExternalKey,
+			&i.Posting.Company,
+			&i.Posting.Title,
+			&i.Posting.Locations,
+			&i.Posting.WorkModes,
+			&i.Posting.Salary,
+			&i.Posting.Url,
+			&i.Posting.ApplyUrl,
+			&i.Posting.Status,
+			&i.Posting.ContentHash,
+			&i.Posting.DuplicateOf,
+			&i.Posting.PostedAt,
+			&i.Posting.FirstSeenAt,
+			&i.Posting.LastSeenAt,
+			&i.Posting.ClosedAt,
+			&i.Posting.Tier,
+			&i.Posting.FilterCode,
+			&i.Posting.FilterRuleID,
+			&i.Posting.FilterDetail,
+			&i.Posting.ShortlistedAt,
+			&i.Posting.SnapshotVersionID,
+			&i.Posting.StatusChangedAt,
+			&i.Posting.NoResponseDismissedAt,
+			&i.Posting.GhostScore,
+			&i.Posting.GhostFlaggedAt,
+			&i.Posting.GhostClearedAt,
+			&i.SourceName,
 		); err != nil {
 			return nil, err
 		}

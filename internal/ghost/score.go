@@ -4,6 +4,7 @@
 package ghost
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -93,30 +94,39 @@ func locationKey(locs []string) string {
 // Score returns every posting's signals as of now, highest points first;
 // postings with none are left out. ageDays is the age threshold and loc the
 // time zone dates in details are written in. Postings are grouped by role
-// in memory, so a pass is one read of the postings however many there are.
-func Score(ps []Posting, now time.Time, ageDays int, loc *time.Location) map[int64][]Signal {
+// in memory, so a pass is one read of the postings however many there are,
+// and each role group is scored in O(n log n). Score stops with ctx.Err()
+// when ctx ends, checking before each role group.
+func Score(ctx context.Context, ps []Posting, now time.Time, ageDays int, loc *time.Location) (map[int64][]Signal, error) {
 	groups := map[string][]*Posting{}
-	locKeys := make(map[int64]string, len(ps))
 	for i := range ps {
 		p := &ps[i]
 		k := RoleKey(p.Company, p.Title)
 		groups[k] = append(groups[k], p)
-		locKeys[p.ID] = locationKey(p.Locations)
 	}
 	out := map[int64][]Signal{}
 	for _, g := range groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		// Oldest first, so "earlier" is a plain comparison.
 		sort.Slice(g, func(i, j int) bool { return earlier(g[i], g[j]) })
+		locKeys := make([]string, len(g))
+		for i, p := range g {
+			locKeys[i] = locationKey(p.Locations)
+		}
+		reposts := repostSignals(g, locKeys, loc)
+		comebacks := comebackSignals(g, locKeys)
 		yearRound, span := yearRound(g)
-		for _, p := range g {
+		for i, p := range g {
 			var sigs []Signal
 			if s, ok := ageSignal(p, now, ageDays); ok {
 				sigs = append(sigs, s)
 			}
-			if s, ok := repostSignal(p, g, locKeys, loc); ok {
+			if s := reposts[i]; s.Kind != "" {
 				sigs = append(sigs, s)
 			}
-			if s, ok := comebackSignal(p, g, locKeys); ok {
+			if s := comebacks[i]; s.Kind != "" {
 				sigs = append(sigs, s)
 			}
 			if yearRound {
@@ -129,7 +139,7 @@ func Score(ps []Posting, now time.Time, ageDays int, loc *time.Location) map[int
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // earlier reports whether a was first seen before b (by id on a tie).
@@ -165,55 +175,186 @@ func ageSignal(p *Posting, now time.Time, ageDays int) (Signal, bool) {
 		Detail: fmt.Sprintf("Open %d days, past your %d-day threshold", days, ageDays)}, true
 }
 
-// repostSignal: earlier postings of the same role in the same locations
-// that closed before p was first seen, 30 points each up to 60. Copies
-// in other locations are a multi-location posting, never reposts.
-func repostSignal(p *Posting, g []*Posting, locKeys map[int64]string, loc *time.Location) (Signal, bool) {
-	n := 0
-	var last *Posting
-	for _, e := range g {
-		if e == p || !earlier(e, p) || locKeys[e.ID] != locKeys[p.ID] || !closedBefore(e, p) {
-			continue
-		}
-		n++
-		if last == nil || e.Closed.After(last.Closed) || (e.Closed.Equal(last.Closed) && e.ID > last.ID) {
-			last = e
+// closeRanks indexes the close times of a set of postings for prefix
+// queries: rank(t) is how many of the distinct close times are at or
+// before t, so the postings that closed by t are those of rank 1..rank(t).
+type closeRanks []time.Time
+
+func newCloseRanks(ps []*Posting) closeRanks {
+	var ts []time.Time
+	for _, p := range ps {
+		if !p.open() {
+			ts = append(ts, p.Closed)
 		}
 	}
-	if n == 0 {
-		return Signal{}, false
+	slices.SortFunc(ts, func(a, b time.Time) int { return a.Compare(b) })
+	return slices.CompactFunc(ts, func(a, b time.Time) bool { return a.Equal(b) })
+}
+
+// rank is the number of distinct close times at or before t.
+func (r closeRanks) rank(t time.Time) int {
+	return sort.Search(len(r), func(i int) bool { return r[i].After(t) })
+}
+
+// laterClosed reports whether a closed after b, or at the same time with a
+// higher id: the order the last earlier copy of a repost is picked by.
+func laterClosed(a, b *Posting) bool {
+	if !a.Closed.Equal(b.Closed) {
+		return a.Closed.After(b.Closed)
 	}
+	return a.ID > b.ID
+}
+
+// repostTree is a Fenwick tree over close-time ranks holding, for the
+// postings added so far, how many closed at each rank and the latest
+// closed of them.
+type repostTree struct {
+	n    []int
+	last []*Posting
+}
+
+func newRepostTree(size int) *repostTree {
+	return &repostTree{n: make([]int, size+1), last: make([]*Posting, size+1)}
+}
+
+func (t *repostTree) add(rank int, p *Posting) {
+	for i := rank; i < len(t.n); i += i & -i {
+		t.n[i]++
+		if t.last[i] == nil || laterClosed(p, t.last[i]) {
+			t.last[i] = p
+		}
+	}
+}
+
+// upTo returns how many added postings have rank 1..rank, and the latest
+// closed of them.
+func (t *repostTree) upTo(rank int) (int, *Posting) {
+	n, last := 0, (*Posting)(nil)
+	for i := rank; i > 0; i -= i & -i {
+		n += t.n[i]
+		if t.last[i] != nil && (last == nil || laterClosed(t.last[i], last)) {
+			last = t.last[i]
+		}
+	}
+	return n, last
+}
+
+// repostSignals gives each posting of g (oldest first) its repost signal,
+// or a zero Signal: earlier postings of the same role in the same locations
+// that closed before it was first seen, 30 points each up to 60. Copies in
+// other locations are a multi-location posting, never reposts. The signal
+// points to the latest closed of those copies.
+//
+// Each location's postings are swept oldest first, adding each closed one
+// to a Fenwick tree over close times after it is scored, so a posting
+// counts exactly the earlier ones that closed by its first sighting.
+func repostSignals(g []*Posting, locKeys []string, loc *time.Location) []Signal {
+	out := make([]Signal, len(g))
+	byLoc := map[string][]int{}
+	for i, k := range locKeys {
+		byLoc[k] = append(byLoc[k], i)
+	}
+	for _, idx := range byLoc {
+		bucket := make([]*Posting, len(idx))
+		for j, i := range idx {
+			bucket[j] = g[i]
+		}
+		ranks := newCloseRanks(bucket)
+		if len(ranks) == 0 {
+			continue // nothing in these locations ever closed
+		}
+		tree := newRepostTree(len(ranks))
+		for j, p := range bucket {
+			if n, last := tree.upTo(ranks.rank(p.FirstSeen)); n > 0 {
+				out[idx[j]] = repostSignal(n, last, loc)
+			}
+			if !p.open() {
+				tree.add(ranks.rank(p.Closed), p)
+			}
+		}
+	}
+	return out
+}
+
+func repostSignal(n int, last *Posting, loc *time.Location) Signal {
 	when := last.Closed.In(loc).Format(detailDateLayout)
 	detail := "Reposted: an earlier copy closed on " + when
 	if n > 1 {
 		detail = fmt.Sprintf("Reposted %d times: the last earlier copy closed on %s", n, when)
 	}
-	return Signal{Kind: KindRepost, Points: min(n*RepostPoints, RepostMaxPoints), Detail: detail, RelatedID: last.ID}, true
+	return Signal{Kind: KindRepost, Points: min(n*RepostPoints, RepostMaxPoints), Detail: detail, RelatedID: last.ID}
 }
 
-// comebackSignal: the user logged no response on an earlier posting of the
-// same role, and this one is open. A copy in other locations that was still
-// open when this one appeared is the same multi-location posting, not a
-// comeback.
-func comebackSignal(p *Posting, g []*Posting, locKeys map[int64]string) (Signal, bool) {
-	if !p.open() {
-		return Signal{}, false
+// maxTree is a Fenwick tree over close-time ranks holding the highest
+// index added at each rank, -1 for none.
+type maxTree []int
+
+func newMaxTree(size int) maxTree {
+	t := make(maxTree, size+1)
+	for i := range t {
+		t[i] = -1
 	}
-	var last *Posting
-	for _, e := range g {
-		if e == p || !e.NoResponse || !earlier(e, p) {
-			continue
+	return t
+}
+
+func (t maxTree) add(rank, v int) {
+	for i := rank; i < len(t); i += i & -i {
+		t[i] = max(t[i], v)
+	}
+}
+
+func (t maxTree) upTo(rank int) int {
+	v := -1
+	for i := rank; i > 0; i -= i & -i {
+		v = max(v, t[i])
+	}
+	return v
+}
+
+// comebackSignals gives each posting of g (oldest first) its comeback
+// signal, or a zero Signal: the user logged no response on an earlier
+// posting of the same role, and this one is open. A copy in other locations
+// that was still open when this one appeared is the same multi-location
+// posting, not a comeback. The signal points to the latest such earlier
+// posting.
+//
+// An earlier no-response posting counts when it is in the same locations,
+// or when it closed by this one's first sighting. The latest of the first
+// kind is kept per location as the sweep goes; the latest of the second,
+// in any location, comes from a Fenwick tree over close times.
+func comebackSignals(g []*Posting, locKeys []string) []Signal {
+	out := make([]Signal, len(g))
+	var noResp []*Posting
+	for _, p := range g {
+		if p.NoResponse {
+			noResp = append(noResp, p)
 		}
-		if locKeys[e.ID] != locKeys[p.ID] && !closedBefore(e, p) {
-			continue
+	}
+	if len(noResp) == 0 {
+		return out
+	}
+	ranks := newCloseRanks(noResp)
+	closed := newMaxTree(len(ranks))
+	sameLoc := map[string]int{} // latest earlier no-response index per location
+	for i, p := range g {
+		if p.open() {
+			last := closed.upTo(ranks.rank(p.FirstSeen))
+			if j, ok := sameLoc[locKeys[i]]; ok {
+				last = max(last, j)
+			}
+			if last >= 0 {
+				out[i] = Signal{Kind: KindNoResponseComeback, Points: ComebackPoints,
+					Detail: "Came back after you logged no response", RelatedID: g[last].ID}
+			}
 		}
-		last = e // g is oldest first, so the last match is the latest
+		if p.NoResponse {
+			sameLoc[locKeys[i]] = i
+			if !p.open() {
+				closed.add(ranks.rank(p.Closed), i)
+			}
+		}
 	}
-	if last == nil {
-		return Signal{}, false
-	}
-	return Signal{Kind: KindNoResponseComeback, Points: ComebackPoints,
-		Detail: "Came back after you logged no response", RelatedID: last.ID}, true
+	return out
 }
 
 // yearRound reports whether a role has been open across YearRoundDays or
