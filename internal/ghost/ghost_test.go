@@ -32,9 +32,10 @@ func TestPhraseList(t *testing.T) {
 		seen[p] = true
 	}
 	for _, want := range []string{
-		"always accepting applications", "always accepting", "talent community", "talent pool", "talent network",
-		"general application", "general interest", "future opportunities", "future openings",
-		"expression of interest", "evergreen", "pipeline role", "join our talent",
+		"always accepting applications", "always accepting", "talent community", "talent network",
+		"general application", "general interest", "expression of interest", "evergreen role",
+		"evergreen position", "evergreen requisition", "evergreen posting", "pipeline role",
+		"pipeline requisition", "join our talent",
 	} {
 		if !seen[want] {
 			t.Errorf("phrase %q is missing from the list", want)
@@ -50,8 +51,12 @@ func TestMatch(t *testing.T) {
 		{"Software Engineer (Talent Community)", "", []string{"talent community"}},
 		{"Backend Developer", "We are ALWAYS accepting\napplications.", []string{"always accepting applications"}},
 		{"Backend Developer", "Always accepting résumés.", []string{"always accepting"}},
-		{"General-Application: Nurses", "Join our talent pool!", []string{"talent pool", "join our talent", "general application"}},
-		{"Evergreen", "", []string{"evergreen"}},
+		{"General-Application: Nurses", "Join our talent pool!", []string{"join our talent", "general application"}},
+		{"Software Engineer (Evergreen Role)", "", []string{"evergreen role"}},
+		// Ordinary postings that only share a word with the list.
+		{"Evergreen", "", []string{}},
+		{"Nurse, Evergreen Health", "We value a diverse talent pool.", []string{}},
+		{"Platform Engineer", "We may keep your resume on file for future opportunities.", []string{}},
 		// Whole words only.
 		{"Evergreens Landscaper", "Our talented community team.", []string{}},
 		{"Platform Engineer", "Build things.", []string{}},

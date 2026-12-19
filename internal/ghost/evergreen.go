@@ -7,22 +7,27 @@ import (
 
 // Phrases is Zelverra's fixed list of evergreen phrases: wording used by
 // postings kept open to collect applications rather than to fill a role.
+// Words that also turn up in ordinary postings are left out: "talent
+// pool" ("a diverse talent pool"), "future opportunities" (keeping a
+// resume on file), and "evergreen" alone (places and companies called
+// Evergreen); "join our talent" still catches "join our talent pool".
 // Each is written in normalized form (lower case, words separated by single
 // spaces, no punctuation), so it matches whole words in any case.
 var Phrases = []string{
 	"always accepting applications",
 	"always accepting",
 	"talent community",
-	"talent pool",
 	"talent network",
 	"join our talent",
 	"general application",
 	"general interest",
-	"future opportunities",
-	"future openings",
 	"expression of interest",
-	"evergreen",
+	"evergreen role",
+	"evergreen position",
+	"evergreen requisition",
+	"evergreen posting",
 	"pipeline role",
+	"pipeline requisition",
 }
 
 // normWords lower-cases s and keeps only its words: every run of

@@ -291,6 +291,35 @@ func TestReviewNonLatinPhrase(t *testing.T) {
 	}
 }
 
+func TestReviewSkipsGhostFlagged(t *testing.T) {
+	e := newReviewEnv(t)
+	ctx := context.Background()
+	shared := amb("salary", "competitive pay")
+	ghost := e.post(t, onsite("t:1", "Acme Robotics", "Backend Engineer"))
+	e.read(t, ghost, extract.Facts{Ambiguities: []extract.Ambiguity{shared, amb("work_modes", "flexible location")}})
+	other := e.post(t, onsite("t:2", "Globex", "Platform Engineer"))
+	e.read(t, other, extract.Facts{Ambiguities: []extract.Ambiguity{shared}})
+	if qs := e.questions(t); len(qs) != 2 {
+		t.Fatalf("before the flag: questions = %+v", qs)
+	}
+	if _, err := e.conn.ExecContext(ctx, `UPDATE postings SET ghost_score = 70, ghost_flagged_at = '2026-12-19T12:00:00Z' WHERE id = ?`, ghost); err != nil {
+		t.Fatal(err)
+	}
+	// The flagged posting's own question goes; the shared one stays, for
+	// the other posting only.
+	qs := e.questions(t)
+	if len(qs) != 1 || qs[0].Phrase != "competitive pay" || len(qs[0].Postings) != 1 || qs[0].Postings[0].ID != other {
+		t.Fatalf("after the flag: questions = %+v", qs)
+	}
+	// Un-flagging brings its questions back.
+	if _, err := e.conn.ExecContext(ctx, `UPDATE postings SET ghost_flagged_at = NULL, ghost_cleared_at = '2026-12-19T12:05:00Z' WHERE id = ?`, ghost); err != nil {
+		t.Fatal(err)
+	}
+	if qs := e.questions(t); len(qs) != 2 {
+		t.Fatalf("after un-flagging: questions = %+v", qs)
+	}
+}
+
 func TestReviewConcurrentAnswers(t *testing.T) {
 	e := newReviewEnv(t)
 	ctx := context.Background()
