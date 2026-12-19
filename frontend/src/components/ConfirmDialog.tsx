@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +58,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
@@ -82,7 +83,7 @@ export function ConfirmDialog({
           size={triggerSize}
           aria-label={triggerAriaLabel}
           className={
-            destructive
+            destructive && triggerVariant !== "destructive"
               ? "text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
               : undefined
           }
@@ -90,7 +91,12 @@ export function ConfirmDialog({
           {triggerLabel}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
@@ -104,7 +110,9 @@ export function ConfirmDialog({
           </p>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel ref={cancelRef} disabled={busy}>
+            Cancel
+          </AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? "destructive" : "default"}
             disabled={busy}
