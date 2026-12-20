@@ -224,11 +224,11 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
     - Picking one fills in the adapter and base URL, and shows a "Get an API key" external link to `keyUrl` when `needsKey` is true. "Other (OpenAI-compatible)" (`custom`) leaves the base URL for the user to type; Ollama needs no key.
     - Once a key is entered (or none is needed), the model field lists the provider's own models from `ListProviderModels`, with a filter box. If that fails (`ErrModelList`), the field becomes a plain text box and the error shows under it.
     - The user can still change the base URL and model by hand; the preset only fills them in.
-  - Edit a slot: a blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
+  - Edit a slot: the same provider list as Add, with the slot's provider picked (matched by adapter and base URL; "Other (OpenAI-compatible)" when none matches). Picking another provider fills in the adapter and base URL, as in Add. A blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
   - Run the check set again, and remove a slot (not the local model's slot).
   - Key fields are masked and never shown again after saving.
   - The base URL must be https, except http to localhost for a model on this computer; the backend's error says so.
-- **States:** a new or edited slot runs the check set in the background. The slot updates when `router:slot` fires. Only slots that passed are used.
+- **States:** a new or edited slot runs the check set in the background. The slot updates when `router:slot` fires, and so does the line above the list (which slot is in use now, how many postings are waiting). Only slots that passed are used.
 
 ### Local model
 
