@@ -67,7 +67,7 @@ Neutral greys, one accent colour and plenty of whitespace, so the job data is th
 
 **Design rules**
 
-- Text meets WCAG AA contrast (4.5:1) in both themes. Every screen is checked in light and dark before its pull request opens, with a screenshot of each.
+- Text meets WCAG AA contrast (4.5:1) in both themes. Every screen is checked in light and dark before its pull request opens, with a screenshot of each, shared with Ding directly and never posted on GitHub.
 - One primary button per view; other actions are secondary or ghost buttons.
 - Lists of postings and applications are tables; cards are only for the summaries on Home.
 - No decorative images, gradients or illustrations. Empty states use one icon and one sentence.
