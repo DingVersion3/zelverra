@@ -464,6 +464,20 @@ export function AlertsSettings({ header }: { header?: ReactNode }) {
 
   const status = view.status;
   const email = view.email;
+  const parsedPort = Number.parseInt(port.trim(), 10);
+  const effectiveHost = isOther ? host.trim() : (selectedPreset?.host ?? "");
+  const effectivePort = isOther
+    ? Number.isFinite(parsedPort)
+      ? parsedPort
+      : 0
+    : (selectedPreset?.port ?? 0);
+  const accountMoved =
+    email != null &&
+    (effectiveHost !== email.host ||
+      effectivePort !== email.port ||
+      username.trim() !== email.username);
+  const keepsPassword = Boolean(email?.hasPassword) && !accountMoved;
+  const needsNewPassword = accountMoved && appPassword.trim() === "";
   const busy = action !== null || turningOn || removing || savingAccount;
   const sendTestBusy = action === "send-test";
   const failing = status === AlertStatus.AlertStatusFailing;
@@ -835,7 +849,7 @@ export function AlertsSettings({ header }: { header?: ReactNode }) {
                 autoComplete="off"
                 disabled={savingAccount}
                 placeholder={
-                  email?.hasPassword ? "Saved — leave blank to keep" : "Required"
+                  keepsPassword ? "Saved — leave blank to keep" : "Required"
                 }
                 aria-invalid={fieldErrors.password ? true : undefined}
                 aria-describedby={
@@ -852,9 +866,11 @@ export function AlertsSettings({ header }: { header?: ReactNode }) {
                 id="alerts-password-note"
                 className="text-xs text-muted-foreground"
               >
-                {email?.hasPassword
-                  ? "An app password is saved. Leave this blank to keep the saved one; it is never shown again."
-                  : "Use an app password from your email provider, not your account password."}
+                {accountMoved && email?.hasPassword
+                  ? `The saved app password was for ${email.username} on ${email.host}, so it won't be used here. Enter the app password for this account.`
+                  : keepsPassword
+                    ? "An app password is saved. Leave this blank to keep the saved one; it is never shown again."
+                    : "Use an app password from your email provider, not your account password."}
               </p>
               <FieldError
                 id="alerts-password-error"
@@ -901,7 +917,7 @@ export function AlertsSettings({ header }: { header?: ReactNode }) {
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <Button
               onClick={() => void handleSaveAccount()}
-              disabled={savingAccount || busy}
+              disabled={savingAccount || busy || needsNewPassword}
               aria-busy={savingAccount || undefined}
             >
               {savingAccount ? (
