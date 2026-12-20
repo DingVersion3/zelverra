@@ -56,7 +56,7 @@ LEFT JOIN posting_facts f ON f.content_hash = p.content_hash AND f.schema_versio
 WHERE p.status IN ('found', 'needs_your_call', 'shortlisted')
   AND p.closed_at IS NULL AND p.duplicate_of IS NULL AND p.ghost_flagged_at IS NULL
   AND p.first_seen_at >= sqlc.arg(since)
-  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id)
+  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id AND a.kind <> 'held')
 ORDER BY p.first_seen_at DESC, p.id DESC;
 
 -- name: CountDigestPostings :one
@@ -66,7 +66,12 @@ FROM postings p
 WHERE p.status IN ('found', 'needs_your_call', 'shortlisted')
   AND p.closed_at IS NULL AND p.duplicate_of IS NULL AND p.ghost_flagged_at IS NULL
   AND p.first_seen_at >= sqlc.arg(since)
-  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id);
+  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id AND a.kind <> 'held');
+
+-- name: CountInstantSentSince :one
+-- How many instant alerts went out at or after since, for the hourly cap.
+SELECT count(*) FROM alerts_sent
+WHERE kind = 'instant' AND state = 'sent' AND at >= sqlc.arg(since);
 
 -- name: RecordAlert :exec
 INSERT INTO alerts_sent (posting_id, kind, state, at)

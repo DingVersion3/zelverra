@@ -51,10 +51,17 @@ const digestOverlap = 5 * time.Minute
 // counted.
 const maxDigestListed = 100
 
+// maxInstantPerHour caps instant alerts, so a new Tier 1 source with many
+// near-perfect matches can't flood the inbox or trip the mail provider's
+// sending limits. Matches over the cap go in the next digest.
+const maxInstantPerHour = 5
+
 // Kinds and states in alerts_sent.
 const (
 	alertInstant = "instant"
 	alertDigest  = "digest"
+	// alertHeld: over the hourly cap, so left for the next digest.
+	alertHeld    = "held"
 	alertSent    = "sent"
 	alertPending = "pending"
 )
@@ -341,10 +348,25 @@ func (p *alertPass) sendInstants(ctx context.Context, qs []qualified) error {
 	for _, r := range rows {
 		byID[r.ID] = r
 	}
+	sent, err := p.s.q.CountInstantSentSince(ctx, dbtime.Format(p.s.now().Add(-time.Hour)))
+	if err != nil {
+		return fmt.Errorf("count instant alerts: %w", err)
+	}
+	room := maxInstantPerHour - int(sent)
 	for _, q := range qs {
 		r, ok := byID[q.id]
 		if !ok {
 			continue // removed meanwhile
+		}
+		if !p.failing && room <= 0 {
+			// Over the cap: the digest lists it instead.
+			if err := p.s.q.RecordAlert(ctx, store.RecordAlertParams{
+				PostingID: q.id, Kind: alertHeld, State: alertPending, At: dbtime.Format(p.s.now()),
+			}); err != nil {
+				return fmt.Errorf("hold an instant alert: %w", err)
+			}
+			p.changed = true
+			continue
 		}
 		state := alertPending
 		tried := false
@@ -358,6 +380,7 @@ func (p *alertPass) sendInstants(ctx context.Context, qs []qualified) error {
 				return ctx.Err() // stopped: tried again next time
 			case sendErr == nil:
 				state = alertSent
+				room--
 			}
 			tried = true
 		}

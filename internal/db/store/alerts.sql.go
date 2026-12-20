@@ -16,12 +16,25 @@ FROM postings p
 WHERE p.status IN ('found', 'needs_your_call', 'shortlisted')
   AND p.closed_at IS NULL AND p.duplicate_of IS NULL AND p.ghost_flagged_at IS NULL
   AND p.first_seen_at >= ?1
-  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id)
+  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id AND a.kind <> 'held')
 `
 
 // How many postings ListDigestPostings would return.
 func (q *Queries) CountDigestPostings(ctx context.Context, since string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countDigestPostings, since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countInstantSentSince = `-- name: CountInstantSentSince :one
+SELECT count(*) FROM alerts_sent
+WHERE kind = 'instant' AND state = 'sent' AND at >= ?1
+`
+
+// How many instant alerts went out at or after since, for the hourly cap.
+func (q *Queries) CountInstantSentSince(ctx context.Context, since string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countInstantSentSince, since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -71,7 +84,7 @@ LEFT JOIN posting_facts f ON f.content_hash = p.content_hash AND f.schema_versio
 WHERE p.status IN ('found', 'needs_your_call', 'shortlisted')
   AND p.closed_at IS NULL AND p.duplicate_of IS NULL AND p.ghost_flagged_at IS NULL
   AND p.first_seen_at >= ?2
-  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id)
+  AND NOT EXISTS (SELECT 1 FROM alerts_sent a WHERE a.posting_id = p.id AND a.kind <> 'held')
 ORDER BY p.first_seen_at DESC, p.id DESC
 `
 

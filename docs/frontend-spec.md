@@ -281,7 +281,7 @@ These five screens show the user's own details. OpenCode builds them against fak
 - **Shows:** `AlertService.GetAlerts()`, and `alerts:changed` sends the view again on every change.
   - `status`: no email account yet, off, on, or failing (on, but the last send failed, with `lastError`).
   - The saved account (`email`): provider, server, the address it sends from (`username`) and the address alerts go to (`to`). The app password is never shown; `hasPassword` says one is saved.
-  - Which matches send an instant alert: a Tier 1 company that passes every rule, with nothing waiting in the review queue, not ghost-flagged, and at most one of the posting's skills missing. Every other match goes in the daily digest.
+  - Which matches send an instant alert: a Tier 1 company that passes every rule, with nothing waiting in the review queue, not ghost-flagged, and at most one of the posting's skills missing. At most 5 instant alerts go out an hour; matches over that go in the next digest. Every other match goes in the daily digest.
   - The digest time (`digestTime`, default 08:00), when the next digest is due (`nextDigestAt`), and how many postings are waiting for it (`waitingForDigest`). A note says Zelverra sends only while it is open, and a missed digest goes out on the next start.
   - When the last alert or test went out (`lastSentAt`).
 - **Actions:**
