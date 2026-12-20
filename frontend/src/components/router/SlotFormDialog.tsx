@@ -430,6 +430,43 @@ export function SlotFormDialog({
           {showDetails ? (
             <>
               <div className="space-y-2">
+                <Label htmlFor="slot-api-key">
+                  API key
+                  {keyRequired ? (
+                    <span className="text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  ) : null}
+                </Label>
+                <Input
+                  id="slot-api-key"
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  placeholder={keyPlaceholder}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+                {keepsKey ? (
+                  <p className="text-xs text-muted-foreground">
+                    A key is saved. Leave blank to keep it.
+                  </p>
+                ) : null}
+                {dropsKey ? (
+                  <p className="text-xs text-muted-foreground">
+                    The saved key was for the old address, so it will be
+                    removed. Enter the key for this address if it needs one.
+                  </p>
+                ) : null}
+                {activePreset?.needsKey && activePreset.keyUrl ? (
+                  <p className="text-xs">
+                    <ExternalLink href={activePreset.keyUrl}>
+                      Get an API key
+                    </ExternalLink>
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="slot-model">Model</Label>
                 <div className="flex items-center gap-2">
                   <Input
@@ -533,43 +570,6 @@ export function SlotFormDialog({
                       No models listed. Type the model name.
                     </p>
                   )
-                ) : null}
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="slot-api-key">
-                  API key
-                  {keyRequired ? (
-                    <span className="text-destructive" aria-hidden="true">
-                      *
-                    </span>
-                  ) : null}
-                </Label>
-                <Input
-                  id="slot-api-key"
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  placeholder={keyPlaceholder}
-                  onChange={(event) => setApiKey(event.target.value)}
-                />
-                {keepsKey ? (
-                  <p className="text-xs text-muted-foreground">
-                    A key is saved. Leave blank to keep it.
-                  </p>
-                ) : null}
-                {dropsKey ? (
-                  <p className="text-xs text-muted-foreground">
-                    The saved key was for the old address, so it will be
-                    removed. Enter the key for this address if it needs one.
-                  </p>
-                ) : null}
-                {activePreset?.needsKey && activePreset.keyUrl ? (
-                  <p className="text-xs">
-                    <ExternalLink href={activePreset.keyUrl}>
-                      Get an API key
-                    </ExternalLink>
-                  </p>
                 ) : null}
               </div>
             </>
