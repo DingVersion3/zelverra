@@ -40,6 +40,7 @@ func init() {
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
 	application.RegisterEvent[services.LocalModelView](services.EventLocalModel)
+	application.RegisterEvent[services.AlertsView](services.EventAlerts)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -229,6 +230,8 @@ func main() {
 			application.NewService(consent),
 			application.NewService(copyPanel),
 			application.NewService(localModel),
+			application.NewService(services.NewAlertService(emit)),
+			application.NewService(services.NewFirstRunService()),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

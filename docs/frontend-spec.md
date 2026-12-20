@@ -24,7 +24,8 @@ OpenCode builds every screen. Claude builds every backend service, writes OpenCo
 | First-run resume import | `ImportService` | Yes |
 | Cloud opt-in warning | `ConsentService` | Yes |
 | Copy panel | `CopyPanelService` | Yes |
-| Alerts settings | `AlertService` | Yes |
+| Alerts settings | `AlertService` | No (public job info only) |
+| First-run setup | `FirstRunService`, plus each step's own service | Step 4 only |
 
 Service names are working names until each contract lands in `internal/services/`.
 
@@ -96,6 +97,11 @@ A new user goes through five steps in this order, with a progress indicator. Eve
 3. **AI:** the hardware check, then a local model or cloud slots.
 4. **Resume import:** read by the local model, by a cloud model after the opt-in warning, or kept as plain text, depending on step 3.
 5. **Alerts:** optional; skipping leaves every alert off.
+
+- **Service (phase 8):** `FirstRunService.GetFirstRun()` says whether setup is `done` and which `step` to show, with all five `steps` in order and the `finished` and `skipped` ones for the progress indicator. While `done` is false the app shows first-run setup instead of Home and the sidebar; existing installs and finished setups open on Home.
+- **Moving through it:** `FinishStep(step)` and `SkipStep(step)` return the new view; a Back button calls `GoBack(step)` on the step before. Rules can't be skipped, and finishing it needs at least one saved rule (the backend's error says so). Finishing or skipping the last step opens Home.
+- **Each step reuses its screen's service and parts:** Rules (`RulesService`), Sources (`SourceService`), AI (`LocalModelService` for the hardware check and local model, with an "Use a cloud provider instead" path to Add provider on `RouterService`), Resume import (`ImportService`, `ConsentService`), Alerts (`AlertService`). The step says in one sentence what it is for and where to change it later in Settings.
+- **States:** each step has its own loading, empty and error states, as on its full screen. "Remove all my data" starts first-run setup again.
 
 ### Tray menu
 
@@ -207,14 +213,17 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
 ### AI providers and router
 
 - **Shows:**
-  - The ranked list of slots. Each slot shows its adapter (OpenAI-compatible or Anthropic), model name, base URL, and local or cloud.
+  - The ranked list of slots. Each slot shows its provider name (`Slot.provider`, e.g. "Gemini (Google)"; for any other address, its adapter), model name, base URL, and local or cloud.
   - Its result on the check set (the labelled sample postings shipped with the app): not checked yet, checking, or passed or failed with its score against the pass mark.
   - Its status: available, cooling down with a countdown, key refused, or not checked. Its last error, if any.
   - Above the list, which slot is in use now and how many postings are waiting to be read.
   - The local model's slot (`Slot.managed`), when local models are on. It is created first in the list, since the local model is the default when the computer meets the minimum, and shows a "Local model" badge. It can't be edited or removed here: in place of Edit and Remove it links to the Local model screen, where it is turned off. (The backend refuses `UpdateSlot` and `RemoveSlot` on it with "This slot belongs to the local model. Turn it off on the Local model screen.") It can be reordered and its check set run again like any other slot.
 - **Actions:**
   - Reorder slots by dragging, with up and down buttons for the keyboard.
-  - Add a slot: base URL, optional API key and model name, or API key and model name for Anthropic.
+  - Add a slot (phase 8): first pick a provider from `RouterService.ListProviderPresets()`, shown as a list with each one's name and, where `freeTier` is true, a quiet "Free tier" label.
+    - Picking one fills in the adapter and base URL, and shows a "Get an API key" external link to `keyUrl` when `needsKey` is true. "Other (OpenAI-compatible)" (`custom`) leaves the base URL for the user to type; Ollama needs no key.
+    - Once a key is entered (or none is needed), the model field lists the provider's own models from `ListProviderModels`, with a filter box. If that fails (`ErrModelList`), the field becomes a plain text box and the error shows under it.
+    - The user can still change the base URL and model by hand; the preset only fills them in.
   - Edit a slot: a blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
   - Run the check set again, and remove a slot (not the local model's slot).
   - Key fields are masked and never shown again after saving.
@@ -269,9 +278,20 @@ These five screens show the user's own details. OpenCode builds them against fak
 
 #### Alerts settings
 
-- **Shows:** the email and Telegram channels, each off until the user turns it on, and which matches send an instant alert (a Tier 1 company with a near-perfect match) versus the daily digest.
-- **Actions:** enter the user's own email account or Telegram bot details, and turn each channel on or off. Turning one on asks for confirmation first.
-- **States:** a channel that fails to send shows its error.
+- **Shows:** `AlertService.GetAlerts()`, and `alerts:changed` sends the view again on every change.
+  - `status`: no email account yet, off, on, or failing (on, but the last send failed, with `lastError`).
+  - The saved account (`email`): provider, server, the address it sends from (`username`) and the address alerts go to (`to`). The app password is never shown; `hasPassword` says one is saved.
+  - Which matches send an instant alert: a Tier 1 company that passes every rule, with nothing waiting in the review queue, not ghost-flagged, and at most one of the posting's skills missing. Every other match goes in the daily digest.
+  - The digest time (`digestTime`, default 08:00), when the next digest is due (`nextDigestAt`), and how many postings are waiting for it (`waitingForDigest`). A note says Zelverra sends only while it is open, and a missed digest goes out on the next start.
+  - When the last alert or test went out (`lastSentAt`).
+- **Actions:**
+  - Pick an email provider from `ListEmailPresets()` (Gmail, Yahoo Mail, iCloud Mail, Other). Each shows its `note` and a "How to make an app password" external link to `helpUrl`. Other asks for the server, port and security (TLS or STARTTLS; never unencrypted).
+  - Enter the email address and the app password, and optionally a different address to send alerts to. `SaveEmail` saves without sending; a blank password on a later save keeps the saved one. Errors show under the field they are about.
+  - Send a test email (`SendTestEmail`); the result shows as the last sent time or the error.
+  - Turn alerts on or off (`SetAlertsOn`). Turning them on asks for confirmation first and needs a saved account.
+  - Set the digest time (`SetDigestTime`, 24-hour "HH:MM").
+  - Remove the email account (`RemoveEmail`), with a confirm dialog; this turns alerts off.
+- **States:** loading, no account yet (the form, with alerts off), failing (the error, with Send test email to try again).
 
 ## Shared components
 
@@ -287,4 +307,4 @@ Built once and reused on every screen, so the same thing always looks the same.
 | Loading state | A skeleton of the screen's layout | Every screen |
 | Empty state | One sentence saying why it is empty and the one action that fills it | Every list |
 | Error state | What failed in plain words and a retry button | Every screen |
-| Confirm dialog | Names what will be removed before it goes | Removing a rule, a slot, a source key, the local model, or all of the user's data |
+| Confirm dialog | Names what will be removed before it goes | Removing a rule, a slot, a source key, the local model, the email account, or all of the user's data |

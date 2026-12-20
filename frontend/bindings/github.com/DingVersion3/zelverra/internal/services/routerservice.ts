@@ -39,6 +39,22 @@ export function GetRouter(): $CancellablePromise<$models.RouterView> {
 }
 
 /**
+ * ListProviderModels asks the provider for the models it offers, sorted by
+ * name. It follows the same address rules as a slot (https, or http to
+ * localhost only) and never sends the key anywhere else.
+ */
+export function ListProviderModels($in: $models.ModelListInput): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3061668891, $in);
+}
+
+/**
+ * ListProviderPresets returns the providers for Add provider, "custom" last.
+ */
+export function ListProviderPresets(): $CancellablePromise<$models.ProviderPreset[] | null> {
+    return $Call.ByID(782296583);
+}
+
+/**
  * RemoveSlot removes a slot and its saved key.
  */
 export function RemoveSlot(id: number): $CancellablePromise<void> {

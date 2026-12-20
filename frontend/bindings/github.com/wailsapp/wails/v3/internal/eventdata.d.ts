@@ -12,6 +12,7 @@ import type * as services$0 from "../../../../DingVersion3/zelverra/internal/ser
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "alerts:changed": services$0.AlertsView;
             "import:reading": services$0.ImportReadingEvent;
             "localmodel:changed": services$0.LocalModelView;
             "postings:facts": services$0.FactsReadyEvent;
