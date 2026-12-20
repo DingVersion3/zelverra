@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Link } from "react-router";
 import {
@@ -59,7 +60,14 @@ import { Progress } from "@/components/ui/progress";
 
 type LoadState = "loading" | "error" | "ready";
 
-type Action = "turn-on" | "approve" | "cancel" | "recheck" | "remove" | null;
+type Action =
+  | "turn-on"
+  | "approve"
+  | "cancel"
+  | "recheck"
+  | "remove"
+  | "turn-off"
+  | null;
 
 const linkClass =
   "rounded-sm font-medium text-primary underline underline-offset-4 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -68,10 +76,12 @@ function Section({
   title,
   action,
   children,
+  headingRef,
 }: {
   title: string;
   action?: ReactNode;
   children: ReactNode;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
   const headingId = useId();
   return (
@@ -80,7 +90,12 @@ function Section({
       className="rounded-lg border border-border p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 id={headingId} className="text-base font-semibold text-foreground">
+        <h2
+          id={headingId}
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          className="text-base font-semibold text-foreground focus:outline-none"
+        >
           {title}
         </h2>
         {action}
@@ -162,8 +177,12 @@ function HardwareDetails({ hardware }: { hardware: Hardware }) {
 }
 
 function TierAndModel({ view }: { view: LocalModelView }) {
-  const belowMinimum = view.tier === LocalTier.LocalTierBelowMinimum;
-  const hasModel = Boolean(view.model.label || view.model.name);
+  const displayLabel = view.model.label || view.model.name;
+  const hasModel = Boolean(displayLabel);
+  const modelName =
+    view.model.name && view.model.name !== displayLabel
+      ? view.model.name
+      : "";
   const variant =
     view.tier === LocalTier.LocalTierBelowMinimum
       ? "destructive"
@@ -179,21 +198,15 @@ function TierAndModel({ view }: { view: LocalModelView }) {
       <p className="mt-2 text-sm text-muted-foreground">
         {tierDescription(view.tier)}
       </p>
-      {belowMinimum ? (
-        hasModel ? null : (
-          <p className="mt-4 text-sm text-muted-foreground">
-            No model is matched to this computer.
-          </p>
-        )
-      ) : hasModel ? (
+      {hasModel ? (
         <dl className="mt-4 space-y-3 text-sm">
           <div>
             <dt className="text-muted-foreground">Model</dt>
             <dd className="mt-0.5 font-medium text-foreground">
-              {view.model.label || view.model.name}
-              {view.model.name && view.model.label !== view.model.name ? (
+              {displayLabel}
+              {modelName ? (
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                  ({view.model.name})
+                  ({modelName})
                 </span>
               ) : null}
             </dd>
@@ -242,7 +255,13 @@ function OllamaDetails({ view }: { view: LocalModelView }) {
           {ollamaSourceLabel(ollama.source)}
         </span>
         {ollama.source !== OllamaSource.OllamaSourceNone && ollama.version ? (
-          <Badge variant="muted">Version {ollama.version}</Badge>
+          <Badge
+            variant="muted"
+            className="max-w-full truncate"
+            title={`Version ${ollama.version}`}
+          >
+            Version {ollama.version}
+          </Badge>
         ) : null}
         {ollama.source !== OllamaSource.OllamaSourceNone ? (
           <Badge variant={ollama.running ? "success" : "muted"}>
@@ -272,11 +291,12 @@ function DownloadProgress({
   cancelling: boolean;
   onCancel: () => void;
 }) {
-  const percent = progressPercent(doneBytes, totalBytes);
+  const hasTotal = Number.isFinite(totalBytes) && totalBytes > 0;
+  const percent = hasTotal ? progressPercent(doneBytes, totalBytes) : null;
   const doneText = formatBytes(doneBytes);
-  const totalText = formatBytes(totalBytes);
+  const totalText = hasTotal ? formatBytes(totalBytes) : null;
   return (
-    <div aria-busy="true">
+    <div>
       <p className="flex items-center gap-2 text-sm font-medium text-foreground">
         <Download className="size-4" aria-hidden="true" />
         {label}
@@ -284,15 +304,19 @@ function DownloadProgress({
       <p className="mt-1 text-sm text-muted-foreground">{description}</p>
       <div className="mt-4 max-w-md space-y-2">
         <Progress
-          value={percent}
+          value={hasTotal ? (percent ?? undefined) : undefined}
           aria-label={ariaLabel}
-          aria-valuetext={`${doneText} of ${totalText}`}
+          aria-valuetext={
+            hasTotal && totalText ? `${doneText} of ${totalText}` : doneText
+          }
         />
         <div className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
           <span className="tabular-nums">
-            {doneText} of {totalText}
+            {hasTotal && totalText ? `${doneText} of ${totalText}` : doneText}
           </span>
-          <span className="tabular-nums">{percent}%</span>
+          {percent !== null ? (
+            <span className="tabular-nums">{percent}%</span>
+          ) : null}
         </div>
       </div>
       <div className="mt-4">
@@ -325,8 +349,9 @@ export function LocalModelPage() {
   const [action, setAction] = useState<Action>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const approvalCancelRef = useRef<HTMLButtonElement | null>(null);
+  const statusHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
-  // Every event is newer than any in-flight initial load.
+  // Every event is newer than any in-flight initial load or action reply.
   const eventVersion = useRef(0);
 
   const load = useCallback(async () => {
@@ -362,11 +387,14 @@ export function LocalModelPage() {
   }, []);
 
   const handleTurnOn = async (approveOllama: boolean) => {
+    const version = eventVersion.current;
     setApprovalError(null);
     setAction(approveOllama ? "approve" : "turn-on");
+    let succeeded = false;
     try {
       const updated = await LocalModelService.TurnOn(approveOllama);
-      setView(updated);
+      if (eventVersion.current === version) setView(updated);
+      succeeded = true;
     } catch (err) {
       const message = cleanError(err);
       if (approveOllama) {
@@ -376,28 +404,52 @@ export function LocalModelPage() {
       }
     } finally {
       setAction(null);
+      if (succeeded) statusHeadingRef.current?.focus();
     }
   };
 
   const handleCancel = async () => {
+    const version = eventVersion.current;
     setAction("cancel");
+    let succeeded = false;
     try {
       const updated = await LocalModelService.CancelInstall();
       setApprovalError(null);
-      setView(updated);
+      if (eventVersion.current === version) setView(updated);
+      succeeded = true;
     } catch (err) {
       const message = cleanError(err);
       setApprovalError(message);
       toast.error(message);
     } finally {
       setAction(null);
+      if (succeeded) statusHeadingRef.current?.focus();
+    }
+  };
+
+  const handleTurnOff = async () => {
+    const version = eventVersion.current;
+    setAction("turn-off");
+    try {
+      const updated = await LocalModelService.CancelInstall();
+      setApprovalError(null);
+      if (eventVersion.current === version) setView(updated);
+    } catch (err) {
+      const message = cleanError(err);
+      setApprovalError(message);
+      toast.error(message);
+    } finally {
+      setAction(null);
+      statusHeadingRef.current?.focus();
     }
   };
 
   const handleRecheck = async () => {
+    const version = eventVersion.current;
     setAction("recheck");
     try {
-      setView(await LocalModelService.RecheckHardware());
+      const updated = await LocalModelService.RecheckHardware();
+      if (eventVersion.current === version) setView(updated);
     } catch (err) {
       toast.error(cleanError(err));
     } finally {
@@ -407,16 +459,18 @@ export function LocalModelPage() {
 
   const handleRemove = async () => {
     if (!view) return;
+    const version = eventVersion.current;
     const label = view.model.label || view.model.name;
     setAction("remove");
     try {
       const updated = await LocalModelService.Remove();
-      setView(updated);
+      if (eventVersion.current === version) setView(updated);
       toast.success(`${label} removed.`);
     } catch (err) {
-      throw new Error(cleanError(err));
+      toast.error(cleanError(err));
     } finally {
       setAction(null);
+      statusHeadingRef.current?.focus();
     }
   };
 
@@ -451,9 +505,25 @@ export function LocalModelPage() {
 
   const belowMinimum = view.tier === LocalTier.LocalTierBelowMinimum;
   const modelLabel = view.model.label || view.model.name || "the local model";
+  const modelName =
+    view.model.name && view.model.name !== modelLabel ? view.model.name : "";
+  const shortfalls = view.shortfalls ?? [];
+  const shortfallList =
+    shortfalls.length > 0 ? (
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        {shortfalls.map((shortfall, index) => (
+          <li key={`${shortfall.part}-${index}`}>{shortfall.message}</li>
+        ))}
+      </ul>
+    ) : null;
   const busy = action !== null;
   const approvalOpen =
     view.state === LocalModelState.LocalModelNeedsApproval;
+  const recheckDisabled =
+    busy ||
+    view.state === LocalModelState.LocalModelDownloadingOllama ||
+    view.state === LocalModelState.LocalModelDownloadingModel ||
+    view.state === LocalModelState.LocalModelRemoving;
 
   const handleApprovalOpenChange = (open: boolean) => {
     if (
@@ -468,31 +538,31 @@ export function LocalModelPage() {
 
   let status: ReactNode;
 
-  if (belowMinimum) {
-    status = (
-      <Alert variant="destructive">
-        <TriangleAlert aria-hidden="true" />
-        <AlertTitle>Local models are off</AlertTitle>
-        <AlertDescription>
-          <p>This computer is below the minimum for local models.</p>
-          {(view.shortfalls ?? []).length > 0 ? (
-            <ul className="mt-2 list-disc space-y-1 pl-5">
-              {(view.shortfalls ?? []).map((shortfall, index) => (
-                <li key={`${shortfall.part}-${index}`}>{shortfall.message}</li>
-              ))}
-            </ul>
-          ) : null}
-          <p className="mt-2">
-            Zelverra uses free cloud models instead.{" "}
-            <Link to="/settings/ai-providers" className={linkClass}>
-              Go to AI providers
-            </Link>
-          </p>
-        </AlertDescription>
-      </Alert>
-    );
-  } else if (view.state === LocalModelState.LocalModelOff) {
-    status = (
+  if (view.state === LocalModelState.LocalModelOff) {
+    status = belowMinimum ? (
+      <div>
+        <Alert variant="destructive">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>Local models are off</AlertTitle>
+          <AlertDescription>
+            <p>This computer is below the minimum for local models.</p>
+            {shortfallList}
+            <p className="mt-2">
+              Zelverra uses free cloud models instead.{" "}
+              <Link to="/settings/ai-providers" className={linkClass}>
+                Go to AI providers
+              </Link>
+            </p>
+          </AlertDescription>
+        </Alert>
+        <div className="mt-4">
+          <Button disabled>
+            <Power aria-hidden="true" />
+            Turn on local models
+          </Button>
+        </div>
+      </div>
+    ) : (
       <div>
         <p className="text-sm text-muted-foreground">
           {view.ollama.source === OllamaSource.OllamaSourceExisting
@@ -597,8 +667,8 @@ export function LocalModelPage() {
                 This removes{" "}
                 <span className="font-semibold text-foreground">
                   {modelLabel}
-                </span>{" "}
-                ({view.model.name}) and drops its AI slot.
+                </span>
+                {modelName ? ` (${modelName})` : ""} and drops its AI slot.
                 {privateCopy
                   ? " Zelverra's private copy of Ollama is removed too."
                   : view.ollama.source === OllamaSource.OllamaSourceExisting
@@ -614,6 +684,8 @@ export function LocalModelPage() {
       </div>
     );
   } else if (view.state === LocalModelState.LocalModelFailed) {
+    const privateCopy =
+      view.ollama.source === OllamaSource.OllamaSourcePrivate;
     status = (
       <div>
         <Alert variant="destructive">
@@ -625,7 +697,7 @@ export function LocalModelPage() {
             </p>
           </AlertDescription>
         </Alert>
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button
             onClick={() => void handleTurnOn(false)}
             disabled={busy}
@@ -638,12 +710,37 @@ export function LocalModelPage() {
             )}
             Try again
           </Button>
+          <ConfirmDialog
+            triggerLabel="Turn off and delete"
+            triggerAriaLabel={`Turn off and delete ${modelLabel}`}
+            triggerVariant="outline"
+            triggerSize="default"
+            triggerDisabled={busy}
+            title="Turn off and delete the local model?"
+            description={
+              <>
+                This deletes{" "}
+                <span className="font-semibold text-foreground">
+                  {modelLabel}
+                </span>
+                {modelName ? ` (${modelName})` : ""} and drops its AI slot.
+                {privateCopy
+                  ? " Zelverra's private copy of Ollama is removed too."
+                  : view.ollama.source === OllamaSource.OllamaSourceExisting
+                    ? " Your own Ollama stays."
+                    : ""}
+              </>
+            }
+            confirmLabel="Turn off and delete"
+            busy={action === "turn-off"}
+            onConfirm={handleTurnOff}
+          />
         </div>
       </div>
     );
   } else {
     status = (
-      <div aria-busy="true">
+      <div>
         <p className="flex items-center gap-2 text-sm font-medium text-foreground">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
           Removing the local model…
@@ -659,12 +756,58 @@ export function LocalModelPage() {
     );
   }
 
+  if (belowMinimum && view.state !== LocalModelState.LocalModelOff) {
+    status = (
+      <div className="space-y-4">
+        <Alert>
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>
+            This computer is below the minimum for local models
+          </AlertTitle>
+          <AlertDescription>{shortfallList}</AlertDescription>
+        </Alert>
+        {status}
+      </div>
+    );
+  }
+
+  let announcement: string;
+  switch (view.state) {
+    case LocalModelState.LocalModelDownloadingOllama:
+      announcement = "Download started: Ollama.";
+      break;
+    case LocalModelState.LocalModelDownloadingModel:
+      announcement = `Download started: ${modelLabel}.`;
+      break;
+    case LocalModelState.LocalModelReady:
+      announcement = `${modelLabel} is ready. Local models are on.`;
+      break;
+    case LocalModelState.LocalModelFailed:
+      announcement = `Couldn't set up the local model. ${
+        view.error || "The install failed. Try again."
+      }`;
+      break;
+    case LocalModelState.LocalModelRemoving:
+      announcement = "Removing the local model.";
+      break;
+    case LocalModelState.LocalModelNeedsApproval:
+      announcement = "Waiting for your approval to install Ollama.";
+      break;
+    default:
+      announcement = "Local models are off.";
+      break;
+  }
+
   return (
     <div className="p-6 md:p-8">
       {header}
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
       <div className="max-w-3xl space-y-6">
         <Section
           title="Local models"
+          headingRef={statusHeadingRef}
           action={
             <Badge variant="muted">
               <HardDrive aria-hidden="true" />
@@ -682,7 +825,7 @@ export function LocalModelPage() {
               variant="outline"
               size="sm"
               onClick={() => void handleRecheck()}
-              disabled={busy}
+              disabled={recheckDisabled}
               aria-busy={action === "recheck" || undefined}
             >
               {action === "recheck" ? (
@@ -719,8 +862,10 @@ export function LocalModelPage() {
             <DialogTitle>Install Ollama for local models?</DialogTitle>
             <DialogDescription>
               Ollama is needed to run {modelLabel} on this computer. Zelverra
-              will download its own private copy of Ollama (
-              {formatBytes(view.ollama.downloadBytes)}).
+              will download its own private copy of Ollama
+              {view.ollama.downloadBytes > 0
+                ? ` (${formatBytes(view.ollama.downloadBytes)}).`
+                : "."}
             </DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
