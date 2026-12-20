@@ -8,6 +8,32 @@ import (
 	"database/sql"
 )
 
+type AlertSetting struct {
+	ID           int64
+	Enabled      int64
+	PresetID     string
+	Host         string
+	Port         int64
+	Security     string
+	Username     string
+	ToAddress    string
+	HasPassword  int64
+	DigestTime   string
+	OnSince      sql.NullString
+	LastSentAt   sql.NullString
+	LastError    string
+	DigestSince  sql.NullString
+	DigestSlot   sql.NullString
+	DigestFailed int64
+}
+
+type AlertsSent struct {
+	PostingID int64
+	Kind      string
+	State     string
+	At        string
+}
+
 type CloudConsent struct {
 	Fingerprint string
 	GivenAt     string

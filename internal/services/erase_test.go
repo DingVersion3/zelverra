@@ -31,6 +31,7 @@ type eraseEnv struct {
 	starts   atomic.Int32
 	settings *SettingsService
 	home     *HomeService
+	alerts   *AlertService
 }
 
 func newEraseEnv(t *testing.T) *eraseEnv {
@@ -52,9 +53,11 @@ func newEraseEnv(t *testing.T) *eraseEnv {
 	})
 	e.bg.Start()
 	t.Cleanup(func() { e.bg.Stop() })
+	e.alerts = NewAlertService(e.conn, e.sec, nil)
+	e.alerts.mail = acceptAllMail{}
 	e.settings = NewSettingsService(e.conn, e.sec, e.reg,
 		e.bg.EraseHook(), PollerEraseHook(e.poller), SourceEraseHook(e.sources), PersonalEraseHook(p),
-		RouterEraseHook(e.rs, e.router), ExtractionEraseHook(e.worker))
+		RouterEraseHook(e.rs, e.router), ExtractionEraseHook(e.worker), AlertsEraseHook(e.alerts))
 	e.home = NewHomeService(e.conn, func(context.Context) (int, error) { return 0, nil }, e.router.Now)
 	return e
 }
@@ -109,6 +112,13 @@ func (e *eraseEnv) seed(t *testing.T) {
 	e.exec(t, `INSERT INTO personal_files (kind, name, format, size, content, text, text_found, imported_at) VALUES ('resume', x'01', 'text', 1, x'02', x'03', 1, ?)`, now)
 	e.exec(t, `INSERT INTO import_reading (id, state, updated_at) VALUES (1, 'done', ?)`, now)
 	e.exec(t, `INSERT INTO cloud_consent (fingerprint, given_at) VALUES ('anthropic|https://api.example.com|made-up', ?)`, now)
+	if _, err := e.alerts.SaveEmail(ctx, EmailAccountInput{PresetID: "gmail", Username: "robin.vale@example.com", AppPassword: "made-up-" + "app-password"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.alerts.SetAlertsOn(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `INSERT INTO alerts_sent (posting_id, kind, state, at) VALUES (?, 'instant', 'sent', ?)`, pid, now)
 	e.exec(t, `INSERT INTO secret_fallback (name, nonce, ciphertext) VALUES ('made.up', x'00', x'00')`)
 	e.sec.m["made.up.other"] = "made-up-" + "stray-value"
 }
