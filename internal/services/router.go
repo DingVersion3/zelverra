@@ -97,6 +97,10 @@ type Slot struct {
 	// Managed: the local model fills this slot. The Local model screen
 	// adds, moves and removes it; UpdateSlot and RemoveSlot refuse it.
 	Managed bool `json:"managed"`
+	// Provider is the named provider the slot's address belongs to (see
+	// ListProviderPresets), e.g. "Gemini (Google)"; empty for any other
+	// address.
+	Provider string `json:"provider"`
 }
 
 // SlotCheck is a slot's result on the check set.
@@ -640,6 +644,7 @@ func (s *RouterService) view(ctx context.Context, r store.ProviderSlot, now time
 		ID: r.ID, Rank: int(r.Rank), Adapter: SlotAdapter(r.Adapter), BaseURL: r.BaseUrl, Model: r.Model,
 		Local: ai.IsLocal(ai.Adapter(r.Adapter), r.BaseUrl), HasKey: hasKey, LastError: r.LastError,
 		Check: SlotCheck{State: CheckState(r.CheckState)}, Managed: r.Managed != 0,
+		Provider: providerName(SlotAdapter(r.Adapter), r.BaseUrl),
 	}
 	if sl.Check.State == CheckRunning && !s.running(r.ID) {
 		// Left over from a run the app quit during.
