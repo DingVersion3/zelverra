@@ -166,6 +166,7 @@ func main() {
 	})
 
 	sourceService := services.NewSourceService(conn, registry, checker, secretStore, emit)
+	firstRun := services.NewFirstRunService(conn)
 
 	// "Remove all my data" holds these in this order (and releases them in
 	// reverse): the loops first, since extraction can start a check-set
@@ -181,6 +182,9 @@ func main() {
 		services.PersonalEraseHook(personal),
 		services.RouterEraseHook(routerService, aiRouter),
 		services.ExtractionEraseHook(extractor),
+		// Last: its Reset saves a fresh first-run start once the data is
+		// gone.
+		services.FirstRunEraseHook(firstRun),
 	)
 
 	settings.Rescore = scorer.Wake
@@ -231,7 +235,7 @@ func main() {
 			application.NewService(copyPanel),
 			application.NewService(localModel),
 			application.NewService(services.NewAlertService(emit)),
-			application.NewService(services.NewFirstRunService()),
+			application.NewService(firstRun),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

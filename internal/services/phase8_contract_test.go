@@ -105,7 +105,8 @@ func TestAlertsContract(t *testing.T) {
 
 func TestFirstRunContract(t *testing.T) {
 	ctx := context.Background()
-	s := NewFirstRunService()
+	e := newEnv(t)
+	s := NewFirstRunService(e.conn)
 	v, err := s.GetFirstRun(ctx)
 	if err != nil || v.Done || v.Step != FirstRunRules || len(v.Steps) != 5 {
 		t.Fatalf("fresh = %+v, %v", v, err)
@@ -118,6 +119,12 @@ func TestFirstRunContract(t *testing.T) {
 	}
 	if _, err := s.FinishStep(ctx, "bogus"); !errors.Is(err, ErrFirstRunStep) {
 		t.Errorf("bogus step = %v", err)
+	}
+	if _, err := s.FinishStep(ctx, FirstRunRules); !errors.Is(err, ErrFirstRunNotRules) {
+		t.Errorf("rules with none saved = %v", err)
+	}
+	if _, err := NewRulesService(e.conn, e.postings.store).AddRule(ctx, RuleInput{Kind: RuleTitleInclude, Value: "Engineer"}); err != nil {
+		t.Fatal(err)
 	}
 	if v, _ = s.FinishStep(ctx, FirstRunRules); v.Step != FirstRunSources {
 		t.Fatalf("after rules = %+v", v)
