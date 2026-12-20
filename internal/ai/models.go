@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -88,6 +89,11 @@ func listOpenAIModels(ctx context.Context, cfg SlotConfig, hc *http.Client) ([]s
 	if resp.StatusCode/100 != 2 {
 		return nil, p.statusError(resp.StatusCode, resp.Header, body)
 	}
+	return parseOpenAIModels(body, p.key)
+}
+
+// parseOpenAIModels reads an OpenAI list models reply and tidies the IDs.
+func parseOpenAIModels(body []byte, key string) ([]string, error) {
 	var list openAIModelList
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, &OutputError{Err: errors.New("the model list is not the expected JSON")}
@@ -99,7 +105,7 @@ func listOpenAIModels(ctx context.Context, cfg SlotConfig, hc *http.Client) ([]s
 	for _, m := range list.Data {
 		ids = append(ids, m.ID)
 	}
-	return tidyModels(ids, p.key)
+	return tidyModels(ids, key)
 }
 
 func listAnthropicModels(ctx context.Context, cfg SlotConfig, hc *http.Client, opts ...option.RequestOption) ([]string, error) {
@@ -132,7 +138,7 @@ func tidyModels(ids []string, key string) ([]string, error) {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
-		if id == "" || len(id) > maxModelID || strings.ContainsFunc(id, unicode.IsControl) {
+		if id == "" || len(id) > maxModelID || strings.ContainsFunc(id, oddModelRune) {
 			continue
 		}
 		// A server could echo the key back as a "model"; never show it.
@@ -150,4 +156,12 @@ func tidyModels(ids []string, key string) ([]string, error) {
 		return nil, &OutputError{Err: errors.New("the provider listed no models")}
 	}
 	return out, nil
+}
+
+// oddModelRune is a rune no model ID may hold: a control character, a line
+// or paragraph separator, an invisible format character such as a
+// right-to-left override (which could make one name look like another on
+// screen), or U+FFFD, which marks bytes that weren't UTF-8.
+func oddModelRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) || r == utf8.RuneError
 }

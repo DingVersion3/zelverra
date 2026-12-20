@@ -33,7 +33,7 @@ var ErrAddress = errors.New("not a plain email address")
 // header: line breaks and other control characters in the subject become
 // spaces, and the body is encoded. from and to must be plain addresses.
 func Build(from, to string, date time.Time, m Message) ([]byte, error) {
-	if !validAddress(from) || !validAddress(to) {
+	if !ValidAddress(from) || !ValidAddress(to) {
 		return nil, ErrAddress
 	}
 	id, err := messageID(from)
@@ -145,12 +145,22 @@ func messageID(from string) (string, error) {
 	return "<" + hex.EncodeToString(r[:]) + ".zelverra@" + domain + ">", nil
 }
 
-// validAddress accepts a bare address with no display name, no spaces and
-// no control characters.
-func validAddress(s string) bool {
-	if s == "" || len(s) > 254 || strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+// ValidAddress reports whether s is a bare address with no display name
+// and no spaces, line breaks, control or invisible formatting characters
+// of any script (net/mail on its own accepts a no-break space or U+2028),
+// at most 254 bytes long.
+func ValidAddress(s string) bool {
+	if s == "" || len(s) > 254 || !utf8.ValidString(s) || strings.IndexFunc(s, oddAddressRune) >= 0 {
 		return false
 	}
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Name == "" && a.Address == s
+}
+
+// oddAddressRune is a rune no address may hold: a space or line break of
+// any kind, a control character, or an invisible format character such
+// as a right-to-left override.
+func oddAddressRune(r rune) bool {
+	return r <= ' ' || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) ||
+		unicode.In(r, unicode.Zs, unicode.Zl, unicode.Zp, unicode.Cf)
 }

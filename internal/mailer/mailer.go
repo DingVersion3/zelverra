@@ -155,7 +155,7 @@ func IsKind(err error, k Kind) bool {
 // Send sends msg, built with Build, from a.Username to a.To.
 func (c *Client) Send(ctx context.Context, a Account, msg []byte) (err error) {
 	fail := func(k Kind, cause error) error { return &Error{Kind: k, Host: a.Host, err: cause} }
-	if !validAddress(a.Username) || !validAddress(a.To) {
+	if !ValidAddress(a.Username) || !ValidAddress(a.To) {
 		return fail(KindAddress, nil)
 	}
 	if a.Host == "" || strings.ContainsAny(a.Host, " \t\r\n/@") || a.Port < 1 || a.Port > 65535 {

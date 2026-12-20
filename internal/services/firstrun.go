@@ -212,24 +212,37 @@ func (s *FirstRunService) loadLocked(ctx context.Context) (firstRunState, error)
 	if err != nil {
 		return firstRunState{}, fmt.Errorf("read first-run setup: %w", err)
 	}
+	return parseFirstRunState(v)
+}
+
+// parseFirstRunState reads a saved firstRunState. It drops anything that
+// isn't a step or is listed twice, and a skipped rules step (rules can't
+// be skipped), so a damaged value can't finish setup early. A state not
+// done with every step listed reopens the last step, so there is always a
+// step to show.
+func parseFirstRunState(v string) (firstRunState, error) {
 	var st firstRunState
 	if err := json.Unmarshal([]byte(v), &st); err != nil {
 		return firstRunState{}, fmt.Errorf("read first-run setup: %w", err)
 	}
-	// Drop anything that isn't a step (or is listed twice), so a damaged
-	// value can't finish setup early.
 	seen := map[FirstRunStep]bool{}
-	clean := func(l []FirstRunStep) []FirstRunStep {
+	clean := func(l []FirstRunStep, skipped bool) []FirstRunStep {
 		out := []FirstRunStep{}
 		for _, x := range l {
-			if slices.Contains(firstRunSteps, x) && !seen[x] {
+			if slices.Contains(firstRunSteps, x) && !seen[x] && !(skipped && x == FirstRunRules) {
 				seen[x] = true
 				out = append(out, x)
 			}
 		}
 		return out
 	}
-	st.Finished, st.Skipped = clean(st.Finished), clean(st.Skipped)
+	st.Finished = clean(st.Finished, false)
+	st.Skipped = clean(st.Skipped, true)
+	if !st.Done && len(st.Finished)+len(st.Skipped) == len(firstRunSteps) {
+		last := firstRunSteps[len(firstRunSteps)-1]
+		drop := func(x FirstRunStep) bool { return x == last }
+		st.Finished, st.Skipped = slices.DeleteFunc(st.Finished, drop), slices.DeleteFunc(st.Skipped, drop)
+	}
 	return st, nil
 }
 

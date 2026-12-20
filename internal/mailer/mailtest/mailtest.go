@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"io"
 	"math/big"
 	"net"
 	"strings"
@@ -32,7 +33,34 @@ const (
 	// NoStartTLS: plain only, never offers STARTTLS, but offers AUTH in
 	// the clear, as a hostile or broken server might.
 	NoStartTLS
+	// BadStartTLS offers STARTTLS and says go ahead, then sends bytes
+	// that aren't a TLS handshake.
+	BadStartTLS
+	// Silent accepts the connection and never says anything.
+	Silent
+	// EndlessGreeting sends a greeting line that never ends.
+	EndlessGreeting
+	// EndlessReply greets normally, then answers EHLO with a many-line
+	// reply that never ends.
+	EndlessReply
+	// SilentAfterHello answers EHLO, then never answers again.
+	SilentAfterHello
 )
+
+// endless writes the same line, or the same unfinished line, until the
+// client goes away, and returns how many bytes it wrote.
+func endless(c net.Conn, prefix, line string) int64 {
+	n, _ := c.Write([]byte(prefix))
+	total := int64(n)
+	chunk := []byte(strings.Repeat(line, 4096/len(line)+1))
+	for {
+		n, err := c.Write(chunk)
+		total += int64(n)
+		if err != nil {
+			return total
+		}
+	}
+}
 
 // Message is one accepted message.
 type Message struct {
@@ -57,6 +85,7 @@ type Server struct {
 	messages []Message
 	commands []string // every command line received, logins included
 	logins   int
+	flooded  int64
 	failMail bool
 	wg       sync.WaitGroup
 }
@@ -101,6 +130,20 @@ func (s *Server) Commands() []string {
 	return append([]string(nil), s.commands...)
 }
 
+// Flooded is how many bytes the endless modes wrote before the client
+// went away.
+func (s *Server) Flooded() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flooded
+}
+
+func (s *Server) addFlooded(n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flooded += n
+}
+
 // Logins counts login attempts.
 func (s *Server) Logins() int {
 	s.mu.Lock()
@@ -134,6 +177,14 @@ func (s *Server) session(c net.Conn) {
 			return
 		}
 		c, secure = tc, true
+	}
+	switch s.mode {
+	case Silent:
+		_, _ = io.Copy(io.Discard, c)
+		return
+	case EndlessGreeting:
+		s.addFlooded(endless(c, "220 ", "x"))
+		return
 	}
 	r := bufio.NewReader(c)
 	w := bufio.NewWriter(c)
@@ -170,8 +221,15 @@ func (s *Server) session(c net.Conn) {
 		}
 		switch verb {
 		case "EHLO", "HELO":
+			switch s.mode {
+			case EndlessReply:
+				s.addFlooded(endless(c, "", "250-mailtest says hello again\r\n"))
+				return
+			case SilentAfterHello:
+				defer func() { _, _ = io.Copy(io.Discard, c) }()
+			}
 			lines := []string{"250-mailtest"}
-			if s.mode == StartTLS && !secure {
+			if (s.mode == StartTLS || s.mode == BadStartTLS || s.mode == SilentAfterHello) && !secure {
 				lines = append(lines, "250-STARTTLS")
 			}
 			if secure || s.mode == NoStartTLS {
@@ -180,6 +238,14 @@ func (s *Server) session(c net.Conn) {
 			lines = append(lines, "250 8BITMIME")
 			reply(lines...)
 		case "STARTTLS":
+			if s.mode == SilentAfterHello {
+				return // the deferred copy keeps the line open, silent
+			}
+			if s.mode == BadStartTLS {
+				reply("220 go ahead")
+				_, _ = c.Write([]byte("this is not a TLS handshake\r\n"))
+				return
+			}
 			if s.mode != StartTLS || secure {
 				reply("502 not offered")
 				continue
