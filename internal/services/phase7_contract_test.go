@@ -712,6 +712,13 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 		ready.Progress != (LocalProgress{}) || ready.Error != "" || ready.SlotID == 0 || ready.Model.Name != "qwen3.5:4b" {
 		t.Errorf("ready = %+v", ready)
 	}
+	// Installed on a GPU computer, the view still says it runs on the GPU.
+	if !ready.Model.OnGPU {
+		t.Errorf("ready model = %+v, want OnGPU", ready.Model)
+	}
+	if got, err := le.s.GetLocalModel(ctx); err != nil || got.Model != ready.Model {
+		t.Errorf("GetLocalModel model = %+v, %v; want %+v", got.Model, err, ready.Model)
+	}
 	if le.mgr.ctxLen != 8192 {
 		t.Errorf("context length = %d, want 8192", le.mgr.ctxLen)
 	}
