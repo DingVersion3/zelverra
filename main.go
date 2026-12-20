@@ -118,6 +118,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Its slot is a port on 127.0.0.1 that any program here could listen
+	// on while Zelverra's Ollama isn't: the router (and the resume reader,
+	// through AppPersonalDeps) uses the slot only while the local model's
+	// Ollama is confirmed running at its address. Set before anything
+	// starts: until ResumeLocalModel confirms it, the slot is not used.
+	aiRouter.SetManagedLive(services.LocalModelLive(localModel))
 
 	// Personal data is sealed with a key kept in the credential store; if
 	// the key is missing or different, the data opens locked rather than

@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -703,5 +706,89 @@ func TestFingerprintPath(t *testing.T) {
 	}
 	if fp("https://api.example.com/V1") == fp("https://api.example.com/v1") {
 		t.Error("paths are case-sensitive")
+	}
+}
+
+// TestRouterSkipsManagedSlotNotLive: the managed slot points at a loopback
+// port that only counts as the local model while the gate says its Ollama
+// runs there. Otherwise the router skips it like a slot cooling down, for
+// every request, personal or not, and never dials its address.
+func TestRouterSkipsManagedSlotNotLive(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.Error(w, "an impostor", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	managedURL := srv.URL + "/v1"
+
+	e := newRouterEnv(t)
+	real := e.ai.factory
+	e.r.factory = func(c SlotConfig) (Provider, error) {
+		if c.BaseURL == managedURL {
+			return NewProvider(c, nil)
+		}
+		return real(c)
+	}
+	ctx := context.Background()
+	row, err := e.q.CreateManagedSlot(ctx, store.CreateManagedSlotParams{BaseUrl: managedURL, Model: "zelverra/m:1b", CreatedAt: dbtime.Format(e.now)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetSlotCheck(ctx, store.SetSlotCheckParams{CheckState: CheckPassed, ID: row.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.ParkSlotRanks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetSlotRank(ctx, store.SetSlotRankParams{Rank: 1, ID: row.ID}); err != nil {
+		t.Fatal(err)
+	}
+	fallback := e.slot(t, AdapterOpenAI, "http://192.168.1.20:11434/v1", "home")
+	if err := e.q.SetSlotRank(ctx, store.SetSlotRankParams{Rank: 2, ID: fallback}); err != nil {
+		t.Fatal(err)
+	}
+
+	var live atomic.Value // the base URL the gate calls live
+	live.Store("")
+	var asked atomic.Int64
+	gate := func(baseURL string) bool { asked.Add(1); return baseURL == live.Load().(string) }
+
+	for name, set := range map[string]func(){
+		"no gate":       func() {},
+		"gate says no":  func() { e.r.SetManagedLive(gate) },
+		"other address": func() { live.Store("http://127.0.0.1:1/v1") },
+	} {
+		set()
+		for _, personal := range []bool{false, true} {
+			rep, err := e.do(t, Request{Personal: personal})
+			if err != nil || rep.SlotID != fallback {
+				t.Fatalf("%s, personal %v: Do = %+v, %v; want the fallback slot", name, personal, rep, err)
+			}
+		}
+		if _, err := e.r.ForSlot(row.ID).Do(ctx, Request{}, nil); !errors.Is(err, ErrNotLive) {
+			t.Fatalf("%s: ForSlot = %v, want ErrNotLive", name, err)
+		}
+		if n := hits.Load(); n != 0 {
+			t.Fatalf("%s: the managed slot's address was dialled %d times", name, n)
+		}
+	}
+	if asked.Load() == 0 {
+		t.Fatal("the gate was never asked")
+	}
+	if r := e.row(t, row.ID); r.CooldownUntil.Valid || r.LastError != "" {
+		t.Errorf("a slot that was skipped recorded a failure: %+v", r)
+	}
+	if !e.r.Live(e.row(t, fallback)) {
+		t.Error("a slot the user added is not live")
+	}
+
+	// Live: the router uses it (the fake answers 503, so it fails over).
+	live.Store(managedURL)
+	if !e.r.Live(e.row(t, row.ID)) {
+		t.Fatal("Live = false with the gate open")
+	}
+	if rep, err := e.do(t, Request{}); err != nil || rep.SlotID != fallback || hits.Load() == 0 {
+		t.Fatalf("live: Do = %+v, %v after %d hits", rep, err, hits.Load())
 	}
 }

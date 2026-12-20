@@ -1754,7 +1754,8 @@ export interface Slot {
 
     /**
      * CooldownUntil is when a cooling-down slot is tried again (RFC 3339);
-     * empty otherwise.
+     * empty otherwise, and also for the managed slot while the local
+     * model's Ollama isn't running: it is cooling down until it runs.
      */
     "cooldownUntil": string;
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -431,5 +432,98 @@ func TestStartContextLength(t *testing.T) {
 		if err := m.Stop(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestOnExitReportsCrash: a copy that dies without Stop is reported once,
+// and its address is no longer handed out; a Stop is not reported.
+func TestOnExitReportsCrash(t *testing.T) {
+	m := installedManager(t)
+	exits := make(chan struct{}, 4)
+	m.OnExit(func() { exits <- struct{}{} })
+	if _, err := m.Start(t.Context()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	m.mu.Lock()
+	p := m.proc
+	m.mu.Unlock()
+	if err := p.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the crash was not reported")
+	}
+	if m.Addr() != "" || m.Running() {
+		t.Fatal("a dead copy still has an address")
+	}
+
+	if _, err := m.Start(t.Context()); err != nil {
+		t.Fatalf("start again: %v", err)
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exits:
+		t.Fatal("a Stop was reported as a crash")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestStartRefusesPortSquatter: another program (this test) listens on
+// the copy's port and answers as the pinned Ollama before the copy can.
+// On Linux, Start sees the socket is not the copy's and refuses it.
+func TestStartRefusesPortSquatter(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the socket owner check needs /proc")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"` + PinnedVersion + `"}`))
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	m := installedManager(t)
+	m.extraEnv = []string{"FAKE_MODE=no-listen"}
+	m.forcePort = l.Addr().(*net.TCPAddr).Port
+	if _, err := m.Start(t.Context()); !errors.Is(err, errNotOwner) {
+		t.Fatalf("start = %v, want errNotOwner", err)
+	}
+	if m.Running() || m.Addr() != "" {
+		t.Fatal("Start kept a copy whose port another program holds")
+	}
+}
+
+func TestCheckListener(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the socket owner check needs /proc")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+	if err := checkListener(port, os.Getpid()); err != nil {
+		t.Fatalf("our own listener: %v", err)
+	}
+	// Another process (a different pid) does not hold it.
+	other := exec.Command("sleep", "5")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	if err := checkListener(port, other.Process.Pid); !errors.Is(err, errNotOwner) {
+		t.Fatalf("someone else's listener = %v, want errNotOwner", err)
+	}
+	l.Close()
+	if err := checkListener(port, os.Getpid()); !errors.Is(err, errNotOwner) {
+		t.Fatalf("no listener = %v, want errNotOwner", err)
 	}
 }

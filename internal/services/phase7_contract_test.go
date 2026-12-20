@@ -2,12 +2,15 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +67,29 @@ type fakeAPI struct {
 	// fail with this Ollama error.
 	created     []fakeCreate
 	createError string
+	// info is each model's settings, as /api/show gives them; its digest
+	// is worked out from them.
+	info map[string]fakeModel
+	// down makes /api/version fail, as when nothing runs there.
+	down bool
+}
+
+// fakeModel is a model's settings in the fake.
+type fakeModel struct {
+	Params   map[string][]string
+	Template string
+	System   string
+}
+
+// baseModel is what a pulled model looks like in the fake.
+func baseModel() fakeModel {
+	return fakeModel{Params: map[string][]string{"stop": {`"<|im_end|>"`}}, Template: "{{ .Prompt }}"}
+}
+
+func (m fakeModel) digest() string {
+	b, _ := json.Marshal(m)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // fakeCreate is one POST /api/create.
@@ -74,21 +100,54 @@ type fakeCreate struct {
 
 func newFakeAPI(t *testing.T) *fakeAPI {
 	t.Helper()
-	f := &fakeAPI{models: map[string]bool{}}
+	f := &fakeAPI{models: map[string]bool{}, info: map[string]fakeModel{}}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		down := f.down
+		f.mu.Unlock()
+		if down {
+			http.Error(w, "nothing here", http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"version":"0.40.1"}`)
+	})
 	mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		type m struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
 		}
 		out := struct {
 			Models []m `json:"models"`
 		}{Models: []m{}}
 		for name := range f.models {
-			out.Models = append(out.Models, m{name})
+			out.Models = append(out.Models, m{name, f.modelInfo(name).digest()})
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !f.models[req.Model] {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.Model)
+			return
+		}
+		info := f.modelInfo(req.Model)
+		var params []string
+		for name, values := range info.Params {
+			for _, v := range values {
+				params = append(params, fmt.Sprintf("%-30s %s", name, v))
+			}
+		}
+		slices.Sort(params)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"parameters": strings.Join(params, "\n"), "template": info.Template, "system": info.System,
+		})
 	})
 	mux.HandleFunc("POST /api/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Model string }
@@ -139,6 +198,15 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 			fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.From)
 		default:
 			f.models[req.Model] = true
+			from := f.modelInfo(req.From)
+			made := fakeModel{Params: map[string][]string{}, Template: from.Template, System: from.System}
+			for k, v := range from.Params {
+				made.Params[k] = v
+			}
+			if req.Parameters.NumCtx != 0 {
+				made.Params["num_ctx"] = []string{strconv.Itoa(req.Parameters.NumCtx)}
+			}
+			f.info[req.Model] = made
 			fmt.Fprintln(w, `{"status":"using existing layer sha256:aaa"}`)
 			fmt.Fprintln(w, `{"status":"success"}`)
 		}
@@ -148,6 +216,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		delete(f.models, req.Model)
+		delete(f.info, req.Model)
 		f.deleted = append(f.deleted, req.Model)
 		f.mu.Unlock()
 	})
@@ -163,6 +232,35 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	t.Cleanup(f.srv.Close)
 	f.addr = strings.TrimPrefix(f.srv.URL, "http://")
 	return f
+}
+
+// modelInfo is name's settings: a pulled model's unless set. f.mu must be
+// held.
+func (f *fakeAPI) modelInfo(name string) fakeModel {
+	if m, ok := f.info[name]; ok {
+		return m
+	}
+	return baseModel()
+}
+
+// tamper replaces model's settings, as another program on the computer
+// could with /api/create.
+func (f *fakeAPI) tamper(model string, m fakeModel) {
+	f.mu.Lock()
+	f.info[model] = m
+	f.mu.Unlock()
+}
+
+func (f *fakeAPI) settings(model string) fakeModel {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modelInfo(model)
+}
+
+func (f *fakeAPI) setDown(down bool) {
+	f.mu.Lock()
+	f.down = down
+	f.mu.Unlock()
 }
 
 func (f *fakeAPI) blockPulls() {
@@ -192,6 +290,7 @@ func (f *fakeAPI) creates() []fakeCreate {
 func (f *fakeAPI) removeModel(name string) {
 	f.mu.Lock()
 	delete(f.models, name)
+	delete(f.info, name)
 	f.mu.Unlock()
 }
 
@@ -232,6 +331,24 @@ type fakeMgr struct {
 	installs, starts, stops, removes int
 	preferred                        []int
 	ctxLen                           int
+	onExit                           func()
+}
+
+func (m *fakeMgr) OnExit(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onExit = fn
+}
+
+// crash stops the copy without Stop, as when it crashes, and reports it.
+func (m *fakeMgr) crash() {
+	m.mu.Lock()
+	m.addr = ""
+	fn := m.onExit
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (m *fakeMgr) setInstall(fn func(ctx context.Context, progress func(ollama.Progress)) error) {
@@ -392,11 +509,13 @@ func (le *localEnv) newService(mgr *fakeMgr) (*LocalModelService, *localEvents) 
 			return []ollama.Asset{{Name: "ollama-test.tgz", Size: testOllamaBytes}}, nil
 		},
 		pull: ollama.Pull, create: ollama.Create, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
+		show: ollama.Show, digest: ollama.Digest, version: ollama.ServerVersion,
 	}
 	s, err := newLocalModelService(context.Background(), le.e.conn, le.rs, ev.emit, le.t.TempDir(), mgr, deps)
 	if err != nil {
 		le.t.Fatal(err)
 	}
+	le.rs.router.SetManagedLive(LocalModelLive(s))
 	le.t.Cleanup(func() { _ = s.ServiceShutdown() })
 	return s, ev
 }
@@ -624,7 +743,8 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(le.record()), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec != (localRecord{Enabled: true, Source: OllamaSourcePrivate, Model: "qwen3.5:4b", SlotID: sl.ID, Port: portOf(le.api.addr)}) {
+	if rec != (localRecord{Enabled: true, Source: OllamaSourcePrivate, Model: "qwen3.5:4b", SlotID: sl.ID, Port: portOf(le.api.addr),
+		CopyDigest: le.api.settings("zelverra/qwen3.5:4b").digest()}) {
 		t.Errorf("record = %+v", rec)
 	}
 	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.api.warms(), []string{"zelverra/qwen3.5:4b"}) })
@@ -797,6 +917,9 @@ func TestLocalModelResumeRecreatesCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, le.s, LocalModelReady)
+	// The warm-up runs after ready; a shutdown before it reaches Ollama
+	// cancels it, and the counts below would be off by one.
+	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 1 })
 	_ = le.s.ServiceShutdown()
 
 	// The copy is gone (the user deleted it): the next start makes it
@@ -815,6 +938,7 @@ func TestLocalModelResumeRecreatesCopy(t *testing.T) {
 	if sl := le.managed(); len(sl) != 1 || sl[0].Model != "zelverra/qwen3.5:4b" {
 		t.Errorf("managed slot = %+v", sl)
 	}
+	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 2 })
 	_ = s2.ServiceShutdown()
 
 	// With the copy there, the next start makes nothing.
@@ -1319,6 +1443,7 @@ func TestManagedSlotChecks(t *testing.T) {
 	})
 	rs := NewRouterService(e.conn, e.sec, func(string, any) {}, ai.NewRouter(e.conn, e.sec, nil), c)
 	t.Cleanup(func() { _ = rs.ServiceShutdown() })
+	rs.router.SetManagedLive(func(string) bool { return true })
 	count := func() int { mu.Lock(); defer mu.Unlock(); return runs }
 
 	id, err := rs.putManagedSlot(ctx, "http://127.0.0.1:45678/v1", "qwen3.5:4b")

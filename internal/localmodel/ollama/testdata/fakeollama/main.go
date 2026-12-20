@@ -4,6 +4,7 @@
 //	ignore-term  ignores SIGTERM, so only a kill stops it
 //	exit         quits at once with an error
 //	slow         waits FAKE_DELAY before listening
+//	no-listen    runs without ever listening (another program answers)
 //
 // FAKE_VERSION sets the version it reports (default 0.40.24), and
 // FAKE_ENV_OUT names a file to write its environment and arguments to.
@@ -34,6 +35,8 @@ func main() {
 	case "slow":
 		d, _ := time.ParseDuration(os.Getenv("FAKE_DELAY"))
 		time.Sleep(d)
+	case "no-listen":
+		select {}
 	}
 	version := os.Getenv("FAKE_VERSION")
 	if version == "" {

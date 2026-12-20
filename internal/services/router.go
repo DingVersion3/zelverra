@@ -88,7 +88,8 @@ type Slot struct {
 	Check  SlotCheck  `json:"check"`
 	Status SlotStatus `json:"status"`
 	// CooldownUntil is when a cooling-down slot is tried again (RFC 3339);
-	// empty otherwise.
+	// empty otherwise, and also for the managed slot while the local
+	// model's Ollama isn't running: it is cooling down until it runs.
 	CooldownUntil string `json:"cooldownUntil"`
 	// LastError is the slot's latest failure in plain words; empty once it
 	// works again.
@@ -530,8 +531,10 @@ func (s *RouterService) runCheck(ctx context.Context, id int64, run *checkRun) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Read before dropRun, which cancels ctx.
-	quitting := ctx.Err() != nil
+	// Read before dropRun, which cancels ctx. A managed slot whose
+	// Ollama stopped got nothing sent: no result either, and the next
+	// start of the local model runs the check again (putManagedSlot).
+	quitting := ctx.Err() != nil || errors.Is(err, ai.ErrNotLive)
 	if !s.dropRun(id, run) {
 		return
 	}
@@ -636,6 +639,14 @@ func (s *RouterService) view(ctx context.Context, r store.ProviderSlot, now time
 	switch ai.StateOf(r, now) {
 	case ai.StateAvailable:
 		sl.Status = SlotAvailable
+		if !s.router.Live(r) {
+			// The router skips it as if it were cooling down, until the
+			// local model's Ollama runs at its address again.
+			sl.Status = SlotCoolingDown
+			if sl.LastError == "" {
+				sl.LastError = slotNotLiveMsg
+			}
+		}
 	case ai.StateCoolingDown:
 		sl.Status = SlotCoolingDown
 		until, _ := ai.CoolingUntil(r, now)
@@ -771,6 +782,23 @@ func (s *RouterService) createManagedSlot(ctx context.Context, baseURL, model st
 		return 0, err
 	}
 	return id, nil
+}
+
+// slotNotLiveMsg is the managed slot's message while it is skipped
+// because the local model's Ollama isn't running.
+const slotNotLiveMsg = "The local model isn't running right now."
+
+// managedLiveChanged tells the screen and extraction that the managed
+// slot started or stopped being live (ai.Router.Live).
+func (s *RouterService) managedLiveChanged() {
+	rows, err := s.q.ListManagedSlots(context.Background())
+	if err != nil {
+		log.Printf("router: find the local model slot: %v", err)
+		return
+	}
+	for _, r := range rows {
+		s.slotChanged(r.ID)
+	}
 }
 
 // removeManagedSlot removes the local model's slot, if there is one.

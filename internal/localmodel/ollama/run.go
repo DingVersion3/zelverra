@@ -20,6 +20,9 @@ var (
 	errExitedEarly = errors.New("ollama quit while starting")
 	// errStopped cancels a Start that Stop interrupted.
 	errStopped = errors.New("ollama was stopped while starting")
+	// errNotOwner means another program, not the private copy, holds the
+	// port the copy was started on (checked on Linux only).
+	errNotOwner = errors.New("another program is listening on ollama's port")
 	// ErrStopTimeout means the program did not quit within Stop's limit.
 	ErrStopTimeout = errors.New("ollama did not stop in time")
 )
@@ -101,6 +104,9 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 		if i == 0 {
 			port = m.preferredPort()
 		}
+		if m.forcePort != 0 {
+			port = m.forcePort
+		}
 		if port == 0 {
 			if port, err = freePort(); err != nil {
 				return "", err
@@ -115,9 +121,19 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 		m.starting = p
 		m.mu.Unlock()
 		err = m.waitReady(ctx, p)
+		if err == nil {
+			// Whatever answered must be this program, not another one
+			// that took the port first (Linux; see checkListener).
+			err = checkListener(port, p.cmd.Process.Pid)
+		}
 		m.mu.Lock()
 		m.starting = nil
+		if err == nil && p.exited() {
+			err = errExitedEarly
+		}
 		if err == nil && ctx.Err() == nil {
+			// Set under mu with p still running, so the exit watch in
+			// spawn sees it as the running copy and reports its exit.
 			m.proc = p
 			m.writePIDFile(p)
 			m.mu.Unlock()
@@ -129,7 +145,7 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("start private ollama: %w", context.Cause(ctx))
 		}
 		lastErr = err
-		if !errors.Is(err, errExitedEarly) {
+		if !errors.Is(err, errExitedEarly) && !errors.Is(err, errNotOwner) {
 			break
 		}
 	}
@@ -176,6 +192,16 @@ func (m *Manager) preferredPort() int {
 	}
 	l.Close()
 	return port
+}
+
+// OnExit sets fn to be called, on a goroutine of its own, when the running
+// private copy quits without Stop being called: it crashed or was killed.
+// Its address is then no longer the copy's: another program could listen
+// there. Addr returns "" from that moment.
+func (m *Manager) OnExit(fn func()) {
+	m.mu.Lock()
+	m.onExit = fn
+	m.mu.Unlock()
 }
 
 // Addr is the running private copy's address, or "" if it is not running.
@@ -254,6 +280,14 @@ func (m *Manager) spawn(addr string) (*process, error) {
 		p.plat.close()
 		p.log.Close()
 		close(p.done)
+		// The exit watch: Stop clears m.proc before it stops the program,
+		// so m.proc still being p means nobody asked it to quit.
+		m.mu.Lock()
+		unexpected, fn := m.proc == p, m.onExit
+		m.mu.Unlock()
+		if unexpected && fn != nil {
+			fn()
+		}
 	}()
 	if err != nil {
 		_ = p.stop(0)

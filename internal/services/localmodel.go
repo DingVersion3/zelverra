@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/desktop"
 	"github.com/DingVersion3/zelverra/internal/localmodel"
@@ -235,6 +236,12 @@ type localRecord struct {
 	// KeepModel: the user's own Ollama had the model before Zelverra was
 	// turned on, so removing the local model leaves it there.
 	KeepModel bool `json:"keepModel,omitempty"`
+	// CopyDigest is the digest of the 8192-token copy as Zelverra made it.
+	// Any program on this computer can replace a model in Ollama, for one
+	// with a hostile system prompt: a copy whose digest differs at start-up
+	// is checked and made again (ensureCopy). Empty in records saved
+	// before it was kept.
+	CopyDigest string `json:"copyDigest,omitempty"`
 }
 
 // localOllama is Zelverra's private Ollama copy (*ollama.Manager).
@@ -247,6 +254,8 @@ type localOllama interface {
 	Addr() string
 	PreferPort(port int)
 	SetContextLength(tokens int)
+	// OnExit's callback runs when the copy quits without Stop.
+	OnExit(fn func())
 }
 
 // localSlots is the part of the router the local model uses: its one
@@ -254,6 +263,8 @@ type localOllama interface {
 type localSlots interface {
 	putManagedSlot(ctx context.Context, baseURL, model string) (int64, error)
 	removeManagedSlot(ctx context.Context) error
+	// managedLiveChanged: the slot stopped (or started) being live.
+	managedLiveChanged()
 }
 
 // localDeps is what the service runs on besides the private copy. Tests
@@ -267,14 +278,25 @@ type localDeps struct {
 	has          func(ctx context.Context, addr, model string) (bool, error)
 	del          func(ctx context.Context, addr, model string) error
 	warm         func(ctx context.Context, addr, model string) error
+	show         func(ctx context.Context, addr, model string) (ollama.ModelInfo, error)
+	digest       func(ctx context.Context, addr, model string) (string, error)
+	version      func(ctx context.Context, addr string) (string, error)
 }
 
 func realLocalDeps() localDeps {
 	return localDeps{
 		detect: hardware.Detect, findExisting: ollama.FindExisting, assets: ollama.Assets,
 		pull: ollama.Pull, create: ollama.Create, has: ollama.Has, del: ollama.Delete, warm: ollama.Warm,
+		show: ollama.Show, digest: ollama.Digest, version: ollama.ServerVersion,
 	}
 }
+
+// localProbeEvery is how long a check that the user's own Ollama answers
+// at the slot's address counts for (see managedLive).
+const localProbeEvery = 10 * time.Second
+
+// errPrivateStopped is the error when Zelverra's Ollama quits while in use.
+const errPrivateStopped = "Zelverra's copy of Ollama stopped. Try again."
 
 // localJob is a running install or start-up. The fields after done are
 // set as it goes, under the service's mu, for the clean-up after a cancel
@@ -320,6 +342,9 @@ type LocalModelService struct {
 	base context.Context
 	stop context.CancelFunc
 
+	// probeMu serialises checks that the user's own Ollama still answers.
+	probeMu sync.Mutex
+
 	// op serialises TurnOn's decision, CancelInstall, Remove, the start-up
 	// resume and "Remove all my data". Jobs never take it.
 	op sync.Mutex
@@ -347,6 +372,19 @@ type LocalModelService struct {
 	last *localJob
 	// stopWarm cancels the running warm-up; nil when none runs.
 	stopWarm context.CancelFunc
+	// liveURL is the managed slot's base URL while the local model's
+	// Ollama is confirmed running there, from liveSource; "" otherwise:
+	// from app start until the resume confirms it, after a failure, a
+	// crash, a removal or quitting. See managedLive.
+	liveURL    string
+	liveAddr   string // liveURL's Ollama, "host:port"
+	liveSource OllamaSource
+	// probeAt and probeOK are the last check that the user's own Ollama
+	// answers at liveURL; probeEvery is how long one counts for
+	// (localProbeEvery).
+	probeAt    time.Time
+	probeOK    bool
+	probeEvery time.Duration
 }
 
 // NewLocalModelService returns the service. Its private Ollama copy lives
@@ -366,9 +404,11 @@ func newLocalModelService(ctx context.Context, db *sql.DB, slots localSlots, emi
 	s := &LocalModelService{
 		q: store.New(db), slots: slots, emit: emit, dataDir: dataDir, mgr: mgr, deps: deps,
 		progressEvery: localProgressEvery, shutdownWait: desktop.QuitTimeout, cleanupWait: 30 * time.Second,
-		base: base, stop: stop, state: LocalModelOff,
+		probeEvery: localProbeEvery,
+		base:       base, stop: stop, state: LocalModelOff,
 	}
 	mgr.SetContextLength(LocalContextLength)
+	mgr.OnExit(s.privateExited)
 	rec, err := s.loadRecord(ctx)
 	if err != nil {
 		stop()
@@ -390,6 +430,121 @@ func newLocalModelService(ctx context.Context, db *sql.DB, slots localSlots, emi
 // not bound to the frontend.)
 func ResumeLocalModel(s *LocalModelService) { s.resume() }
 
+// LocalModelLive is the managed slot's liveness gate, for
+// ai.Router.SetManagedLive: live(baseURL) reports whether the local model's
+// Ollama is confirmed running at baseURL now. The slot's address is a port
+// on 127.0.0.1, and the private copy keeps its port from run to run so the
+// slot's check result stays valid; that also makes the port predictable,
+// and any program on this computer can listen on it whenever Zelverra's
+// Ollama is not. This gate is what makes that safe: nothing is sent to the
+// address unless the Ollama there is the one Zelverra started or checked.
+func LocalModelLive(s *LocalModelService) func(baseURL string) bool { return s.managedLive }
+
+// managedLive: see LocalModelLive. The private copy counts while the
+// manager's running copy is at that address (its exit watch clears it the
+// moment it quits); the user's own Ollama while it answered with its
+// version within localProbeEvery.
+func (s *LocalModelService) managedLive(baseURL string) bool {
+	s.mu.Lock()
+	live, addr, src := s.liveURL, s.liveAddr, s.liveSource
+	quitting := s.base.Err() != nil
+	s.mu.Unlock()
+	if quitting || live == "" || live != baseURL {
+		return false
+	}
+	switch src {
+	case OllamaSourcePrivate:
+		return s.mgr.Addr() == addr
+	case OllamaSourceExisting:
+		return s.existingAnswers(live, addr)
+	}
+	return false
+}
+
+// existingAnswers reports whether the user's own Ollama answered at addr
+// within localProbeEvery, asking it again if not. This is weaker than the
+// private copy's check: Zelverra didn't start it, so all it can know is
+// that something answers there as Ollama. It keeps the slot from being
+// used while the user's Ollama is down, when its port is free for anyone.
+func (s *LocalModelService) existingAnswers(live, addr string) bool {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	s.mu.Lock()
+	fresh, ok := nowFunc().Sub(s.probeAt) < s.probeEvery, s.probeOK
+	s.mu.Unlock()
+	if fresh {
+		return ok
+	}
+	ctx, cancel := context.WithTimeout(s.base, 2*time.Second)
+	v, err := s.deps.version(ctx, addr)
+	cancel()
+	now := err == nil && v != ""
+	s.mu.Lock()
+	if s.liveURL != live {
+		s.mu.Unlock()
+		return false
+	}
+	s.probeAt, s.probeOK = nowFunc(), now
+	s.existing.Running = now
+	s.mu.Unlock()
+	if now != ok {
+		// Not from here: the router's slot view asks managedLive.
+		go func() {
+			s.slots.managedLiveChanged()
+			s.changed(true)
+		}()
+	}
+	return now
+}
+
+// setLive records that source's Ollama is confirmed running at addr, just
+// before the managed slot is pointed there. It reports false, leaving the
+// slot out of use, when the private copy has quit already.
+func (s *LocalModelService) setLive(source OllamaSource, addr string) bool {
+	// As putManagedSlot saves it, so it compares equal to the slot's.
+	url, err := ai.CheckBaseURL(slotURL(addr))
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	s.liveURL, s.liveAddr, s.liveSource = url, addr, source
+	s.probeAt, s.probeOK = nowFunc(), true
+	s.mu.Unlock()
+	// Checked after liveURL is set: a copy that quits from here on is
+	// seen by privateExited.
+	if source == OllamaSourcePrivate && s.mgr.Addr() != addr {
+		s.clearLive()
+		return false
+	}
+	return true
+}
+
+// clearLive takes the managed slot out of use.
+func (s *LocalModelService) clearLive() {
+	s.mu.Lock()
+	was := s.liveURL != ""
+	s.liveURL, s.liveAddr, s.liveSource, s.probeOK = "", "", "", false
+	s.mu.Unlock()
+	if was {
+		s.slots.managedLiveChanged()
+	}
+}
+
+// privateExited runs when Zelverra's Ollama quits without being stopped:
+// it crashed or was killed. Another program could take its port, so the
+// slot goes out of use at once, and the state moves to failed.
+func (s *LocalModelService) privateExited() {
+	s.mu.Lock()
+	inUse := s.liveSource == OllamaSourcePrivate && s.liveURL != ""
+	quitting := s.base.Err() != nil
+	s.mu.Unlock()
+	if !inUse || quitting {
+		return
+	}
+	log.Printf("local model: Zelverra's Ollama stopped unexpectedly")
+	s.setState(LocalModelFailed, LocalProgress{}, errPrivateStopped)
+}
+
 func (s *LocalModelService) loadRecord(ctx context.Context) (localRecord, error) {
 	v, err := s.q.GetSetting(ctx, localRecordKey)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -404,6 +559,12 @@ func (s *LocalModelService) loadRecord(ctx context.Context) (localRecord, error)
 		return localRecord{}, nil
 	}
 	if !rec.Enabled || rec.Model == "" || (rec.Source != OllamaSourceExisting && rec.Source != OllamaSourcePrivate) {
+		return localRecord{}, nil
+	}
+	if !ollama.ValidModelName(rec.Model) || !ollama.ValidModelName(localModelName(rec.Model)) {
+		// Only Zelverra writes it, so a bad name means it was tampered
+		// with: never pass it on to Ollama.
+		log.Printf("local model: the saved setting names no valid model; local models start off")
 		return localRecord{}, nil
 	}
 	return rec, nil
@@ -628,12 +789,29 @@ func (s *LocalModelService) changed(force bool) LocalModelView {
 	return v
 }
 
-// setState changes the state and fires the event.
+// setState changes the state and fires the event. Any state but ready
+// takes the managed slot out of use.
 func (s *LocalModelService) setState(state LocalModelState, progress LocalProgress, errMsg string) LocalModelView {
+	if state != LocalModelReady {
+		s.clearLive()
+	}
 	s.mu.Lock()
 	s.state, s.progress, s.errMsg = state, progress, errMsg
 	s.mu.Unlock()
 	return s.changed(true)
+}
+
+// readyIfLive moves to ready, unless the managed slot went out of use
+// meanwhile (Zelverra's Ollama quit): then the state is failed already.
+func (s *LocalModelService) readyIfLive() bool {
+	s.mu.Lock()
+	live := s.liveURL != ""
+	if live {
+		s.state, s.progress, s.errMsg = LocalModelReady, LocalProgress{}, ""
+	}
+	s.mu.Unlock()
+	s.changed(true)
+	return live
 }
 
 // settled reports whether TurnOn leaves the state alone.
@@ -857,13 +1035,26 @@ func (s *LocalModelService) install(job *localJob, plan localPlan) {
 		s.fail(ctx, errCreateModel, "create the local model's copy in Ollama", err)
 		return
 	}
+	digest, err := s.checkCopy(ctx, addr, plan.model.Name, "")
+	if err != nil {
+		s.fail(ctx, errCreateModel, "check the local model's copy in Ollama", err)
+		return
+	}
+	source := OllamaSourceExisting
+	if plan.private {
+		source = OllamaSourcePrivate
+	}
+	if !s.setLive(source, addr) {
+		s.fail(ctx, errPrivateStopped, "start the private Ollama", errors.New("it quit"))
+		return
+	}
 	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), derived)
 	if err != nil {
 		s.fail(ctx, "The model is downloaded, but its AI slot couldn't be saved. Try again.", "save the local model slot", err)
 		return
 	}
 
-	rec := localRecord{Enabled: true, Source: OllamaSourceExisting, Model: plan.model.Name, SlotID: id}
+	rec := localRecord{Enabled: true, Source: OllamaSourceExisting, Model: plan.model.Name, SlotID: id, CopyDigest: digest}
 	if plan.private {
 		rec.Source, rec.Port = OllamaSourcePrivate, portOf(addr)
 	} else {
@@ -883,7 +1074,9 @@ func (s *LocalModelService) install(job *localJob, plan localPlan) {
 	if ctx.Err() != nil {
 		return // CancelInstall removes it all again
 	}
-	s.setState(LocalModelReady, LocalProgress{}, "")
+	if !s.readyIfLive() {
+		return // Zelverra's Ollama quit: privateExited set failed
+	}
 	s.warmUp(addr, derived)
 }
 
@@ -1006,17 +1199,22 @@ func (s *LocalModelService) resumeJob(job *localJob, rec localRecord) {
 		}
 		addr = e.Addr
 	}
-	if !s.ensureCopy(ctx, addr, rec) {
+	digest, ok := s.ensureCopy(ctx, addr, rec)
+	if !ok {
 		return
 	}
 	derived := localModelName(rec.Model)
+	if !s.setLive(rec.Source, addr) {
+		s.fail(ctx, errPrivateStopped, "start the private Ollama", errors.New("it quit"))
+		return
+	}
 	id, err := s.slots.putManagedSlot(ctx, slotURL(addr), derived)
 	if err != nil {
 		s.fail(ctx, "The local model's AI slot couldn't be saved. Try again.", "save the local model slot", err)
 		return
 	}
 	next := rec
-	next.SlotID = id
+	next.SlotID, next.CopyDigest = id, digest
 	if rec.Source == OllamaSourcePrivate {
 		next.Port = portOf(addr)
 	}
@@ -1028,17 +1226,21 @@ func (s *LocalModelService) resumeJob(job *localJob, rec localRecord) {
 	if ctx.Err() != nil {
 		return
 	}
-	s.changed(true)
+	if !s.readyIfLive() {
+		return // Zelverra's Ollama quit: privateExited set failed
+	}
 	s.warmUp(addr, derived)
 }
 
 // ensureCopy checks at start-up that the Ollama at addr has the model's
-// 8192-token copy, and makes it again from the model if it is gone (the
-// user deleted it, or an older Zelverra installed only the model). It
-// never pulls: with the model gone too, it fails and TurnOn downloads it
-// again. It reports whether the copy is there; if not, the state is
-// failed.
-func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec localRecord) bool {
+// 8192-token copy as Zelverra made it (checkCopy), and makes it again from
+// the model if it is gone (the user deleted it, or an older Zelverra
+// installed only the model) or was changed (any program on this computer
+// can replace it, say with a hostile system prompt). It never pulls: with
+// the model gone too, it fails and TurnOn downloads it again. It returns
+// the copy's digest and whether the copy is there and sound; if not, the
+// state is failed.
+func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec localRecord) (string, bool) {
 	reach, gone := "Zelverra couldn't reach your Ollama. Try again.", "Your Ollama no longer has the local model. Try again to download it."
 	if rec.Source == OllamaSourcePrivate {
 		reach, gone = "Zelverra couldn't reach its copy of Ollama. Try again.", "Zelverra's copy of Ollama no longer has the local model. Try again to download it."
@@ -1047,25 +1249,102 @@ func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec loc
 	have, err := s.deps.has(ctx, addr, derived)
 	if err != nil {
 		s.fail(ctx, reach, "list the models in Ollama", err)
-		return false
-	}
-	if have {
-		return true
+		return "", false
 	}
 	had, err := s.deps.has(ctx, addr, rec.Model)
 	if err != nil {
 		s.fail(ctx, reach, "list the models in Ollama", err)
-		return false
+		return "", false
+	}
+	switch {
+	case have && had:
+		digest, err := s.checkCopy(ctx, addr, rec.Model, rec.CopyDigest)
+		if err == nil {
+			return digest, true
+		}
+		if ctx.Err() != nil {
+			return "", false
+		}
+		log.Printf("local model: the local model's copy in Ollama was changed; making it again: %s", s.scrub(err))
+	case have && rec.CopyDigest != "":
+		// The model itself was deleted, but its copy (which shares its
+		// files) is there: with nothing to compare it to, only its
+		// digest can say it is still the one Zelverra made.
+		if digest, err := s.deps.digest(ctx, addr, derived); err == nil && digest == rec.CopyDigest {
+			return digest, true
+		}
 	}
 	if !had {
 		s.fail(ctx, gone, "find the model in Ollama", errors.New("the model is gone"))
-		return false
+		return "", false
 	}
 	if err := s.deps.create(ctx, addr, derived, rec.Model, localModelParams()); err != nil {
 		s.fail(ctx, errCreateModel, "create the local model's copy in Ollama", err)
-		return false
+		return "", false
 	}
-	return true
+	digest, err := s.checkCopy(ctx, addr, rec.Model, "")
+	if err != nil {
+		s.fail(ctx, errCreateModel, "check the local model's copy in Ollama", err)
+		return "", false
+	}
+	return digest, true
+}
+
+// checkCopy checks that base's 8192-token copy in the Ollama at addr is
+// what Zelverra makes: its digest is want (when want is set), and it
+// answers as base does, with num_ctx 8192 on top: the same template,
+// system prompt, saved messages, adapters and other parameters. It
+// returns the copy's digest.
+func (s *LocalModelService) checkCopy(ctx context.Context, addr, base, want string) (string, error) {
+	derived := localModelName(base)
+	digest, err := s.deps.digest(ctx, addr, derived)
+	if err != nil {
+		return "", fmt.Errorf("read the copy's digest: %w", err)
+	}
+	if want != "" && digest != want {
+		return "", errors.New("the copy's digest is not the one Zelverra made")
+	}
+	baseInfo, err := s.deps.show(ctx, addr, base)
+	if err != nil {
+		return "", fmt.Errorf("read the model's settings: %w", err)
+	}
+	copyInfo, err := s.deps.show(ctx, addr, derived)
+	if err != nil {
+		return "", fmt.Errorf("read the copy's settings: %w", err)
+	}
+	if why := copyDiffers(baseInfo, copyInfo); why != "" {
+		return "", fmt.Errorf("the copy %s", why)
+	}
+	return digest, nil
+}
+
+// copyDiffers says how cp is not base with LocalContextLength on top, or
+// "" when it is.
+func copyDiffers(base, cp ollama.ModelInfo) string {
+	if got := cp.Parameters["num_ctx"]; len(got) != 1 || got[0] != strconv.Itoa(LocalContextLength) {
+		return fmt.Sprintf("has num_ctx %q, not %d", got, LocalContextLength)
+	}
+	for name, values := range cp.Parameters {
+		if name != "num_ctx" && !slices.Equal(values, base.Parameters[name]) {
+			return "has parameter " + name + " set differently"
+		}
+	}
+	for name := range base.Parameters {
+		if _, ok := cp.Parameters[name]; !ok && name != "num_ctx" {
+			return "lacks parameter " + name
+		}
+	}
+	switch {
+	case cp.Template != base.Template:
+		return "has another template"
+	case cp.System != base.System:
+		return "has another system prompt"
+	case !slices.Equal(cp.Messages, base.Messages):
+		return "has other saved messages"
+	case !slices.Equal(cp.Adapters, base.Adapters):
+		return "has other adapters"
+	}
+	return ""
 }
 
 // CancelInstall stops a running install, deletes what it added (the
@@ -1109,6 +1388,7 @@ func (s *LocalModelService) Remove(ctx context.Context) (LocalModelView, error) 
 // and returns the first failure in plain words. s.op must be held and no
 // job running.
 func (s *LocalModelService) cleanUp(ctx context.Context, withDB bool) error {
+	s.clearLive()
 	s.cancelWarm()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cleanupWait)
 	defer cancel()
@@ -1199,6 +1479,7 @@ func (s *LocalModelService) cleanUp(ctx context.Context, withDB bool) error {
 // call twice.
 func (s *LocalModelService) ServiceShutdown() error {
 	s.stop()
+	s.clearLive()
 	s.mu.Lock()
 	job := s.job
 	// warmUp checks base under mu, so no warm-up starts after this.
