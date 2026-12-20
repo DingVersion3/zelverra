@@ -3,7 +3,6 @@ package ollama
 import (
 	"archive/tar"
 	"archive/zip"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -65,13 +64,6 @@ func extractArchive(ctx context.Context, src, name, dest string, b *budget) erro
 		}
 		defer zr.Close()
 		return x.tar(ctx, zr)
-	case strings.HasSuffix(name, ".tgz"), strings.HasSuffix(name, ".tar.gz"):
-		gr, err := gzip.NewReader(f)
-		if err != nil {
-			return fmt.Errorf("open gzip stream: %w", err)
-		}
-		defer gr.Close()
-		return x.tar(ctx, gr)
 	case strings.HasSuffix(name, ".zip"):
 		info, err := f.Stat()
 		if err != nil {

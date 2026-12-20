@@ -8,7 +8,7 @@ Zelverra is a local-only desktop app that finds jobs matching the user's rules, 
 
 - **Backend:** Go, in `internal/`. Services the frontend calls live in `internal/services/`.
 - **Frontend:** React + TypeScript + Vite, in `frontend/`.
-- **Desktop shell:** Wails v3 (`main.go`, `build/`). Builds for Windows, macOS and Linux.
+- **Desktop shell:** Wails v3 (`main.go`, `build/`). Builds for Windows and Linux only.
 - **Database:** SQLite (pure-Go `modernc.org/sqlite`), migrations with goose in `internal/db/migrations/`, queries with sqlc in `internal/db/queries/` generating `internal/db/store/`.
 - **Secrets:** the OS credential store via `internal/secrets`; never in plain text anywhere.
 

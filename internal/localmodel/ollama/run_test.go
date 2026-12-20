@@ -129,7 +129,7 @@ func TestStopIsBoundedWhenSIGTERMIsIgnored(t *testing.T) {
 }
 
 func TestStartNotInstalled(t *testing.T) {
-	m := testManager(t, nil, "", []Asset{{Name: "x.tgz"}})
+	m := testManager(t, nil, "", []Asset{{Name: "x.tar.zst"}})
 	if _, err := m.Start(t.Context()); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("err = %v, want ErrNotInstalled", err)
 	}

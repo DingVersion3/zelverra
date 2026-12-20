@@ -12,8 +12,7 @@ const appDirName = "Zelverra"
 
 // DataDir returns the folder that holds the user's database and local files,
 // creating it if needed. It sits in the operating system's per-user config
-// folder: %AppData% on Windows, ~/Library/Application Support on macOS and
-// ~/.config on Linux.
+// folder: %AppData% on Windows and ~/.config on Linux.
 func DataDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {

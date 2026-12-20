@@ -2,10 +2,7 @@ package hardware
 
 import (
 	"encoding/binary"
-	"errors"
 	"reflect"
-	"strconv"
-	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -254,115 +251,6 @@ func TestSysfsGPUs(t *testing.T) {
 	}
 }
 
-// fakeSysctls answers from `sysctl` command output ("name: value" lines).
-type fakeSysctls struct {
-	values map[string]string
-	mach   string
-}
-
-func parseSysctlOutput(text, machine string) fakeSysctls {
-	f := fakeSysctls{values: map[string]string{}, mach: machine}
-	for _, line := range strings.Split(text, "\n") {
-		if k, v, ok := strings.Cut(line, ": "); ok {
-			f.values[k] = v
-		}
-	}
-	return f
-}
-
-var errNoSysctl = errors.New("unknown oid")
-
-func (f fakeSysctls) str(name string) (string, error) {
-	v, ok := f.values[name]
-	if !ok {
-		return "", errNoSysctl
-	}
-	return v, nil
-}
-
-func (f fakeSysctls) u32(name string) (uint32, error) {
-	v, err := f.str(name)
-	if err != nil {
-		return 0, err
-	}
-	n, err := strconv.ParseUint(v, 10, 32)
-	return uint32(n), err
-}
-
-func (f fakeSysctls) u64(name string) (uint64, error) {
-	v, err := f.str(name)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.ParseUint(v, 10, 64)
-}
-
-func (f fakeSysctls) machine() string { return f.mach }
-
-func TestDarwinFacts(t *testing.T) {
-	tests := []struct {
-		name      string
-		sysctl    string
-		machine   string
-		wantCPU   string
-		wantCores int
-		wantRAM   uint64
-		wantApple bool
-	}{
-		{
-			name:    "Apple silicon",
-			sysctl:  "hw.memsize: 17179869184\nmachdep.cpu.brand_string: Apple M2 Pro\nhw.ncpu: 12\nhw.optional.arm64: 1\n",
-			machine: "arm64",
-			wantCPU: "Apple M2 Pro", wantCores: 12, wantRAM: 16 * GiB, wantApple: true,
-		},
-		{
-			name:    "Apple silicon under Rosetta",
-			sysctl:  "hw.memsize: 8589934592\nmachdep.cpu.brand_string: Apple M1\nhw.ncpu: 8\nhw.optional.arm64: 1\n",
-			machine: "x86_64",
-			wantCPU: "Apple M1", wantCores: 8, wantRAM: 8 * GiB, wantApple: true,
-		},
-		{
-			name:    "Intel Mac",
-			sysctl:  "hw.memsize: 34359738368\nmachdep.cpu.brand_string: Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz\nhw.ncpu: 16\n",
-			machine: "x86_64",
-			wantCPU: "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz", wantCores: 16, wantRAM: 32 * GiB,
-		},
-		{
-			name:      "arm64 flag missing, uname says arm64",
-			sysctl:    "hw.memsize: 25769803776\nhw.ncpu: 8\n",
-			machine:   "arm64",
-			wantCores: 8, wantRAM: 24 * GiB, wantApple: true,
-		},
-		{
-			name:    "garbage",
-			sysctl:  "hw.memsize: lots\nhw.ncpu: -1\nhw.optional.arm64: yes\n",
-			machine: "",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cpu, cores, ram, apple := darwinFacts(parseSysctlOutput(tt.sysctl, tt.machine))
-			if cpu != tt.wantCPU || cores != tt.wantCores || ram != tt.wantRAM || apple != tt.wantApple {
-				t.Errorf("darwinFacts = (%q, %d, %d, %v), want (%q, %d, %d, %v)",
-					cpu, cores, ram, apple, tt.wantCPU, tt.wantCores, tt.wantRAM, tt.wantApple)
-			}
-		})
-	}
-}
-
-func TestDarwinGPUs(t *testing.T) {
-	if got := darwinGPUs("Intel(R) Core(TM) i7", 16*GiB, false); got != nil {
-		t.Errorf("Intel Mac GPUs = %+v, want none", got)
-	}
-	want := []GPU{{Name: "Apple M3 GPU", Kind: GPUApple, MemoryBytes: 16 * GiB}}
-	if got := darwinGPUs("Apple M3", 16*GiB, true); !reflect.DeepEqual(got, want) {
-		t.Errorf("darwinGPUs = %+v, want %+v", got, want)
-	}
-	if got := darwinGPUs("", 8*GiB, true); got[0].Name != "Apple silicon GPU" {
-		t.Errorf("unnamed chip = %q", got[0].Name)
-	}
-}
-
 // TestAbsurdSizesAreUnknown: a memory figure past 1 PiB is a misread, and
 // counts as unknown rather than a huge machine (or, past 2^63, a negative
 // one once it reaches the view's int64).
@@ -395,25 +283,16 @@ func TestAbsurdSizesAreUnknown(t *testing.T) {
 	if got := windowsGPUs(nil, []regAdapter{{DriverDesc: "AMD Radeon", ProviderName: "AMD", MemoryBytes: 1 << 63}}); len(got) != 1 || got[0].MemoryBytes != 0 {
 		t.Errorf("registry adapter of 2^63 bytes = %+v, want its memory unknown", got)
 	}
-	_, _, ram, _ := darwinFacts(fuzzSysctls{brand: "Apple M2", mem: 1 << 63, arm64: 1})
-	if ram != 0 {
-		t.Errorf("hw.memsize of 2^63 = %d, want 0", ram)
-	}
 }
 
 // TestNamesAreOneCleanLine: control characters in a probe's names, such
-// as a carriage return from nvidia-smi or the NULs that pad macOS's brand
-// string (mixed with spaces), never reach the UI.
+// as a carriage return or a NUL from nvidia-smi, never reach the UI.
 func TestNamesAreOneCleanLine(t *testing.T) {
 	if got := parseNvidiaSMI("NVIDIA\rGeForce\x00 RTX\t4070 , 12282\n"); len(got) != 1 || got[0].Name != "NVIDIA GeForce RTX 4070" {
 		t.Errorf("nvidia-smi name = %+v, want NVIDIA GeForce RTX 4070", got)
 	}
 	if got := parseNvidiaSMI("\r\x00, 5\n"); len(got) != 0 {
 		t.Errorf("a name of control characters only gave %+v", got)
-	}
-	cpu, _, _, _ := darwinFacts(fuzzSysctls{brand: "Apple M2 Pro\x00 \x00  \x00", mem: 16 * GiB, arm64: 1})
-	if cpu != "Apple M2 Pro" {
-		t.Errorf("brand string = %q, want Apple M2 Pro", cpu)
 	}
 	if name, _ := parseCPUInfo("processor : 0\nmodel name : Intel\x1b[31m Core\n"); name != "Intel [31m Core" {
 		t.Errorf("cpuinfo name = %q", name)

@@ -41,18 +41,17 @@ const (
 	// LocalTierSmall: at or above the minimum, without a big enough GPU.
 	// The small model runs on the processor.
 	LocalTierSmall LocalTier = "small"
-	// LocalTierStandard: a GPU with at least 8 GB, or Apple silicon with
-	// at least 16 GB. The standard model runs on the GPU.
+	// LocalTierStandard: a GPU with at least 8 GB. The standard model runs
+	// on the GPU.
 	LocalTierStandard LocalTier = "standard"
 )
 
 // GPUInfo is one graphics card the hardware check found.
 type GPUInfo struct {
 	Name string `json:"name"`
-	// Kind is "nvidia", "amd", "apple", "intel" or "other".
+	// Kind is "nvidia", "amd", "intel" or "other".
 	Kind string `json:"kind"`
-	// MemoryBytes is the card's own memory; for Apple silicon, the memory
-	// it shares with the processor. 0 when it could not be read.
+	// MemoryBytes is the card's own memory; 0 when it could not be read.
 	MemoryBytes int64 `json:"memoryBytes"`
 }
 

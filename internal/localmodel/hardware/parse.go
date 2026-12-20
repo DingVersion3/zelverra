@@ -289,50 +289,6 @@ func readTrim(fsys fs.FS, name string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// sysctls is the slice of sysctl macOS gives Detect.
-type sysctls interface {
-	str(name string) (string, error)
-	u32(name string) (uint32, error)
-	u64(name string) (uint64, error)
-	// machine is uname's machine field, "arm64" on Apple silicon.
-	machine() string
-}
-
-// darwinFacts reads macOS's processor, memory and Apple silicon facts.
-// hw.optional.arm64 is 1 on Apple silicon even when Zelverra runs as an
-// Intel build under Rosetta; uname's machine field is the fallback.
-func darwinFacts(s sysctls) (cpuName string, cores int, ramBytes uint64, appleSilicon bool) {
-	if v, err := s.str("machdep.cpu.brand_string"); err == nil {
-		cpuName = cleanName(v) // NULs pad the end, often mixed with spaces
-	}
-	if v, err := s.u32("hw.ncpu"); err == nil && v < 1<<16 {
-		cores = int(v)
-	}
-	if v, err := s.u64("hw.memsize"); err == nil {
-		ramBytes = saneMemory(v)
-	}
-	if v, err := s.u32("hw.optional.arm64"); err == nil {
-		appleSilicon = v == 1
-	} else {
-		appleSilicon = s.machine() == "arm64"
-	}
-	return cpuName, cores, ramBytes, appleSilicon
-}
-
-// darwinGPUs reports Apple silicon's built-in GPU, whose memory is the
-// unified RAM. Intel Macs get no entry: Ollama runs on their processor, so
-// their graphics cards do not change the tier.
-func darwinGPUs(cpuName string, ramBytes uint64, appleSilicon bool) []GPU {
-	if !appleSilicon {
-		return nil
-	}
-	name := cpuName
-	if name == "" {
-		name = "Apple silicon"
-	}
-	return []GPU{{Name: name + " GPU", Kind: GPUApple, MemoryBytes: ramBytes}}
-}
-
 func mulNoOverflow(a, b uint64) uint64 {
 	if a != 0 && a*b/a != b {
 		return 0

@@ -70,7 +70,6 @@ func TestExtractFormats(t *testing.T) {
 		data func(*testing.T, []entry) []byte
 	}{
 		{"x.tar.zst", tarZstBytes},
-		{"x.tgz", tgzBytes},
 		{"x.zip", zipBytes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,7 +83,7 @@ func TestExtractFormats(t *testing.T) {
 }
 
 func TestExtractHardLink(t *testing.T) {
-	dest, err := unpack(t, "x.tgz", tgzBytes(t, []entry{
+	dest, err := unpack(t, "x.tar.zst", tarZstBytes(t, []entry{
 		{name: "a", body: "data"},
 		{name: "b", hardlink: "a"},
 	}), nil)
@@ -120,7 +119,7 @@ func TestExtractRefusesUnsafeEntries(t *testing.T) {
 	}
 	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
-			dest, err := unpack(t, "x.tgz", tgzBytes(t, entries), nil)
+			dest, err := unpack(t, "x.tar.zst", tarZstBytes(t, entries), nil)
 			if !errors.Is(err, ErrUnsafeArchive) {
 				t.Fatalf("err = %v, want ErrUnsafeArchive", err)
 			}
@@ -154,15 +153,10 @@ func TestExtractZipRefusesUnsafeEntries(t *testing.T) {
 func TestExtractSizeCap(t *testing.T) {
 	big := strings.Repeat("x", 10_000)
 	entries := []entry{{name: "a", body: big}, {name: "b", body: big}}
-	for _, name := range []string{"x.tgz", "x.zip", "x.tar.zst"} {
-		var data []byte
-		switch name {
-		case "x.tgz":
-			data = tgzBytes(t, entries)
-		case "x.zip":
+	for _, name := range []string{"x.zip", "x.tar.zst"} {
+		data := tarZstBytes(t, entries)
+		if name == "x.zip" {
 			data = zipBytes(t, entries)
-		default:
-			data = tarZstBytes(t, entries)
 		}
 		if _, err := unpack(t, name, data, &budget{left: 15_000}); !errors.Is(err, ErrArchiveTooLarge) {
 			t.Errorf("%s: err = %v, want ErrArchiveTooLarge", name, err)
@@ -177,11 +171,11 @@ func TestExtractReplacesFileFromSecondArchive(t *testing.T) {
 	dest := t.TempDir()
 	b := &budget{left: maxUnpacked}
 	for i, body := range []string{"first", "second"} {
-		src := filepath.Join(t.TempDir(), "x.tgz")
-		if err := os.WriteFile(src, tgzBytes(t, []entry{{name: "lib/a", body: body}}), 0o600); err != nil {
+		src := filepath.Join(t.TempDir(), "x.tar.zst")
+		if err := os.WriteFile(src, tarZstBytes(t, []entry{{name: "lib/a", body: body}}), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := extractArchive(t.Context(), src, "x.tgz", dest, b); err != nil {
+		if err := extractArchive(t.Context(), src, "x.tar.zst", dest, b); err != nil {
 			t.Fatalf("archive %d: %v", i, err)
 		}
 	}
@@ -193,17 +187,17 @@ func TestExtractReplacesFileFromSecondArchive(t *testing.T) {
 func TestExtractCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	src := filepath.Join(t.TempDir(), "x.tgz")
-	if err := os.WriteFile(src, tgzBytes(t, goodEntries), 0o600); err != nil {
+	src := filepath.Join(t.TempDir(), "x.tar.zst")
+	if err := os.WriteFile(src, tarZstBytes(t, goodEntries), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := extractArchive(ctx, src, "x.tgz", t.TempDir(), &budget{left: maxUnpacked}); !errors.Is(err, context.Canceled) {
+	if err := extractArchive(ctx, src, "x.tar.zst", t.TempDir(), &budget{left: maxUnpacked}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 
 func TestExtractCorruptArchive(t *testing.T) {
-	for _, name := range []string{"x.tgz", "x.zip", "x.tar.zst"} {
+	for _, name := range []string{"x.zip", "x.tar.zst"} {
 		if _, err := unpack(t, name, []byte("not an archive at all"), nil); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
@@ -239,7 +233,7 @@ func TestCheckLinksCatchesLaterLinks(t *testing.T) {
 		"dangling":   {{name: "t", symlink: "nothing/here"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dest, err := unpack(t, "x.tgz", tgzBytes(t, entries), nil)
+			dest, err := unpack(t, "x.tar.zst", tarZstBytes(t, entries), nil)
 			if err != nil {
 				t.Fatalf("extract: %v", err)
 			}
@@ -248,7 +242,7 @@ func TestCheckLinksCatchesLaterLinks(t *testing.T) {
 			}
 		})
 	}
-	dest, err := unpack(t, "x.tgz", tgzBytes(t, goodEntries), nil)
+	dest, err := unpack(t, "x.tar.zst", tarZstBytes(t, goodEntries), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,13 +261,13 @@ func TestInstallRefusesLinkChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := tgzBytes(t, []entry{
+	data := tarZstBytes(t, []entry{
 		{name: binaryRel(runtime.GOOS), body: string(bin), mode: 0o755},
 		{name: "a/", dir: true},
 		{name: "t", symlink: "a/q/../.."},
 		{name: "a/q", symlink: ".."},
 	})
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	m := testManager(t, dl, srv.URL+"/", []Asset{a})
 	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrUnsafeArchive) {

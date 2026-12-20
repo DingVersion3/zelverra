@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -111,19 +110,6 @@ func tarZstBytes(t *testing.T, entries []entry) []byte {
 	return buf.Bytes()
 }
 
-func tgzBytes(t *testing.T, entries []entry) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	if _, err := gw.Write(tarBytes(t, entries)); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 func zipBytes(t *testing.T, entries []entry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -180,7 +166,7 @@ func fakeRelease(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tgzBytes(t, []entry{
+	return tarZstBytes(t, []entry{
 		{name: "lib/ollama/libfake.so", body: "lib"},
 		{name: binaryRel(runtime.GOOS), body: string(bin), mode: 0o755},
 	})
@@ -204,7 +190,7 @@ func testManager(t *testing.T, dl *downloader, baseURL string, assets []Asset) *
 func installedManager(t *testing.T) *Manager {
 	t.Helper()
 	data := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	m := testManager(t, dl, srv.URL+"/", []Asset{a})
 	if err := m.Install(t.Context(), InstallOptions{}, nil); err != nil {

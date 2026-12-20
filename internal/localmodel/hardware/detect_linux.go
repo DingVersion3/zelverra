@@ -31,7 +31,7 @@ func (linuxProber) ramBytes(context.Context) uint64 {
 // gpus asks nvidia-smi first. Under WSL the Windows driver puts it in
 // /usr/lib/wsl/lib, which is not always on PATH. AMD and Intel cards come
 // from /sys/class/drm.
-func (linuxProber) gpus(ctx context.Context, _ uint64) []GPU {
+func (linuxProber) gpus(ctx context.Context) []GPU {
 	gpus := nvidiaGPUs(ctx, "/usr/lib/wsl/lib/nvidia-smi", "/usr/bin/nvidia-smi")
 	return append(gpus, sysfsGPUs(os.DirFS("/sys/class/drm"), len(gpus) == 0)...)
 }

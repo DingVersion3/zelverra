@@ -492,13 +492,12 @@ export interface GPUInfo {
     "name": string;
 
     /**
-     * Kind is "nvidia", "amd", "apple", "intel" or "other".
+     * Kind is "nvidia", "amd", "intel" or "other".
      */
     "kind": string;
 
     /**
-     * MemoryBytes is the card's own memory; for Apple silicon, the memory
-     * it shares with the processor. 0 when it could not be read.
+     * MemoryBytes is the card's own memory; 0 when it could not be read.
      */
     "memoryBytes": number;
 }
@@ -948,8 +947,8 @@ export enum LocalTier {
     LocalTierSmall = "small",
 
     /**
-     * LocalTierStandard: a GPU with at least 8 GB, or Apple silicon with
-     * at least 16 GB. The standard model runs on the GPU.
+     * LocalTierStandard: a GPU with at least 8 GB. The standard model runs
+     * on the GPU.
      */
     LocalTierStandard = "standard",
 };

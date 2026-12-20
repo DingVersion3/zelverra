@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux
 
 package ollama
 
@@ -303,7 +303,7 @@ func TestInstallWhenFolderIsALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", rel)
+	a := assetOf("ollama-test.tar.zst", rel)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(rel) }))
 	m, err := New(data)
 	if err != nil {
@@ -377,7 +377,7 @@ func TestExtractRefusesLinkThroughLink(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dest, err := unpack(t, "a.tgz", tgzBytes(t, entries), nil)
+			dest, err := unpack(t, "a.tar.zst", tarZstBytes(t, entries), nil)
 			if err == nil {
 				last := entries[len(entries)-1].name
 				resolved, rerr := filepath.EvalSymlinks(filepath.Join(dest, last))

@@ -14,7 +14,7 @@ import (
 // downloads come from a server that counts its requests.
 func cacheManager(t *testing.T, data []byte, cache string) (*Manager, Asset, *atomic.Int64) {
 	t.Helper()
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	var hits atomic.Int64
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
