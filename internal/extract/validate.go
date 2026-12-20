@@ -33,7 +33,9 @@ const (
 // not positive or has min above max, a currency that is not three letters,
 // or an ambiguity whose phrase is not in the posting. It cleans the rest:
 // whitespace and control characters, overlong strings and lists, and
-// repeated items. Error messages never quote the reply or the posting.
+// repeated items; and a seniority level the posting does not state becomes
+// "unknown" (statedSeniority). Error messages never quote the reply or the
+// posting.
 func Validate(raw json.RawMessage, in Input) (Facts, error) {
 	body := stripFence(raw)
 	var keys map[string]json.RawMessage
@@ -67,6 +69,7 @@ func Validate(raw json.RawMessage, in Input) (Facts, error) {
 	if !slices.Contains(Seniorities, f.Seniority) {
 		return Facts{}, errors.New("seniority is not one of the allowed levels")
 	}
+	f.Seniority = statedSeniority(f.Seniority, in)
 	if y := r.YearsRequired; y != nil {
 		if math.IsNaN(*y) || *y < 0 || *y > maxYears {
 			return Facts{}, fmt.Errorf("years_required must be a number from 0 to %d", maxYears)

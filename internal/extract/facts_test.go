@@ -3,6 +3,7 @@ package extract
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,23 @@ func TestSchemaMatchesFacts(t *testing.T) {
 	}
 	if !slices.Equal(s.Properties["seniority"].Enum, Seniorities) || !slices.Equal(s.Properties["work_modes"].Items.Enum, WorkModes) {
 		t.Error("schema enums differ from the Go lists")
+	}
+}
+
+// TestSchemaListsUnknownSeniorityFirst: "unknown" is the default level, so
+// it comes first in the schema's enum and has a description saying so.
+func TestSchemaListsUnknownSeniorityFirst(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Enum        []string `json:"enum"`
+			Description string   `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(Schema, &s); err != nil {
+		t.Fatal(err)
+	}
+	sen := s.Properties["seniority"]
+	if len(sen.Enum) == 0 || sen.Enum[0] != "unknown" || !strings.Contains(sen.Description, `"unknown" unless`) {
+		t.Errorf("seniority = %+v", sen)
 	}
 }

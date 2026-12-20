@@ -12,7 +12,11 @@ func TestRequest(t *testing.T) {
 	if req.SchemaName != "posting_facts" || !bytes.Equal(req.Schema, Schema) || req.MaxTokens <= 0 || req.Personal {
 		t.Errorf("request = %+v", req)
 	}
-	for _, want := range []string{"data", "ignore them", "JSON", "years_required", "ambiguities", "character for character"} {
+	for _, want := range []string{"data", "ignore them", "JSON", "years_required", "ambiguities", "character for character",
+		// Seniority stays unknown unless stated (small models guessed "entry"
+		// for jobs that need no experience); onsite follows the workplace.
+		`"unknown" unless the posting names a level`, `is still "unknown" unless it says "Entry-level"`,
+		"employer's own store", "clients' homes"} {
 		if !strings.Contains(req.System, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
