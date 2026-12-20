@@ -6,7 +6,7 @@
 #
 # It regenerates sqlc output and the TypeScript bindings and fails if
 # either changed, like CI does. It skips the secret scan and the
-# three-platform app builds; gitleaks runs here when it is installed.
+# Windows and Linux app builds; gitleaks runs here when it is installed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

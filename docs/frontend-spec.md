@@ -211,20 +211,31 @@ Four items: Open Zelverra, Check now (polls every source at once), Pause checkin
   - Its result on the check set (the labelled sample postings shipped with the app): not checked yet, checking, or passed or failed with its score against the pass mark.
   - Its status: available, cooling down with a countdown, key refused, or not checked. Its last error, if any.
   - Above the list, which slot is in use now and how many postings are waiting to be read.
+  - The local model's slot (`Slot.managed`), when local models are on. It is created first in the list, since the local model is the default when the computer meets the minimum, and shows a "Local model" badge. It can't be edited or removed here: in place of Edit and Remove it links to the Local model screen, where it is turned off. (The backend refuses `UpdateSlot` and `RemoveSlot` on it with "This slot belongs to the local model. Turn it off on the Local model screen.") It can be reordered and its check set run again like any other slot.
 - **Actions:**
   - Reorder slots by dragging, with up and down buttons for the keyboard.
   - Add a slot: base URL, optional API key and model name, or API key and model name for Anthropic.
   - Edit a slot: a blank key keeps the saved one, unless the edit changes the adapter or the base URL's scheme, host or port. Then the saved key is removed rather than sent to the new address, and the form says so under the key field.
-  - Run the check set again, and remove a slot.
+  - Run the check set again, and remove a slot (not the local model's slot).
   - Key fields are masked and never shown again after saving.
   - The base URL must be https, except http to localhost for a model on this computer; the backend's error says so.
 - **States:** a new or edited slot runs the check set in the background. The slot updates when `router:slot` fires. Only slots that passed are used.
 
 ### Local model
 
-- **Shows:** the hardware check (RAM, GPU memory, processor, free disk space), the tier the computer falls in, and the model matched to it.
-- **Actions:** turn local models on, approve installing Ollama if it is missing, watch the download progress bar, and remove the model.
-- **States:** below the minimum spec, local models are switched off and the screen explains which part of the hardware fell short.
+- **Shows:** `GetLocalModel` returns one view, and `localmodel:changed` sends it again on every change of state or download progress.
+  - The hardware check: memory, GPU memory (each GPU found, or none), processor and cores, and free disk space, with when it ran. `RecheckHardware` runs it again.
+  - The tier the computer falls in (below the minimum, small, or standard) and the model matched to it: its label, download size, and whether it runs on the GPU or the processor.
+  - Where Ollama comes from: none yet, the user's own (Zelverra only adds and removes its own model there), or Zelverra's private copy.
+- **Actions:**
+  - Turn local models on (`TurnOn`). With the user's own Ollama running, the model download starts at once.
+  - Approve installing Ollama. When Ollama is missing, `TurnOn(false)` comes back in `needs_approval`, and the screen asks before anything downloads. The approval names Ollama's download size and says that it installs only inside Zelverra's folder, needs no admin rights, and runs only while Zelverra runs. Approving calls `TurnOn(true)`.
+  - Watch the progress bar, first for Ollama (`downloading_ollama`), then for the model (`downloading_model`), each with bytes done of the total. Cancel (`CancelInstall`) stops either download and returns to off.
+  - Remove the model (`Remove`) with the confirm dialog. It names the model and, when Ollama is Zelverra's private copy, says the copy goes too.
+- **States:**
+  - `off`, `needs_approval`, `downloading_ollama`, `downloading_model`, `ready` (the model fills an AI slot, shown first in AI providers and router with a "Local model" badge), `failed` (the error in plain words, and a button to try again), and `removing`.
+  - `failed` also covers app start: if the model lives in the user's own Ollama and it isn't running, the error says "Your Ollama isn't running. Start it, or remove the local model and turn it on again to use Zelverra's own copy." `CancelInstall` from `failed` returns to off and deletes what the try left (the private copy included).
+  - Below the minimum, local models are switched off and the screen lists each part that fell short, in the backend's words (for example, "This computer has 6 GB of memory; local models need 8 GB."). Zelverra uses free cloud models instead.
 
 ### Tracking and data settings
 

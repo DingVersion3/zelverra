@@ -4,8 +4,6 @@
 *.exe
 *.deb
 *.rpm
-*.app/
-*.dmg
 
 # Frontend
 frontend/node_modules/

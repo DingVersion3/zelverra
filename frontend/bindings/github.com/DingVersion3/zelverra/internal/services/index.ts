@@ -8,6 +8,7 @@ import * as FactBankService from "./factbankservice.js";
 import * as GhostService from "./ghostservice.js";
 import * as HomeService from "./homeservice.js";
 import * as ImportService from "./importservice.js";
+import * as LocalModelService from "./localmodelservice.js";
 import * as PostingService from "./postingservice.js";
 import * as ReviewService from "./reviewservice.js";
 import * as RouterService from "./routerservice.js";
@@ -24,6 +25,7 @@ export {
     GhostService,
     HomeService,
     ImportService,
+    LocalModelService,
     PostingService,
     ReviewService,
     RouterService,
@@ -46,6 +48,9 @@ export {
     FilterSettings,
     GhostSignalKind,
     HomeSlotState,
+    LocalModelState,
+    LocalTier,
+    OllamaSource,
     PostingSort,
     PostingStatus,
     ReadingState,
@@ -87,17 +92,23 @@ export type {
     FactBank,
     FactsReadyEvent,
     FilterSummary,
+    GPUInfo,
     GhostAgeSetting,
     GhostInfo,
     GhostLists,
     GhostPosting,
     GhostSignal,
+    Hardware,
     HomeSlot,
     HomeView,
     ImportReadingEvent,
     ImportStatus,
     ImportedFile,
+    LocalModelView,
+    LocalProgress,
+    MatchedModel,
     NewPostingsEvent,
+    OllamaInfo,
     PostingDetail,
     PostingFacts,
     PostingLinkInput,
@@ -117,6 +128,7 @@ export type {
     SalaryFacts,
     SavedAnswer,
     Seniority,
+    Shortfall,
     Skill,
     SkillCompare,
     Slot,

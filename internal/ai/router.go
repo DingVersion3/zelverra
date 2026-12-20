@@ -115,6 +115,40 @@ type Router struct {
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// recheck, if set, starts a new check-set run on a slot.
 	recheck func(slotID int64)
+	// managedLive is the managed slot's liveness gate; nil: never live.
+	managedLive func(baseURL string) bool
+}
+
+// ErrNotLive means a slot's model is not running where the slot points,
+// so nothing was sent to it: the managed slot while the local model's
+// Ollama is not confirmed running at its address.
+var ErrNotLive = errors.New("the local model isn't running")
+
+// SetManagedLive sets the liveness gate of the managed slot, the one the
+// local model fills. A loopback address is only Zelverra's Ollama while
+// that Ollama is confirmed listening there: before it starts, after it
+// stops or crashes, any program on this computer could listen on the same
+// port, answer as a model and be sent personal data. live(baseURL) says
+// whether the local model's Ollama is running at baseURL now. Without a
+// gate, the managed slot is never used.
+func (r *Router) SetManagedLive(live func(baseURL string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.managedLive = live
+}
+
+// Live reports whether requests may go to slot s now: always for a slot
+// the user added; for the managed slot, only while the gate set with
+// SetManagedLive says its Ollama runs at its address. A slot that is not
+// live is skipped like one cooling down, and never sent a request.
+func (r *Router) Live(s store.ProviderSlot) bool {
+	if s.Managed == 0 {
+		return true
+	}
+	r.mu.Lock()
+	live := r.managedLive
+	r.mu.Unlock()
+	return live != nil && live(s.BaseUrl)
 }
 
 // RecheckAfter is how many different requests in a row a slot may refuse
@@ -192,8 +226,8 @@ func (r *Router) changed(id int64) {
 }
 
 // Do sends req to the first usable slot and returns its validated reply.
-// It skips slots that have not passed the check set, are cooling down or
-// had their key refused, and cloud slots for personal requests unless the
+// It skips slots that have not passed the check set, are cooling down,
+// had their key refused or are not live (see Live), and cloud slots for personal requests unless the
 // user opted in. When no slot answers, the error wraps ErrNoSlot and says
 // why for each slot.
 func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply, error) {
@@ -235,6 +269,10 @@ func (r *Router) Do(ctx context.Context, req Request, validate Validator) (Reply
 			continue
 		case StateCoolingDown:
 			reasons = append(reasons, name+": cooling down")
+			continue
+		}
+		if !r.Live(s) {
+			reasons = append(reasons, name+": "+ErrNotLive.Error())
 			continue
 		}
 		if req.Personal && !r.staysLocal(ctx, cfg) && !r.cloudConsent(ctx, cfg) {
@@ -563,7 +601,9 @@ func (r *Router) SetCheck(ctx context.Context, id int64, state string, score *fl
 }
 
 // ForSlot returns a Doer that uses only the given slot, whatever its check
-// state, cooldown or refused key, with no failover, and records nothing. The
+// state, cooldown or refused key, with no failover, and records nothing. A
+// slot that is not live (see Live) gets nothing; the error wraps
+// ErrNotLive. The
 // check set runs through it. A reply that does not validate is retried once,
 // as the router does.
 func (r *Router) ForSlot(slotID int64) Doer { return slotDoer{r: r, id: slotID} }
@@ -582,6 +622,10 @@ func (d slotDoer) Do(ctx context.Context, req Request, validate Validator) (Repl
 		return Reply{}, fmt.Errorf("read slot %d: %w", d.id, err)
 	}
 	cfg := ConfigOf(s)
+	if !d.r.Live(s) {
+		// Unavailable, so a check-set run stops rather than scoring it.
+		return Reply{}, fmt.Errorf("ask %s: %w", Describe(cfg), &UnavailableError{Err: ErrNotLive})
+	}
 	if cfg.APIKey, err = d.r.key(ctx, s.ID); err != nil {
 		return Reply{}, err
 	}

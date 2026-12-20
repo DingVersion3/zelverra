@@ -47,3 +47,17 @@ UPDATE provider_slots SET cooldown_until = NULL, last_error = '' WHERE id = ?;
 -- name: ClearSlotTrouble :exec
 -- After an edit: the slot gets a fresh start.
 UPDATE provider_slots SET cooldown_until = NULL, key_refused = 0, last_error = '' WHERE id = ?;
+
+-- name: CreateManagedSlot :one
+-- The local model's slot. It starts at the bottom; the caller moves it to
+-- the top.
+INSERT INTO provider_slots (rank, adapter, base_url, model, created_at, managed)
+VALUES ((SELECT COALESCE(MAX(rank), 0) + 1 FROM provider_slots), 'openai', ?, ?, ?, 1)
+RETURNING *;
+
+-- name: ListManagedSlots :many
+SELECT * FROM provider_slots WHERE managed = 1 ORDER BY id;
+
+-- name: SetSlotBaseURL :exec
+-- The local model's address changes with its port; its check result stays.
+UPDATE provider_slots SET base_url = ? WHERE id = ?;

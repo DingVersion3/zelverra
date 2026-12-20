@@ -1,0 +1,118 @@
+name: Local model
+
+# Phase 7's done-when check: on Linux and Windows, a local model
+# installs, runs extraction and removes cleanly. The test
+# (internal/localmodel/e2e, build tag localmodel_e2e) installs Zelverra's
+# private Ollama from the real pinned release, pulls qwen3.5:0.8b, reads
+# one made-up posting through the app's AI router and extraction code,
+# then deletes the model, stops and removes Ollama, and checks that no
+# process is left and nothing was written outside its data folder.
+#
+# It runs on pushes and pull requests into main (and manual runs). Pull
+# requests into a phase branch run it when they touch the local model, AI
+# or extraction code, this workflow or the Go modules.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, "phase-*"]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to pull
+        default: qwen3.5:0.8b
+
+permissions:
+  contents: read
+
+concurrency:
+  group: localmodel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Local model changes
+    runs-on: ubuntu-24.04
+    outputs:
+      os: ${{ steps.check.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the systems to run on
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          paths=(internal/localmodel internal/ai internal/extract .github/workflows/localmodel.yml go.mod go.sum)
+          all='["ubuntu-24.04","windows-latest"]'
+          os=''
+          case "$EVENT" in
+            push | workflow_dispatch) os=$all ;;
+            pull_request)
+              if [ "$BASE_REF" = main ]; then
+                os=$all
+              elif [ -n "$(git diff --name-only "$BASE_SHA" HEAD -- "${paths[@]}")" ]; then
+                os=$all
+              fi ;;
+          esac
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+          if [ -z "$os" ]; then
+            echo "::notice title=Local model skipped::Nothing the local model uses changed (${paths[*]})."
+          fi
+
+  localmodel:
+    name: Local model (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.os != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
+    runs-on: ${{ matrix.os }}
+    # Measured: about N minutes cold and M with the caches (see the PR).
+    timeout-minutes: 30
+    env:
+      MODEL: ${{ inputs.model || 'qwen3.5:0.8b' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The Ollama release for this system, keyed by the pins in assets.go.
+      # The test still checks the cached file's size and SHA-256 against
+      # those pins before it unpacks anything.
+      - name: Cache the Ollama download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .e2e-cache/ollama-download
+          key: localmodel-ollama-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/localmodel/ollama/assets.go') }}
+
+      # The model's files are the same on every system, so one cache
+      # serves both.
+      - name: Cache the model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .e2e-cache/models
+          key: localmodel-model-${{ env.MODEL }}
+          enableCrossOsArchive: true
+
+      - name: Install, extract and remove
+        env:
+          ZELVERRA_E2E_DIR: ${{ runner.temp }}
+          ZELVERRA_E2E_DOWNLOAD_CACHE: ${{ github.workspace }}/.e2e-cache/ollama-download
+          ZELVERRA_E2E_MODEL_CACHE: ${{ github.workspace }}/.e2e-cache/models
+          ZELVERRA_E2E_MODEL: ${{ env.MODEL }}
+        run: go test -tags localmodel_e2e -run TestLocalModel -v -count=1 -timeout 28m ./internal/localmodel/e2e

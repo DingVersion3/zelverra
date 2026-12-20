@@ -8,7 +8,7 @@ Zelverra is a local-only desktop app that finds jobs matching the user's rules, 
 
 - **Backend:** Go, in `internal/`. Services the frontend calls live in `internal/services/`.
 - **Frontend:** React + TypeScript + Vite, in `frontend/`.
-- **Desktop shell:** Wails v3 (`main.go`, `build/`). Builds for Windows, macOS and Linux.
+- **Desktop shell:** Wails v3 (`main.go`, `build/`). Builds for Windows and Linux only.
 - **Database:** SQLite (pure-Go `modernc.org/sqlite`), migrations with goose in `internal/db/migrations/`, queries with sqlc in `internal/db/queries/` generating `internal/db/store/`.
 - **Secrets:** the OS credential store via `internal/secrets`; never in plain text anywhere.
 
@@ -39,6 +39,7 @@ Ding has asked for this more than once. It is not optional.
 ```bash
 scripts/check.sh                       # every CI check; run it before each push
 go test ./internal/...                 # backend tests
+go test -tags localmodel_e2e -v -timeout 40m ./internal/localmodel/e2e  # real local model install, extract, remove (downloads ~3 GB)
 sqlc generate                          # after changing internal/db/queries or migrations
 wails3 task common:generate:bindings   # after changing a service in internal/services
 npm --prefix frontend run build        # type-check and build the frontend

@@ -13,7 +13,7 @@ import (
 // posting text's content hash and this version, so a bump is what makes
 // every posting be read again with the new instructions; without one, old
 // facts stay in use.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // Cache states, in posting_facts.state.
 const (
@@ -80,7 +80,7 @@ type Ambiguity struct {
 
 // Allowed values.
 var (
-	Seniorities     = []string{"intern", "entry", "mid", "senior", "lead", "director", "unknown"}
+	Seniorities     = []string{"unknown", "intern", "entry", "mid", "senior", "lead", "director"}
 	WorkModes       = []string{"remote", "hybrid", "onsite"}
 	SalaryPeriods   = []string{"hour", "day", "week", "month", "year"}
 	AmbiguityFields = []string{"seniority", "years_required", "stack", "work_modes", "locations", "salary", "other"}

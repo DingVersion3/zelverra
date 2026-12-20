@@ -49,7 +49,7 @@ func testCase(id, occ string, labels extract.Facts) Case {
 
 func cashierFacts() extract.Facts {
 	return extract.Facts{
-		Title: "Cashier", Seniority: "entry", Stack: []string{"POS system"},
+		Title: "Cashier", Seniority: "unknown", Stack: []string{"POS system"},
 		WorkModes: []string{"onsite"}, Locations: []string{"Wichita, KS"},
 		Salary:      sal(fp(13.75), fp(13.75), "USD", "hour"),
 		Ambiguities: []extract.Ambiguity{{Field: "other", Phrase: "weekend shifts", Question: "Weekends?"}},

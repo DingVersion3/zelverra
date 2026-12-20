@@ -75,10 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners are often short (GitHub's arm64 capacity), so the
-        # macOS build runs only on merges into main or a phase branch and
-        # on the phase pull request into main, not on every task PR.
-        os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-24.04", "windows-latest", "macos-latest"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

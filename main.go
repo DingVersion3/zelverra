@@ -39,6 +39,7 @@ func init() {
 	application.RegisterEvent[services.SlotChangedEvent](services.EventSlotChanged)
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
+	application.RegisterEvent[services.LocalModelView](services.EventLocalModel)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -110,6 +111,20 @@ func main() {
 	routerService.Waiting = extractor.Waiting
 	routerService.SlotReady = extractor.Wake
 
+	// The local model: the user's own Ollama when it runs, otherwise, with
+	// approval, Zelverra's private copy in the data folder, run only while
+	// Zelverra runs. It fills one managed slot, first in the router.
+	localModel, err := services.NewLocalModelService(ctx, conn, routerService, emit, dataDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Its slot is a port on 127.0.0.1 that any program here could listen
+	// on while Zelverra's Ollama isn't: the router (and the resume reader,
+	// through AppPersonalDeps) uses the slot only while the local model's
+	// Ollama is confirmed running at its address. Set before anything
+	// starts: until ResumeLocalModel confirms it, the slot is not used.
+	aiRouter.SetManagedLive(services.LocalModelLive(localModel))
+
 	// Personal data is sealed with a key kept in the credential store; if
 	// the key is missing or different, the data opens locked rather than
 	// stopping the app. It goes to an AI model only when the user has a
@@ -158,6 +173,8 @@ func main() {
 	// anywhere; the router's own hook waits for slot edits.
 	settings := services.NewSettingsService(conn, secretStore, registry,
 		background.EraseHook(),
+		// Before the router: an install may be saving its slot.
+		services.LocalModelEraseHook(localModel),
 		services.PollerEraseHook(checker),
 		services.SourceEraseHook(sourceService),
 		services.PersonalEraseHook(personal),
@@ -185,6 +202,9 @@ func main() {
 				// never released: no poll starts while the app quits.
 				desktop.Step{Name: "source checks", Stop: func() { checker.Hold() }},
 				desktop.Step{Name: "resume reading", Stop: personal.StopReading},
+				// Wails calls this again as it shuts the services down;
+				// here it also runs if Run ended without that.
+				desktop.Step{Name: "local model", Stop: func() { _ = localModel.ServiceShutdown() }},
 			)
 		})
 	}
@@ -208,6 +228,7 @@ func main() {
 			application.NewService(importer),
 			application.NewService(consent),
 			application.NewService(copyPanel),
+			application.NewService(localModel),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -247,6 +268,7 @@ func main() {
 
 	startTray(ctx, app, window, sourceService)
 	background.Start()
+	services.ResumeLocalModel(localModel)
 
 	err = app.Run()
 	stopWork()

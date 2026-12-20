@@ -102,7 +102,6 @@ func TestOpen(t *testing.T) {
 		{"wsl prefers wslview", "linux", true, map[string]string{"wslview": "0", "rundll32.exe": "0"}, []string{"wslview"}, false},
 		{"wsl falls back to xdg-open", "linux", true, map[string]string{"rundll32.exe": "1", "xdg-open": "0"}, []string{"rundll32.exe", "xdg-open"}, false},
 		{"windows", "windows", false, map[string]string{"rundll32": "0"}, []string{"rundll32"}, false},
-		{"macos", "darwin", false, map[string]string{"open": "0"}, []string{"open"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

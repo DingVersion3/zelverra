@@ -486,6 +486,23 @@ export interface FilterSummary {
 }
 
 /**
+ * GPUInfo is one graphics card the hardware check found.
+ */
+export interface GPUInfo {
+    "name": string;
+
+    /**
+     * Kind is "nvidia", "amd", "intel" or "other".
+     */
+    "kind": string;
+
+    /**
+     * MemoryBytes is the card's own memory; 0 when it could not be read.
+     */
+    "memoryBytes": number;
+}
+
+/**
  * GhostAgeSetting is the ghost age threshold: how long a posting is open
  * before its age counts as a ghost signal.
  */
@@ -657,6 +674,32 @@ export enum GhostSignalKind {
 };
 
 /**
+ * Hardware is the result of the hardware check.
+ */
+export interface Hardware {
+    "os": string;
+    "arch": string;
+    "cpuName": string;
+    "cpuCores": number;
+    "ramBytes": number;
+
+    /**
+     * GPUs is never null; empty when none was found.
+     */
+    "gpus": GPUInfo[] | null;
+
+    /**
+     * FreeDiskBytes is the free space where Zelverra keeps its data.
+     */
+    "freeDiskBytes": number;
+
+    /**
+     * CheckedAt is when the check ran, RFC 3339.
+     */
+    "checkedAt": string;
+}
+
+/**
  * HomeSlot is the AI slot Home names: the one reading postings now, or the
  * one back first when all are cooling down.
  */
@@ -790,11 +833,208 @@ export interface ImportedFile {
 }
 
 /**
+ * LocalModelState is where the local model is in its life.
+ */
+export enum LocalModelState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * LocalModelOff: local models are off (never turned on, cancelled,
+     * removed, or below the minimum).
+     */
+    LocalModelOff = "off",
+
+    /**
+     * LocalModelNeedsApproval: Ollama is missing; waiting for the user to
+     * approve downloading the private copy (TurnOn with approveOllama).
+     */
+    LocalModelNeedsApproval = "needs_approval",
+
+    /**
+     * LocalModelDownloadingOllama: downloading and checking the private
+     * Ollama copy. Progress counts its bytes.
+     */
+    LocalModelDownloadingOllama = "downloading_ollama",
+
+    /**
+     * LocalModelDownloadingModel: downloading the model into Ollama.
+     * Progress counts its bytes.
+     */
+    LocalModelDownloadingModel = "downloading_model",
+
+    /**
+     * LocalModelReady: the model is installed and fills SlotID.
+     */
+    LocalModelReady = "ready",
+
+    /**
+     * LocalModelFailed: the install failed; Error says why. TurnOn tries
+     * again.
+     */
+    LocalModelFailed = "failed",
+
+    /**
+     * LocalModelRemoving: deleting the model, and the private Ollama copy
+     * with it.
+     */
+    LocalModelRemoving = "removing",
+};
+
+/**
+ * LocalModelView is everything on the Local model screen, and the data of
+ * EventLocalModel.
+ */
+export interface LocalModelView {
+    "hardware": Hardware;
+    "tier": LocalTier;
+
+    /**
+     * Shortfalls is never null; empty unless Tier is below_minimum.
+     */
+    "shortfalls": Shortfall[] | null;
+
+    /**
+     * Model is the zero value when Tier is below_minimum.
+     */
+    "model": MatchedModel;
+    "ollama": OllamaInfo;
+    "state": LocalModelState;
+    "progress": LocalProgress;
+
+    /**
+     * Error says what went wrong in plain words; "" when nothing did.
+     */
+    "error": string;
+
+    /**
+     * SlotID is the Zelverra-managed AI slot the model fills; 0 when none.
+     */
+    "slotId": number;
+}
+
+/**
+ * LocalProgress is how far the current download is. Both are 0 when no
+ * download runs.
+ */
+export interface LocalProgress {
+    "doneBytes": number;
+    "totalBytes": number;
+}
+
+/**
+ * LocalTier is where this computer's hardware falls for local models.
+ */
+export enum LocalTier {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * LocalTierBelowMinimum: under 8 GB of memory, or not enough free disk
+     * for Ollama, the model and 2 GB to spare. Local models are off and
+     * the router uses free cloud models instead.
+     */
+    LocalTierBelowMinimum = "below_minimum",
+
+    /**
+     * LocalTierSmall: at or above the minimum, without a big enough GPU.
+     * The small model runs on the processor.
+     */
+    LocalTierSmall = "small",
+
+    /**
+     * LocalTierStandard: a GPU with at least 8 GB. The standard model runs
+     * on the GPU.
+     */
+    LocalTierStandard = "standard",
+};
+
+/**
+ * MatchedModel is the local model matched to the computer's tier.
+ */
+export interface MatchedModel {
+    /**
+     * Name is the Ollama tag, for example "qwen3.5:9b".
+     */
+    "name": string;
+
+    /**
+     * Label is the name to show, for example "Qwen 3.5, 9B".
+     */
+    "label": string;
+
+    /**
+     * SizeBytes is the download size.
+     */
+    "sizeBytes": number;
+
+    /**
+     * OnGPU is true when the model runs on the GPU, false on the
+     * processor.
+     */
+    "onGpu": boolean;
+}
+
+/**
  * NewPostingsEvent is the data of EventNewPostings.
  */
 export interface NewPostingsEvent {
     "count": number;
 }
+
+/**
+ * OllamaInfo describes the Ollama that runs the local model.
+ */
+export interface OllamaInfo {
+    "source": OllamaSource;
+
+    /**
+     * Version is the running or pinned version; empty when Source is none
+     * and nothing is known yet.
+     */
+    "version": string;
+    "running": boolean;
+
+    /**
+     * DownloadBytes is the size of the private copy to download; 0 when
+     * Source is existing.
+     */
+    "downloadBytes": number;
+}
+
+/**
+ * OllamaSource is where the Ollama that runs the local model comes from.
+ */
+export enum OllamaSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * OllamaSourceNone: Ollama is not installed, or not running.
+     */
+    OllamaSourceNone = "none",
+
+    /**
+     * OllamaSourceExisting: the user's own Ollama is installed and
+     * running. Zelverra only adds and removes its own models there: the
+     * model, if the user didn't have it, and a copy of it set to an
+     * 8192-token context, which the slot calls.
+     */
+    OllamaSourceExisting = "existing",
+
+    /**
+     * OllamaSourcePrivate: Zelverra's private copy, inside its data
+     * folder, run only while Zelverra runs, on localhost and a private
+     * port. Removing the local model deletes it.
+     */
+    OllamaSourcePrivate = "private",
+};
 
 /**
  * PostingDetail is everything the posting detail screen shows.
@@ -1431,6 +1671,29 @@ export enum SeniorityLevel {
 };
 
 /**
+ * Shortfall is one part of the hardware below the minimum for local
+ * models.
+ */
+export interface Shortfall {
+    /**
+     * Part is "ram", "disk" or "cpu".
+     */
+    "part": string;
+
+    /**
+     * Message says what fell short in plain words, for example "This
+     * computer has 6 GB of memory; local models need 8 GB."
+     */
+    "message": string;
+
+    /**
+     * Have and Need are in bytes for ram and disk, cores for cpu.
+     */
+    "have": number;
+    "need": number;
+}
+
+/**
  * Skill is one skill. ID 0 means not saved yet.
  */
 export interface Skill {
@@ -1490,7 +1753,8 @@ export interface Slot {
 
     /**
      * CooldownUntil is when a cooling-down slot is tried again (RFC 3339);
-     * empty otherwise.
+     * empty otherwise, and also for the managed slot while the local
+     * model's Ollama isn't running: it is cooling down until it runs.
      */
     "cooldownUntil": string;
 
@@ -1499,6 +1763,12 @@ export interface Slot {
      * works again.
      */
     "lastError": string;
+
+    /**
+     * Managed: the local model fills this slot. The Local model screen
+     * adds, moves and removes it; UpdateSlot and RemoveSlot refuse it.
+     */
+    "managed": boolean;
 }
 
 /**

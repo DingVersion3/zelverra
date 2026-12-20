@@ -73,8 +73,6 @@ func (o Opener) commands(link string) [][]string {
 	switch o.goos() {
 	case "windows":
 		return [][]string{{"rundll32", "url.dll,FileProtocolHandler", link}}
-	case "darwin":
-		return [][]string{{"open", link}}
 	}
 	var out [][]string
 	if o.wsl() {
