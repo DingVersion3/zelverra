@@ -944,7 +944,7 @@ export function AlertsPage() {
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="alerts-digest-time">
-                Digest time (24-hour HH:MM)
+                Digest time
               </Label>
               <div className="flex flex-wrap items-start gap-2">
                 <Input
@@ -978,7 +978,7 @@ export function AlertsPage() {
                 </Button>
               </div>
               <p id="alerts-digest-help" className="text-xs text-muted-foreground">
-                24-hour local time, for example 08:00.
+                Your computer's local time.
               </p>
               <FieldError
                 id="alerts-digest-error"
