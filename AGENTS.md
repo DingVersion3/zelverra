@@ -23,7 +23,7 @@ Zelverra is a local-only desktop app that finds jobs matching the user's rules, 
 1. Each phase has a branch `phase-<n>`. Each task gets a branch off it named `<n>-<topic>` (for example `0-app-shell`) and comes back as a pull request **into `phase-<n>`**, never into `main`.
 2. Backend contracts land first: Go service methods with stub data, plus generated TypeScript bindings in `frontend/bindings/`.
 3. Frontend work starts from a GitHub issue labelled `frontend` that names the service, the spec section, the states to cover and what done means.
-4. Pull request descriptions list what was built and any open questions. Frontend pull requests attach light and dark screenshots.
+4. Pull request descriptions list what was built and any open questions. Frontend work is checked in light and dark screenshots, which are shared with Ding directly. Screenshots never go on GitHub: not in pull requests, comments, issues or any branch.
 5. A contract change goes in the pull request description and the affected issue is updated.
 
 ## Issues get fixed, not left open
