@@ -11,7 +11,7 @@ var sampleInput = Input{
 	Title:    "Cashier - Store 12",
 	Company:  "Bolt Grocers",
 	Location: "Springfield, IL",
-	Text: "Bolt Grocers is hiring a cashier.\nPay: $16–$18 an hour. At least 1 year of retail experience; 2 years preferred.\n" +
+	Text: "Bolt Grocers is hiring an entry-level cashier.\nPay: $16–$18 an hour. At least 1 year of retail experience; 2 years preferred.\n" +
 		"Must have a food handler “certificate”. Occasional   travel between our two stores. Competitive benefits.",
 }
 

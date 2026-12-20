@@ -19,14 +19,15 @@
     "seniority": {
       "type": "string",
       "enum": [
+        "unknown",
         "intern",
         "entry",
         "mid",
         "senior",
         "lead",
-        "director",
-        "unknown"
-      ]
+        "director"
+      ],
+      "description": "\"unknown\" unless the posting's title or text names the level, such as Junior, Senior or Lead."
     },
     "years_required": {
       "type": [

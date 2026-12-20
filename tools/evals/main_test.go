@@ -109,7 +109,7 @@ func (f *fakeProvider) Complete(context.Context, ai.Request) (json.RawMessage, e
 	return json.RawMessage(r.(string)), nil
 }
 
-const goodFacts = `{"title":"Cashier","seniority":"entry","years_required":null,"stack":["POS system"],"work_modes":["onsite"],"locations":["Wichita, KS"],"salary":{"min":13.75,"max":13.75,"currency":"USD","period":"hour"},"ambiguities":[]}`
+const goodFacts = `{"title":"Cashier","seniority":"unknown","years_required":null,"stack":["POS system"],"work_modes":["onsite"],"locations":["Wichita, KS"],"salary":{"min":13.75,"max":13.75,"currency":"USD","period":"hour"},"ambiguities":[]}`
 
 func TestSlotDoer(t *testing.T) {
 	isValid := func(raw json.RawMessage) error {
