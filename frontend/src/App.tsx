@@ -8,6 +8,7 @@ import { allNavItems } from "@/lib/navigation";
 import { ReviewCountProvider } from "@/lib/review-count";
 import { SourcesRefreshProvider } from "@/lib/sources-refresh";
 import { AiProvidersPage } from "@/pages/AiProvidersPage";
+import { AlertsPage } from "@/pages/AlertsPage";
 import { CompaniesPage } from "@/pages/CompaniesPage";
 import { FactBankPage } from "@/pages/FactBankPage";
 import { GhostPage } from "@/pages/GhostPage";
@@ -31,6 +32,7 @@ const pages: Record<string, () => React.JSX.Element> = {
   "/settings/companies": CompaniesPage,
   "/settings/ai-providers": AiProvidersPage,
   "/settings/local-model": LocalModelPage,
+  "/settings/alerts": AlertsPage,
   "/settings/tracking": TrackingPage,
   "/postings": PostingsPage,
   "/review": ReviewPage,
