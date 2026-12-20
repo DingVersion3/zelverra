@@ -424,3 +424,64 @@ func TestWarm(t *testing.T) {
 		t.Errorf("remote address: %v", err)
 	}
 }
+
+func TestShowAndDigest(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"models":[{"name":"zelverra/qwen3.5:9b","model":"zelverra/qwen3.5:9b","digest":"abc123"},{"name":"nodigest:latest"}]}`)
+	})
+	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Model != "zelverra/qwen3.5:9b" {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.Model)
+			return
+		}
+		fmt.Fprint(w, `{"modelfile":"FROM /blobs/sha256-aaa\nADAPTER /blobs/sha256-lora\nTEMPLATE {{ .Prompt }}\n",`+
+			`"parameters":"num_ctx                        8192\nstop                           \"<|im_start|>\"\nstop                           \"<|im_end|>\"",`+
+			`"template":"{{ .Prompt }}","system":"Be brief.","messages":[{"role":"user","content":"hi"}]}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	info, err := Show(t.Context(), addr, "zelverra/qwen3.5:9b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Parameters["num_ctx"]; len(got) != 1 || got[0] != "8192" {
+		t.Errorf("num_ctx = %q", got)
+	}
+	if got := info.Parameters["stop"]; len(got) != 2 || got[0] != `"<|im_start|>"` || got[1] != `"<|im_end|>"` {
+		t.Errorf("stop = %q", got)
+	}
+	if info.Template != "{{ .Prompt }}" || info.System != "Be brief." {
+		t.Errorf("template, system = %q, %q", info.Template, info.System)
+	}
+	if len(info.Messages) != 1 || info.Messages[0] != "user: hi" {
+		t.Errorf("messages = %q", info.Messages)
+	}
+	if len(info.Adapters) != 1 || info.Adapters[0] != "/blobs/sha256-lora" {
+		t.Errorf("adapters = %q", info.Adapters)
+	}
+	if _, err := Show(t.Context(), addr, "other:1b"); !errors.Is(err, ErrModelNotFound) {
+		t.Errorf("show a missing model = %v, want ErrModelNotFound", err)
+	}
+	if _, err := Show(t.Context(), addr, "../x"); !errors.Is(err, ErrBadModelName) {
+		t.Errorf("show a bad name = %v", err)
+	}
+
+	if d, err := Digest(t.Context(), addr, "zelverra/qwen3.5:9b"); err != nil || d != "abc123" {
+		t.Errorf("digest = %q, %v", d, err)
+	}
+	if _, err := Digest(t.Context(), addr, "other:1b"); !errors.Is(err, ErrModelNotFound) {
+		t.Errorf("digest of a missing model = %v, want ErrModelNotFound", err)
+	}
+	if _, err := Digest(t.Context(), addr, "nodigest"); err == nil {
+		t.Error("a model listed without a digest was accepted")
+	}
+	if !ValidModelName("qwen3.5:9b") || ValidModelName("../etc") || ValidModelName("") {
+		t.Error("ValidModelName disagrees with checkModel")
+	}
+}

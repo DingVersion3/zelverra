@@ -205,6 +205,128 @@ func Has(ctx context.Context, addr, model string) (bool, error) {
 	return false, nil
 }
 
+// ErrModelNotFound means the Ollama has no model by that name.
+var ErrModelNotFound = errors.New("ollama has no such model")
+
+// ValidModelName reports whether name looks like an Ollama model name, as
+// every function here requires.
+func ValidModelName(name string) bool { return checkModel(name) == nil }
+
+// Digest returns model's digest as the Ollama at addr lists it: it changes
+// whenever the model is made again with other settings. A model that is
+// not there gives ErrModelNotFound.
+func Digest(ctx context.Context, addr, model string) (string, error) {
+	if err := checkModel(model); err != nil {
+		return "", err
+	}
+	base, err := baseURL(addr)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Models []struct {
+			Name   string `json:"name"`
+			Model  string `json:"model"`
+			Digest string `json:"digest"`
+		} `json:"models"`
+	}
+	if err := getJSON(ctx, base+"/api/tags", &out); err != nil {
+		return "", fmt.Errorf("list ollama models: %w", err)
+	}
+	want := withTag(model)
+	for _, m := range out.Models {
+		if strings.EqualFold(withTag(m.Name), want) || strings.EqualFold(withTag(m.Model), want) {
+			if m.Digest == "" {
+				return "", fmt.Errorf("list ollama models: %s has no digest", model)
+			}
+			return m.Digest, nil
+		}
+	}
+	return "", fmt.Errorf("%s: %w", model, ErrModelNotFound)
+}
+
+// ModelInfo is what /api/show says about a model, the parts that change
+// how it answers: its Modelfile parameters, prompt template, system
+// prompt, saved messages and adapters.
+type ModelInfo struct {
+	// Parameters maps each PARAMETER name to its values, in order (stop
+	// can repeat).
+	Parameters map[string][]string
+	Template   string
+	System     string
+	// Messages are its MESSAGE lines, "role: content".
+	Messages []string
+	// Adapters are its ADAPTER lines.
+	Adapters []string
+}
+
+// Show asks the Ollama at addr about model. A model that is not there
+// gives ErrModelNotFound.
+func Show(ctx context.Context, addr, model string) (ModelInfo, error) {
+	if err := checkModel(model); err != nil {
+		return ModelInfo{}, err
+	}
+	base, err := baseURL(addr)
+	if err != nil {
+		return ModelInfo{}, err
+	}
+	body, _ := json.Marshal(map[string]string{"model": model})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return ModelInfo{}, fmt.Errorf("show %s: %w", model, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := apiClient.Do(req)
+	if err != nil {
+		return ModelInfo{}, fmt.Errorf("show %s: %w", model, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return ModelInfo{}, fmt.Errorf("show %s: %w", model, ErrModelNotFound)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return ModelInfo{}, fmt.Errorf("show %s: %w", model, apiError(resp))
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBody+1))
+	if err != nil {
+		return ModelInfo{}, fmt.Errorf("show %s: %w", model, err)
+	}
+	if len(b) > maxJSONBody {
+		return ModelInfo{}, fmt.Errorf("show %s: ollama's answer is too long", model)
+	}
+	var out struct {
+		Modelfile  string `json:"modelfile"`
+		Parameters string `json:"parameters"`
+		Template   string `json:"template"`
+		System     string `json:"system"`
+		Messages   []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return ModelInfo{}, fmt.Errorf("show %s: read ollama's answer: %w", model, err)
+	}
+	info := ModelInfo{Parameters: map[string][]string{}, Template: out.Template, System: out.System}
+	for _, line := range strings.Split(out.Parameters, "\n") {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if name == "" {
+			continue
+		}
+		info.Parameters[name] = append(info.Parameters[name], strings.TrimSpace(value))
+	}
+	for _, m := range out.Messages {
+		info.Messages = append(info.Messages, m.Role+": "+m.Content)
+	}
+	for _, line := range strings.Split(out.Modelfile, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) > len("ADAPTER ") && strings.EqualFold(line[:len("ADAPTER ")], "ADAPTER ") {
+			info.Adapters = append(info.Adapters, strings.TrimSpace(line[len("ADAPTER "):]))
+		}
+	}
+	return info, nil
+}
+
 func withTag(name string) string {
 	if name == "" {
 		return ""

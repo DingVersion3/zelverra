@@ -314,9 +314,8 @@ func (x *extractor) symlink(name, linkname string) error {
 	if linkname == "" || strings.ContainsAny(linkname, "\\:\x00") || path.IsAbs(linkname) || filepath.IsAbs(linkname) {
 		return fmt.Errorf("%w: link %q points to %q", ErrUnsafeArchive, name, linkname)
 	}
-	resolved := path.Join(path.Dir(filepath.ToSlash(rel)), linkname)
-	if !filepath.IsLocal(filepath.FromSlash(resolved)) {
-		return fmt.Errorf("%w: link %q points outside the folder", ErrUnsafeArchive, name)
+	if err := x.checkLinkTarget(path.Dir(filepath.ToSlash(rel)), linkname); err != nil {
+		return fmt.Errorf("%w: link %q %v", ErrUnsafeArchive, name, err)
 	}
 	if _, err := os.Lstat(dst); err == nil {
 		return fmt.Errorf("%w: %q appears twice", ErrUnsafeArchive, name)
@@ -325,6 +324,77 @@ func (x *extractor) symlink(name, linkname string) error {
 		return fmt.Errorf("create link: %w", diskErr(err))
 	}
 	return nil
+}
+
+// checkLinkTarget follows linkname from dir (both slash paths relative to
+// root) one part at a time, against what is already unpacked: it must stay
+// inside root and must not pass through a link already on disk. Checking
+// the name alone is not enough: with a/s -> .., the target a/s/.. looks
+// like "a" but is root's parent. A part not unpacked yet is taken as
+// written; checkLinks catches a link created there later.
+func (x *extractor) checkLinkTarget(dir, linkname string) error {
+	var stack []string
+	if dir != "." && dir != "" {
+		stack = strings.Split(dir, "/")
+	}
+	var parts []string
+	for _, part := range strings.Split(linkname, "/") {
+		if part != "" && part != "." {
+			parts = append(parts, part)
+		}
+	}
+	for i, part := range parts {
+		if part == ".." {
+			if len(stack) == 0 {
+				return errors.New("points outside the folder")
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		stack = append(stack, part)
+		if i == len(parts)-1 {
+			// A link to a link (libfoo.so -> libfoo.so.1) is fine: that
+			// link's own target was checked when it was made.
+			break
+		}
+		info, err := os.Lstat(filepath.Join(x.root, filepath.FromSlash(strings.Join(stack, "/"))))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("could not be checked: %v", err)
+		case info.Mode()&fs.ModeSymlink != 0:
+			return errors.New("points through another link")
+		}
+	}
+	return nil
+}
+
+// checkLinks resolves every link under root and refuses any that does not
+// resolve to something inside it, whatever order the archive created the
+// links in.
+func checkLinks(root string) error {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("check links: %w", err)
+	}
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("check links: %w", err)
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return fmt.Errorf("%w: link %q does not resolve inside the folder", ErrUnsafeArchive, filepath.ToSlash(rel))
+		}
+		inside, err := filepath.Rel(realRoot, resolved)
+		if err != nil || !filepath.IsLocal(inside) {
+			return fmt.Errorf("%w: link %q resolves outside the folder", ErrUnsafeArchive, filepath.ToSlash(rel))
+		}
+		return nil
+	})
 }
 
 // hardlink links name to an earlier regular file in the archive.

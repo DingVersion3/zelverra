@@ -4,14 +4,22 @@ import (
 	"context"
 
 	"github.com/DingVersion3/zelverra/internal/ai"
+	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/factread"
 	"github.com/DingVersion3/zelverra/internal/resume"
 )
 
 // AppPersonalDeps connects the personal-data store to the text extractor,
 // the resume reader and the AI router. pick opens the system's file picker.
+// The router's liveness gate (ai.Router.Live) decides whether the managed
+// slot counts; a router without one never counts it.
 func AppPersonalDeps(router ai.Doer, pick func(ctx context.Context) ([]string, error)) PersonalDeps {
+	var live func(store.ProviderSlot) bool
+	if l, ok := router.(interface{ Live(store.ProviderSlot) bool }); ok {
+		live = l.Live
+	}
 	return PersonalDeps{
+		Live:      live,
 		PickFiles: pick,
 		ExtractText: func(ctx context.Context, name string, data []byte) (FileFormat, string, error) {
 			f, text, err := resume.ExtractText(ctx, name, data)

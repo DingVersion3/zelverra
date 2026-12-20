@@ -74,6 +74,10 @@ type PersonalDeps struct {
 	ReadDraft func(ctx context.Context, d ai.Doer, docs []PersonalDoc) (FactBank, ai.Reply, error)
 	// AI sends the reading request; the router, in the app.
 	AI ai.Doer
+	// Live says whether a slot may be sent requests now (ai.Router.Live):
+	// the managed slot only while the local model's Ollama runs at its
+	// address. Nil counts the managed slot as never live.
+	Live func(store.ProviderSlot) bool
 }
 
 // PersonalStore keeps the fact bank, imported files, the reading and the
@@ -842,7 +846,7 @@ func (s *PersonalStore) route(ctx context.Context) (ReadingState, error) {
 	now := s.now()
 	uncovered := false
 	for _, sl := range slots {
-		if ai.StateOf(sl, now) != ai.StateAvailable {
+		if ai.StateOf(sl, now) != ai.StateAvailable || !s.live(sl) {
 			continue
 		}
 		cfg := ai.ConfigOf(sl)
@@ -855,6 +859,16 @@ func (s *PersonalStore) route(ctx context.Context) (ReadingState, error) {
 		return ReadingNeedsConsent, nil
 	}
 	return ReadingNoModel, nil
+}
+
+// live: see PersonalDeps.Live. A loopback slot counts as local, with no
+// cloud opt-in asked, so the managed slot must not count while anything
+// but Zelverra's local model could be listening at its address.
+func (s *PersonalStore) live(sl store.ProviderSlot) bool {
+	if sl.Managed == 0 {
+		return true
+	}
+	return s.deps.Live != nil && s.deps.Live(sl)
 }
 
 func (s *PersonalStore) readFiles(ctx context.Context) (ImportStatus, error) {

@@ -12,9 +12,28 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sysProcAttr starts the program without a console window.
+// sysProcAttr starts the program without a console window, and suspended:
+// afterStart puts it in its Job Object before it runs a single
+// instruction, so it can never start a runner outside the job, and then
+// resumes it.
 func sysProcAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	return &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED}
+}
+
+// os/exec does not hand out the main thread's handle, so the process is
+// resumed as a whole with NtResumeProcess.
+var procNtResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
+
+// resumeProcess resumes every thread of the suspended process h.
+func resumeProcess(h windows.Handle) error {
+	if err := procNtResumeProcess.Find(); err != nil {
+		return fmt.Errorf("find NtResumeProcess: %w", err)
+	}
+	r, _, _ := procNtResumeProcess.Call(uintptr(h))
+	if status := windows.NTStatus(r); status != windows.STATUS_SUCCESS {
+		return fmt.Errorf("resume ollama: %w", status)
+	}
+	return nil
 }
 
 // platformProc holds the Job Object the program runs in. The job kills
@@ -28,6 +47,8 @@ type job struct {
 	closed bool
 }
 
+// afterStart puts the suspended program in a Job Object, then resumes it.
+// On an error the program is still suspended; spawn kills it.
 func afterStart(cmd *exec.Cmd) (platformProc, error) {
 	h, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -41,7 +62,7 @@ func afterStart(cmd *exec.Cmd) (platformProc, error) {
 		j.close()
 		return platformProc{}, fmt.Errorf("set up job object: %w", err)
 	}
-	ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME, false, uint32(cmd.Process.Pid))
 	if err != nil {
 		j.close()
 		return platformProc{}, fmt.Errorf("open ollama process: %w", err)
@@ -50,6 +71,10 @@ func afterStart(cmd *exec.Cmd) (platformProc, error) {
 	if err := windows.AssignProcessToJobObject(h, ph); err != nil {
 		j.close()
 		return platformProc{}, fmt.Errorf("add ollama to job object: %w", err)
+	}
+	if err := resumeProcess(ph); err != nil {
+		// In the job now: kill ends it through the job.
+		return platformProc{j: j}, err
 	}
 	return platformProc{j: j}, nil
 }

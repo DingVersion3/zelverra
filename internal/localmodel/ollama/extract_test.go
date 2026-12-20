@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,6 +110,13 @@ func TestExtractRefusesUnsafeEntries(t *testing.T) {
 		"file over symlink":     {{name: "f", body: "a"}, {name: "link", symlink: "f"}, {name: "link", body: "x"}},
 		"hard link out":         {{name: "h", hardlink: "../outside"}},
 		"hard link missing":     {{name: "h", hardlink: "nothing"}},
+		// A chain of links: each target looks inside by name, but a/s
+		// is root, so a/s/.. is root's parent.
+		"link through link up": {{name: "a/", dir: true}, {name: "a/s", symlink: ".."}, {name: "t", symlink: "a/s/.."}},
+		"link through link deep": {
+			{name: "a/b/", dir: true}, {name: "a/b/s", symlink: "../.."}, {name: "a/t", symlink: "b/s/../outside"},
+		},
+		"link through link down": {{name: "d/", dir: true}, {name: "a/", dir: true}, {name: "a/s", symlink: "../d"}, {name: "t", symlink: "a/s/x"}},
 	}
 	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -126,11 +134,15 @@ func TestExtractRefusesUnsafeEntries(t *testing.T) {
 }
 
 func TestExtractZipRefusesUnsafeEntries(t *testing.T) {
-	for name, entries := range map[string][]entry{
+	cases := map[string][]entry{
 		"parent dir":  {{name: "../evil", body: "x"}},
 		"absolute":    {{name: "/evil", body: "x"}},
 		"symlink out": {{name: "link", symlink: "../../x"}},
-	} {
+	}
+	if runtime.GOOS != "windows" { // links need extra rights there
+		cases["link through link up"] = []entry{{name: "a/", dir: true}, {name: "a/s", symlink: ".."}, {name: "t", symlink: "a/s/.."}}
+	}
+	for name, entries := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := unpack(t, "x.zip", zipBytes(t, entries), nil); !errors.Is(err, ErrUnsafeArchive) {
 				t.Fatalf("err = %v, want ErrUnsafeArchive", err)
@@ -211,5 +223,66 @@ func TestLocalName(t *testing.T) {
 		if _, err := localName(bad); err == nil {
 			t.Errorf("%q allowed", bad)
 		}
+	}
+}
+
+// TestCheckLinksCatchesLaterLinks: a link whose target goes through a name
+// that becomes a link only later passes the check made as it is created;
+// checkLinks, run once everything is unpacked, refuses it.
+func TestCheckLinksCatchesLaterLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need extra rights on Windows")
+	}
+	for name, entries := range map[string][]entry{
+		// t is checked while a/q does not exist yet; a/q -> .. is root.
+		"made later": {{name: "a/", dir: true}, {name: "t", symlink: "a/q/../.."}, {name: "a/q", symlink: ".."}},
+		"dangling":   {{name: "t", symlink: "nothing/here"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dest, err := unpack(t, "x.tgz", tgzBytes(t, entries), nil)
+			if err != nil {
+				t.Fatalf("extract: %v", err)
+			}
+			if err := checkLinks(dest); !errors.Is(err, ErrUnsafeArchive) {
+				t.Fatalf("checkLinks = %v, want ErrUnsafeArchive", err)
+			}
+		})
+	}
+	dest, err := unpack(t, "x.tgz", tgzBytes(t, goodEntries), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLinks(dest); err != nil {
+		t.Fatalf("checkLinks on a good release = %v", err)
+	}
+}
+
+// TestInstallRefusesLinkChain: Install runs checkLinks and keeps nothing
+// of a release whose links resolve outside its folder.
+func TestInstallRefusesLinkChain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need extra rights on Windows")
+	}
+	bin, err := os.ReadFile(fakeBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := tgzBytes(t, []entry{
+		{name: binaryRel(runtime.GOOS), body: string(bin), mode: 0o755},
+		{name: "a/", dir: true},
+		{name: "t", symlink: "a/q/../.."},
+		{name: "a/q", symlink: ".."},
+	})
+	a := assetOf("ollama-test.tgz", data)
+	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	m := testManager(t, dl, srv.URL+"/", []Asset{a})
+	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrUnsafeArchive) {
+		t.Fatalf("install = %v, want ErrUnsafeArchive", err)
+	}
+	if ok, _ := m.Installed(); ok {
+		t.Fatal("the release was installed")
+	}
+	if _, err := os.Lstat(m.installDir()); err == nil {
+		t.Fatal("the release folder was kept")
 	}
 }

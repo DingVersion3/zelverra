@@ -73,6 +73,7 @@ type Manager struct {
 	startTimeout time.Duration
 	stopGrace    time.Duration
 	extraEnv     []string
+	forcePort    int // every Start attempt uses this port, free or not
 
 	// cacheDir, when set, keeps verified downloads (WithDownloadCache).
 	cacheDir string
@@ -85,6 +86,7 @@ type Manager struct {
 	contextLen  int        // OLLAMA_CONTEXT_LENGTH; 0 leaves Ollama's default
 	changing    bool       // Install or Remove is changing the folder
 	proc        *process   // the running copy
+	onExit      func()     // called when proc quits without Stop
 	starting    *process   // the copy Start is waiting on
 	cancelStart context.CancelCauseFunc
 }
@@ -354,6 +356,9 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions, progress fun
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkLinks(tmp); err != nil {
 		return err
 	}
 	mk, err := json.Marshal(markerFor(assets))
