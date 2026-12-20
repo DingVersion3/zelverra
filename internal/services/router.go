@@ -534,7 +534,7 @@ func (s *RouterService) runCheck(ctx context.Context, id int64, run *checkRun) {
 	// Read before dropRun, which cancels ctx. A managed slot whose
 	// Ollama stopped got nothing sent: no result either, and the next
 	// start of the local model runs the check again (putManagedSlot).
-	quitting := ctx.Err() != nil || errors.Is(err, ai.ErrNotLive)
+	quitting := ctx.Err() != nil || errors.Is(err, ai.ErrNotLive) || s.localUnavailable(id, err)
 	if !s.dropRun(id, run) {
 		return
 	}
@@ -559,6 +559,22 @@ func (s *RouterService) runCheck(ctx context.Context, id int64, run *checkRun) {
 	if err := s.router.SetCheck(wctx, id, state, sc, s.router.Now(), lastErr); err != nil {
 		log.Printf("router: %v", err)
 	}
+}
+
+// localUnavailable reports whether err is the managed slot's Ollama going
+// away during a run, rather than the model failing the check. On quit the
+// local model's Ollama can stop before the router cancels its run, so the
+// request in flight ends with a dropped connection, not ErrNotLive. That
+// says nothing about the model: the run leaves no result, and the next
+// start runs it again. A slot the user added keeps "could not run" as a
+// failure, since there an unavailable provider is the user's to fix.
+func (s *RouterService) localUnavailable(id int64, err error) bool {
+	var ue *ai.UnavailableError
+	if !errors.As(err, &ue) {
+		return false
+	}
+	r, rerr := s.q.GetSlot(context.Background(), id)
+	return rerr == nil && r.Managed != 0
 }
 
 // running reports whether a check-set run is going on the slot.
