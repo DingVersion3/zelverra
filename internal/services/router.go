@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/desktop"
 	"github.com/DingVersion3/zelverra/internal/secrets"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // Router events.
@@ -97,6 +99,10 @@ type Slot struct {
 	// Managed: the local model fills this slot. The Local model screen
 	// adds, moves and removes it; UpdateSlot and RemoveSlot refuse it.
 	Managed bool `json:"managed"`
+	// Provider is the named provider the slot's address belongs to (see
+	// ListProviderPresets), e.g. "Gemini (Google)"; empty for any other
+	// address.
+	Provider string `json:"provider"`
 }
 
 // SlotCheck is a slot's result on the check set.
@@ -151,6 +157,13 @@ type RouterService struct {
 	router  *ai.Router
 	checker SlotChecker
 
+	// hc asks providers for their model lists (ListProviderModels), with
+	// the AI client's address and redirect rules; listTimeout bounds one
+	// call. anthropicOpts are extra Anthropic SDK options for tests.
+	hc            *http.Client
+	listTimeout   time.Duration
+	anthropicOpts []option.RequestOption
+
 	// Waiting counts postings waiting for an AI model to read them.
 	// Extraction provides it; nil counts none. Set it before the app runs.
 	Waiting func(ctx context.Context) (int, error)
@@ -188,6 +201,7 @@ func NewRouterService(db *sql.DB, sec secrets.Store, emit Emitter, router *ai.Ro
 	s := &RouterService{
 		db: db, q: store.New(db), secrets: sec, emit: emit, router: router, checker: checker,
 		base: base, stop: stop, runs: map[int64]*checkRun{}, shutdownWait: desktop.QuitTimeout,
+		hc: ai.NewHTTPClient(), listTimeout: modelListTimeout,
 	}
 	router.SetOnChange(s.slotChanged)
 	if checker != nil {
@@ -550,7 +564,12 @@ func (s *RouterService) runCheck(ctx context.Context, id int64, run *checkRun) {
 	switch {
 	case err != nil:
 		key, _ := s.secrets.Get(wctx, ai.SlotKeyName(id))
-		lastErr = "The check set could not run: " + ai.PlainError(err, key)
+		var noReply *ai.NoReplyError
+		if errors.As(err, &noReply) {
+			lastErr = "No check-set posting got a usable reply. The first error: " + ai.PlainError(noReply.Err, key)
+		} else {
+			lastErr = "The check set could not run: " + ai.PlainError(err, key)
+		}
 	case score >= s.checker.PassMark():
 		state, sc = ai.CheckPassed, &score
 	default:
@@ -640,6 +659,7 @@ func (s *RouterService) view(ctx context.Context, r store.ProviderSlot, now time
 		ID: r.ID, Rank: int(r.Rank), Adapter: SlotAdapter(r.Adapter), BaseURL: r.BaseUrl, Model: r.Model,
 		Local: ai.IsLocal(ai.Adapter(r.Adapter), r.BaseUrl), HasKey: hasKey, LastError: r.LastError,
 		Check: SlotCheck{State: CheckState(r.CheckState)}, Managed: r.Managed != 0,
+		Provider: providerName(SlotAdapter(r.Adapter), r.BaseUrl),
 	}
 	if sl.Check.State == CheckRunning && !s.running(r.ID) {
 		// Left over from a run the app quit during.

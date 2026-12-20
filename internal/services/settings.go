@@ -404,8 +404,8 @@ func FinishRemoveAllData(ctx context.Context, conn *sql.DB, sec secrets.Store, r
 // secretNames lists the credential-store names the data points to: every
 // credential and private feed part a source may have (of any source type,
 // in case a source's type is unknown to this version) and every AI slot
-// key. The personal data key, vault.KeyName, is not listed. DeleteAll
-// removes the rest.
+// key, and the email alerts' app password. The personal data key,
+// vault.KeyName, is not listed. DeleteAll removes the rest.
 func secretNames(ctx context.Context, q *store.Queries, registry *sources.Registry) ([]string, error) {
 	var names []string
 	srcs, err := q.ListSources(ctx)
@@ -421,6 +421,12 @@ func secretNames(ctx context.Context, q *store.Queries, registry *sources.Regist
 	}
 	for _, sl := range slots {
 		names = append(names, ai.SlotKeyName(sl.ID))
+	}
+	switch st, err := q.GetAlertSettings(ctx); {
+	case err == nil && st.HasPassword == 1:
+		names = append(names, AlertPasswordName)
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("read email alert settings: %w", err)
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil

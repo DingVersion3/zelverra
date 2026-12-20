@@ -39,6 +39,29 @@ export function GetRouter(): $CancellablePromise<$models.RouterView> {
 }
 
 /**
+ * ListProviderModels asks the provider for the models it offers, sorted by
+ * name, at most ai.MaxModels. It follows the same address rules as a slot
+ * (https, or http to localhost only) and never sends the key anywhere else.
+ * 
+ * With SlotID set and APIKey empty, the slot's saved key is used, but only
+ * when the input points where the slot does (the same adapter, and for an
+ * OpenAI-compatible slot the same scheme, host and port), the rule
+ * UpdateSlot uses for keeping a key. Anything else is refused, so a saved
+ * key is never sent to a new address. A slot with no saved key (a local
+ * server) is asked without one.
+ */
+export function ListProviderModels($in: $models.ModelListInput): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3061668891, $in);
+}
+
+/**
+ * ListProviderPresets returns the providers for Add provider, "custom" last.
+ */
+export function ListProviderPresets(): $CancellablePromise<$models.ProviderPreset[] | null> {
+    return $Call.ByID(782296583);
+}
+
+/**
  * RemoveSlot removes a slot and its saved key.
  */
 export function RemoveSlot(id: number): $CancellablePromise<void> {

@@ -40,6 +40,7 @@ func init() {
 	application.RegisterEvent[services.FactsReadyEvent](services.EventFactsReady)
 	application.RegisterEvent[services.ImportReadingEvent](services.EventImportReading)
 	application.RegisterEvent[services.LocalModelView](services.EventLocalModel)
+	application.RegisterEvent[services.AlertsView](services.EventAlerts)
 }
 
 // emit sends an event to the frontend once the app is running.
@@ -94,10 +95,19 @@ func main() {
 		return ai.NewProvider(c, aiHTTP)
 	})
 	extractor := extract.NewWorker(conn, aiRouter, postingStore.Rejudge)
-	extractor.OnFacts = func(n int) { emit(services.EventFactsReady, services.FactsReadyEvent{Count: n}) }
 	// Ghost scoring runs after the same changes, at start, and hourly.
 	scorer := services.NewGhostScorer(conn)
-	postingStore.OnChange = func() { extractor.Wake(); scorer.Wake() }
+	// Email alerts look for postings to send once their facts are read
+	// (the instant alert needs the skills) and after postings or rules
+	// change, and send the daily digest. Ghost scores are brought up to
+	// date before an instant alert goes out.
+	alerts := services.NewAlertService(conn, secretStore, emit)
+	alerts.Rescore = scorer.Recompute
+	extractor.OnFacts = func(n int) {
+		emit(services.EventFactsReady, services.FactsReadyEvent{Count: n})
+		services.WakeAlerts(alerts)
+	}
+	postingStore.OnChange = func() { extractor.Wake(); scorer.Wake(); services.WakeAlerts(alerts) }
 	// Private feed tokens saved in plain text by an older version move
 	// into the credential store before anything reads the settings.
 	if n, err := checker.MovePrivateParts(ctx); err != nil {
@@ -160,11 +170,13 @@ func main() {
 		var wg sync.WaitGroup
 		wg.Go(func() { extractor.Run(ctx) })
 		wg.Go(func() { scorer.Run(ctx) })
+		wg.Go(func() { services.RunAlerts(ctx, alerts) })
 		checker.Run(ctx)
 		wg.Wait()
 	})
 
 	sourceService := services.NewSourceService(conn, registry, checker, secretStore, emit)
+	firstRun := services.NewFirstRunService(conn)
 
 	// "Remove all my data" holds these in this order (and releases them in
 	// reverse): the loops first, since extraction can start a check-set
@@ -180,6 +192,11 @@ func main() {
 		services.PersonalEraseHook(personal),
 		services.RouterEraseHook(routerService, aiRouter),
 		services.ExtractionEraseHook(extractor),
+		// After the loops: waits for a test email being sent.
+		services.AlertsEraseHook(alerts),
+		// Last: its Reset saves a fresh first-run start once the data is
+		// gone.
+		services.FirstRunEraseHook(firstRun),
 	)
 
 	settings.Rescore = scorer.Wake
@@ -197,7 +214,7 @@ func main() {
 			desktop.Watchdog(desktop.ExitTimeout, nil)
 			cancel()
 			desktop.Stop(desktop.QuitTimeout,
-				desktop.Step{Name: "background work (source checks, AI reading of postings)", Stop: func() { background.Stop() }},
+				desktop.Step{Name: "background work (source checks, AI reading of postings, email alerts)", Stop: func() { background.Stop() }},
 				// Holding the poller stops "Check now" polls too, and is
 				// never released: no poll starts while the app quits.
 				desktop.Step{Name: "source checks", Stop: func() { checker.Hold() }},
@@ -229,6 +246,8 @@ func main() {
 			application.NewService(consent),
 			application.NewService(copyPanel),
 			application.NewService(localModel),
+			application.NewService(alerts),
+			application.NewService(firstRun),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

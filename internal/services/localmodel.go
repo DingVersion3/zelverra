@@ -722,6 +722,12 @@ func (s *LocalModelService) tierLocked() (hardware.TierName, []hardware.Shortfal
 			model = localmodel.Model{Name: s.rec.Model, Label: s.rec.Model}
 		}
 		tier, short := hardware.Tier(s.info, hardware.NeedDiskBytes(0, 0))
+		// One tag can serve two tiers (Standard runs Qwen 3.5 4B on the
+		// GPU, Small on the processor), so the tag alone cannot say where
+		// it runs: the tier's own model does, when it is the one installed.
+		if m, ok := localmodel.ForTier(tier); ok && m.Name == model.Name {
+			model = m
+		}
 		return tier, short, model
 	}
 	// The tier picks the model, and the model's size decides the disk
