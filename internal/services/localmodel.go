@@ -337,9 +337,6 @@ type LocalModelService struct {
 	progressEvery time.Duration
 	shutdownWait  time.Duration
 	cleanupWait   time.Duration
-	// probeEvery is how long a check that the user's own Ollama answers
-	// counts for (localProbeEvery).
-	probeEvery time.Duration
 
 	// base ends at ServiceShutdown; every job and warm-up runs under it.
 	base context.Context
@@ -383,9 +380,11 @@ type LocalModelService struct {
 	liveAddr   string // liveURL's Ollama, "host:port"
 	liveSource OllamaSource
 	// probeAt and probeOK are the last check that the user's own Ollama
-	// answers at liveURL.
-	probeAt time.Time
-	probeOK bool
+	// answers at liveURL; probeEvery is how long one counts for
+	// (localProbeEvery).
+	probeAt    time.Time
+	probeOK    bool
+	probeEvery time.Duration
 }
 
 // NewLocalModelService returns the service. Its private Ollama copy lives

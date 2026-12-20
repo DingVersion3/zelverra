@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DingVersion3/zelverra/internal/ai"
 	"github.com/DingVersion3/zelverra/internal/db/store"
@@ -89,7 +90,9 @@ func TestManagedSlotLivePrivate(t *testing.T) {
 		t.Fatal("another address is live")
 	}
 
-	// ServiceShutdown: not live, even before the copy stops.
+	// ServiceShutdown: not live, even before the copy stops. (After the
+	// warm-up, which a shutdown would cancel.)
+	waitUntil(t, "the warm-up", func() bool { return len(le.api.warms()) == 1 })
 	_ = le.s.ServiceShutdown()
 	le.checkNotLive(le.s, "after ServiceShutdown")
 
@@ -171,11 +174,18 @@ func TestManagedSlotNotLiveIfCopyQuitsDuringResume(t *testing.T) {
 	le.checkNotLive(s2, "after the copy quit during the resume")
 }
 
+// setProbeEvery changes s.probeEvery, which s reads under mu.
+func setProbeEvery(s *LocalModelService, d time.Duration) {
+	s.mu.Lock()
+	s.probeEvery = d
+	s.mu.Unlock()
+}
+
 func TestManagedSlotLiveExisting(t *testing.T) {
 	ctx := context.Background()
 	le := newLocalEnv(t, cpuComputer)
 	le.setExisting(true)
-	le.s.probeEvery = 0 // ask every time
+	setProbeEvery(le.s, 0) // ask every time
 	if _, err := le.s.TurnOn(ctx, false); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +204,7 @@ func TestManagedSlotLiveExisting(t *testing.T) {
 	le.checkLive(le.s, "with the user's Ollama back")
 
 	// A fresh probe counts for probeEvery.
-	le.s.probeEvery = localProbeEvery
+	setProbeEvery(le.s, localProbeEvery)
 	le.checkLive(le.s, "probed")
 	le.own.setDown(true)
 	if !LocalModelLive(le.s)(le.managedRow().BaseUrl) {

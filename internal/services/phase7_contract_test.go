@@ -917,6 +917,9 @@ func TestLocalModelResumeRecreatesCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, le.s, LocalModelReady)
+	// The warm-up runs after ready; a shutdown before it reaches Ollama
+	// cancels it, and the counts below would be off by one.
+	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 1 })
 	_ = le.s.ServiceShutdown()
 
 	// The copy is gone (the user deleted it): the next start makes it
