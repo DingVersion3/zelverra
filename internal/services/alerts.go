@@ -2,11 +2,21 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/mail"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/DingVersion3/zelverra/internal/db/store"
+	"github.com/DingVersion3/zelverra/internal/dbtime"
+	"github.com/DingVersion3/zelverra/internal/mailer"
+	"github.com/DingVersion3/zelverra/internal/postings"
+	"github.com/DingVersion3/zelverra/internal/secrets"
 )
 
 // Phase 8 contract: email alerts. Zelverra sends alerts from the user's own
@@ -22,7 +32,10 @@ import (
 //     the last digest. Sent at DigestTime, or on the next start when
 //     Zelverra was closed then.
 //
-// The stub below keeps its state in memory; the real service replaces it.
+// Settings live in the alert_settings table, the app password in the
+// credential store, and alerts_sent records every posting an alert went
+// out for, so none is sent twice. RunAlerts sends the alerts in the
+// background (alerts_send.go), and WakeAlerts tells it postings changed.
 
 // EventAlerts fires with an AlertsView whenever the alert settings or the
 // last send result change.
@@ -136,24 +149,56 @@ var emailPresets = []EmailPreset{
 	{ID: "other", Name: "Other", Port: 587, Security: EmailSecurityStartTLS},
 }
 
+// AlertPasswordName is the credential-store name of the email account's
+// app password.
+const AlertPasswordName = "alerts.email.app_password"
+
+// maxAppPassword is the longest app password accepted.
+const maxAppPassword = 256
+
 // AlertService is the Alerts settings screen.
 type AlertService struct {
-	emit Emitter
+	db    *sql.DB
+	q     *store.Queries
+	sec   secrets.Store
+	emit  Emitter
+	posts *postings.Store
 
-	mu         sync.Mutex
-	on         bool
-	account    *EmailAccount
-	digestTime string
-	lastSent   string
-	lastError  string
+	// Rescore, when set, brings every ghost score up to date. It runs
+	// before instant alerts go out, so none goes out for a posting about
+	// to be flagged.
+	Rescore func(ctx context.Context) error
+
+	mail mailSender
+	now  func() time.Time
+	loc  *time.Location
+
+	// sendMu is held while anything is sent (a pass of RunAlerts or a
+	// test email), so one send runs at a time; it is taken before mu.
+	sendMu sync.Mutex
+	// mu is held while the settings row is read and written back.
+	mu sync.Mutex
+	// wake asks RunAlerts for a pass; retry asks that pass to try failed
+	// alerts again.
+	wake  chan struct{}
+	retry atomic.Bool
+}
+
+// mailSender sends a built message; *mailer.Client, or a fake in tests.
+type mailSender interface {
+	Send(ctx context.Context, a mailer.Account, msg []byte) error
 }
 
 // NewAlertService returns the service; emit may be nil.
-func NewAlertService(emit Emitter) *AlertService {
+func NewAlertService(conn *sql.DB, sec secrets.Store, emit Emitter) *AlertService {
 	if emit == nil {
 		emit = func(string, any) {}
 	}
-	return &AlertService{emit: emit, digestTime: "08:00"}
+	return &AlertService{
+		db: conn, q: store.New(conn), sec: sec, emit: emit, posts: postings.New(conn),
+		mail: &mailer.Client{}, now: func() time.Time { return nowFunc() }, loc: time.Local,
+		wake: make(chan struct{}, 1),
+	}
 }
 
 // ListEmailPresets returns the email providers to pick from, "other" last.
@@ -163,9 +208,11 @@ func (s *AlertService) ListEmailPresets() []EmailPreset {
 
 // GetAlerts returns the screen's state.
 func (s *AlertService) GetAlerts(ctx context.Context) (AlertsView, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.viewLocked(), nil
+	st, err := s.load(ctx)
+	if err != nil {
+		return AlertsView{}, err
+	}
+	return s.view(ctx, st)
 }
 
 // SaveEmail saves the email account. It does not send anything and does not
@@ -175,58 +222,121 @@ func (s *AlertService) SaveEmail(ctx context.Context, in EmailAccountInput) (Ale
 	if err != nil {
 		return AlertsView{}, err
 	}
+	pw, err := cleanAppPassword(in.AppPassword, acct.PresetID)
+	if err != nil {
+		return AlertsView{}, err
+	}
 	s.mu.Lock()
-	if in.AppPassword == "" && (s.account == nil || !s.account.HasPassword) {
+	st, err := s.load(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return AlertsView{}, err
+	}
+	if pw == "" && st.HasPassword == 0 {
 		s.mu.Unlock()
 		return AlertsView{}, ErrEmailPassword
 	}
-	acct.HasPassword = true
-	s.account = &acct
-	v := s.viewLocked()
+	if pw != "" {
+		if err := s.sec.Set(ctx, AlertPasswordName, pw); err != nil {
+			s.mu.Unlock()
+			return AlertsView{}, errors.New("couldn't save the app password in your system's credential store")
+		}
+	}
+	changed := pw != "" || st.Host != acct.Host || st.Port != int64(acct.Port) || st.Username != acct.Username || st.ToAddress != acct.To
+	st.PresetID, st.Host, st.Port, st.Security = acct.PresetID, acct.Host, int64(acct.Port), string(acct.Security)
+	st.Username, st.ToAddress, st.HasPassword = acct.Username, acct.To, 1
+	err = s.save(ctx, st)
 	s.mu.Unlock()
-	s.emit(EventAlerts, v)
-	return v, nil
+	if err != nil {
+		return AlertsView{}, err
+	}
+	if changed {
+		// Failed alerts may go through with the new settings.
+		s.retryAlerts()
+	}
+	return s.changed(ctx, st)
 }
 
 // RemoveEmail deletes the account and its password and turns alerts off.
 func (s *AlertService) RemoveEmail(ctx context.Context) (AlertsView, error) {
 	s.mu.Lock()
-	s.account, s.on, s.lastError = nil, false, ""
-	v := s.viewLocked()
+	st, err := s.load(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return AlertsView{}, err
+	}
+	if err := s.sec.Delete(ctx, AlertPasswordName); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		s.mu.Unlock()
+		return AlertsView{}, errors.New("couldn't remove the app password from your system's credential store")
+	}
+	st = store.AlertSetting{ID: 1, DigestTime: st.DigestTime}
+	err = s.save(ctx, st)
 	s.mu.Unlock()
-	s.emit(EventAlerts, v)
-	return v, nil
+	if err != nil {
+		return AlertsView{}, err
+	}
+	return s.changed(ctx, st)
 }
 
 // SendTestEmail sends one short test message to the account's To address
 // and returns the result in LastSentAt or LastError. It works whether
 // alerts are on or off.
 func (s *AlertService) SendTestEmail(ctx context.Context) (AlertsView, error) {
-	s.mu.Lock()
-	if s.account == nil {
-		s.mu.Unlock()
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	st, err := s.load(ctx)
+	if err != nil {
+		return AlertsView{}, err
+	}
+	if !hasAccount(st) {
 		return AlertsView{}, ErrNoEmail
 	}
-	s.lastSent, s.lastError = nowFunc().UTC().Format("2006-01-02T15:04:05Z"), ""
-	v := s.viewLocked()
-	s.mu.Unlock()
-	s.emit(EventAlerts, v)
-	return v, nil
+	sendErr := s.send(ctx, st, testMessage())
+	st, err = s.recordSend(ctx, sendErr)
+	if err != nil {
+		return AlertsView{}, err
+	}
+	if sendErr == nil {
+		s.retryAlerts()
+	}
+	return s.changed(ctx, st)
 }
 
 // SetAlertsOn turns alerts on or off. Turning them on needs a saved account;
 // the screen confirms with the user first.
 func (s *AlertService) SetAlertsOn(ctx context.Context, on bool) (AlertsView, error) {
 	s.mu.Lock()
-	if on && s.account == nil {
+	st, err := s.load(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return AlertsView{}, err
+	}
+	if on && !hasAccount(st) {
 		s.mu.Unlock()
 		return AlertsView{}, ErrNoEmail
 	}
-	s.on = on
-	v := s.viewLocked()
+	switch {
+	case on && st.Enabled == 0:
+		// Nothing found before now is sent, and the first digest is the
+		// next one due after now.
+		now := s.now()
+		st.Enabled = 1
+		st.OnSince = dbtime.Null(now)
+		st.DigestSince = dbtime.Null(now)
+		st.DigestSlot = dbtime.Null(digestSlot(now, st.DigestTime, s.loc))
+		st.DigestFailed = 0
+	case !on:
+		st.Enabled = 0
+	}
+	err = s.save(ctx, st)
 	s.mu.Unlock()
-	s.emit(EventAlerts, v)
-	return v, nil
+	if err != nil {
+		return AlertsView{}, err
+	}
+	if on {
+		s.retryAlerts()
+	}
+	return s.changed(ctx, st)
 }
 
 var digestTimeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -237,32 +347,116 @@ func (s *AlertService) SetDigestTime(ctx context.Context, hhmm string) (AlertsVi
 		return AlertsView{}, ErrDigestTime
 	}
 	s.mu.Lock()
-	s.digestTime = hhmm
-	v := s.viewLocked()
+	st, err := s.load(ctx)
+	if err == nil {
+		st.DigestTime = hhmm
+		err = s.save(ctx, st)
+	}
 	s.mu.Unlock()
+	if err != nil {
+		return AlertsView{}, err
+	}
+	WakeAlerts(s)
+	return s.changed(ctx, st)
+}
+
+// changed returns the view of st and sends it to the screen.
+func (s *AlertService) changed(ctx context.Context, st store.AlertSetting) (AlertsView, error) {
+	v, err := s.view(ctx, st)
+	if err != nil {
+		return AlertsView{}, err
+	}
 	s.emit(EventAlerts, v)
 	return v, nil
 }
 
-func (s *AlertService) viewLocked() AlertsView {
-	v := AlertsView{DigestTime: s.digestTime, LastSentAt: s.lastSent, LastError: s.lastError,
-		NextDigestAt: "2026-12-21T16:00:00Z", WaitingForDigest: 3}
+// load reads the settings row, or the defaults before the first save.
+func (s *AlertService) load(ctx context.Context) (store.AlertSetting, error) {
+	st, err := s.q.GetAlertSettings(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.AlertSetting{ID: 1, DigestTime: "08:00"}, nil
+	}
+	if err != nil {
+		return store.AlertSetting{}, fmt.Errorf("read email alert settings: %w", err)
+	}
+	return st, nil
+}
+
+// save writes the settings row.
+func (s *AlertService) save(ctx context.Context, st store.AlertSetting) error {
+	if err := s.q.SaveAlertSettings(ctx, store.SaveAlertSettingsParams{
+		Enabled: st.Enabled, PresetID: st.PresetID, Host: st.Host, Port: st.Port, Security: st.Security,
+		Username: st.Username, ToAddress: st.ToAddress, HasPassword: st.HasPassword, DigestTime: st.DigestTime,
+		OnSince: st.OnSince, LastSentAt: st.LastSentAt, LastError: st.LastError, DigestSince: st.DigestSince,
+		DigestSlot: st.DigestSlot, DigestFailed: st.DigestFailed,
+	}); err != nil {
+		return fmt.Errorf("save email alert settings: %w", err)
+	}
+	return nil
+}
+
+// update changes the settings row under mu with fn and returns it.
+func (s *AlertService) update(ctx context.Context, fn func(st *store.AlertSetting)) (store.AlertSetting, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load(ctx)
+	if err != nil {
+		return st, err
+	}
+	fn(&st)
+	return st, s.save(ctx, st)
+}
+
+func hasAccount(st store.AlertSetting) bool { return st.PresetID != "" }
+
+func (s *AlertService) view(ctx context.Context, st store.AlertSetting) (AlertsView, error) {
+	now := s.now()
+	v := AlertsView{DigestTime: st.DigestTime, LastError: st.LastError,
+		NextDigestAt: nextDigestAt(st, now, s.loc).UTC().Format(time.RFC3339)}
+	if st.LastSentAt.Valid {
+		v.LastSentAt = rfc3339(st.LastSentAt.String)
+	}
 	switch {
-	case s.account == nil:
+	case !hasAccount(st):
 		v.Status = AlertStatusNoEmail
-	case !s.on:
+	case st.Enabled == 0:
 		v.Status = AlertStatusOff
-	case s.lastError != "":
+	case st.LastError != "":
 		v.Status = AlertStatusFailing
 	default:
 		v.Status = AlertStatusOn
 	}
-	if s.account != nil {
-		a := *s.account
-		v.Email = &a
+	if hasAccount(st) {
+		v.Email = &EmailAccount{PresetID: st.PresetID, Host: st.Host, Port: int(st.Port), Security: EmailSecurity(st.Security),
+			Username: st.Username, To: st.ToAddress, HasPassword: st.HasPassword == 1}
 	}
-	return v
+	if hasAccount(st) && st.Enabled == 1 {
+		n, err := s.q.CountDigestPostings(ctx, digestSince(st))
+		if err != nil {
+			return AlertsView{}, fmt.Errorf("count postings waiting for the digest: %w", err)
+		}
+		v.WaitingForDigest = int(n)
+	}
+	return v, nil
 }
+
+// cleanAppPassword trims the password; Gmail's are shown in groups of
+// four with spaces, which are not part of it. A password with a line
+// break or a NUL, or over maxAppPassword bytes, is refused.
+func cleanAppPassword(pw, preset string) (string, error) {
+	pw = strings.TrimSpace(pw)
+	if preset == "gmail" {
+		pw = strings.ReplaceAll(pw, " ", "")
+	}
+	if len(pw) > maxAppPassword || strings.ContainsAny(pw, "\r\n\x00") {
+		return "", ErrEmailPassword
+	}
+	return pw, nil
+}
+
+// mailHostRe is a host name or IPv4 address: letters, digits, hyphens
+// and dots.
+var mailHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 // checkEmailInput validates the input and fills in the preset's server.
 func checkEmailInput(in EmailAccountInput) (EmailAccount, error) {
@@ -288,7 +482,7 @@ func checkEmailInput(in EmailAccountInput) (EmailAccount, error) {
 	a := EmailAccount{PresetID: p.ID, Host: p.Host, Port: p.Port, Security: p.Security, Username: user, To: to}
 	if p.ID == "other" {
 		host := strings.TrimSpace(in.Host)
-		if host == "" || strings.ContainsAny(host, " /:@") || in.Port < 1 || in.Port > 65535 {
+		if len(host) > 253 || !mailHostRe.MatchString(host) || in.Port < 1 || in.Port > 65535 {
 			return EmailAccount{}, ErrEmailServer
 		}
 		if in.Security != EmailSecurityTLS && in.Security != EmailSecurityStartTLS {

@@ -17,11 +17,13 @@ import (
 func TestAlertsContract(t *testing.T) {
 	ctx := context.Background()
 	var events []AlertsView
-	s := NewAlertService(func(name string, data any) {
+	e := newEnv(t)
+	s := NewAlertService(e.conn, e.sec, func(name string, data any) {
 		if name == EventAlerts {
 			events = append(events, data.(AlertsView))
 		}
 	})
+	s.mail = acceptAllMail{}
 
 	v, err := s.GetAlerts(ctx)
 	if err != nil || v.Status != AlertStatusNoEmail || v.Email != nil || v.DigestTime != "08:00" {
