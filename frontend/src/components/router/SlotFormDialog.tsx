@@ -1,13 +1,17 @@
-import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Loader2 } from "lucide-react";
 
 import {
   RouterService,
   SlotAdapter,
+  type ModelListInput,
+  type ProviderPreset,
   type Slot,
   type SlotInput,
 } from "../../../bindings/github.com/DingVersion3/zelverra/internal/services";
 import { cleanError } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import { ExternalLink } from "@/components/ExternalLink";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,6 +31,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+type PresetsState = "idle" | "loading" | "error" | "ready";
+type ModelListState = "idle" | "loading" | "ready" | "failed";
+
 interface SlotFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,11 +43,33 @@ interface SlotFormDialogProps {
   onSaved: () => void;
 }
 
+function sameBaseUrl(a: string, b: string): boolean {
+  const normalize = (value: string) =>
+    value.trim().replace(/\/+$/, "").toLowerCase();
+  return normalize(a) === normalize(b);
+}
+
+function findPreset(
+  presets: ProviderPreset[],
+  adapter: SlotAdapter,
+  baseUrl: string,
+): ProviderPreset | null {
+  return (
+    presets.find(
+      (preset) =>
+        preset.adapter === adapter &&
+        (adapter === SlotAdapter.SlotAdapterAnthropic ||
+          sameBaseUrl(preset.baseUrl, baseUrl)),
+    ) ?? null
+  );
+}
+
 /**
- * The Add provider / Edit provider dialog. The provider is picked first;
- * OpenAI-compatible asks for a base URL, model and optional key, while
- * Anthropic asks only for a model and key. The key is always masked, never
- * shown again, and left blank on edit to keep the saved key.
+ * The Add provider / Edit provider dialog. When adding, the provider is
+ * picked first from the presets list, which fills in the adapter and base
+ * URL. Once a key is entered (or none is needed), the model list is loaded
+ * from the provider and can be filtered or typed by hand. On edit, a blank
+ * key keeps the saved one, and the model list uses it through slotId.
  */
 export function SlotFormDialog({
   open,
@@ -56,6 +85,30 @@ export function SlotFormDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [presetsState, setPresetsState] = useState<PresetsState>("idle");
+  const [presetsError, setPresetsError] = useState<string | null>(null);
+  const [presetId, setPresetId] = useState<string | null>(null);
+
+  const [models, setModels] = useState<string[] | null>(null);
+  const [modelListState, setModelListState] = useState<ModelListState>("idle");
+  const [modelListError, setModelListError] = useState<string | null>(null);
+  const [modelFilter, setModelFilter] = useState("");
+  const modelRequest = useRef(0);
+
+  const loadPresets = useCallback(async () => {
+    setPresetsState("loading");
+    setPresetsError(null);
+    try {
+      const list = await RouterService.ListProviderPresets();
+      setPresets(list ?? []);
+      setPresetsState("ready");
+    } catch (err) {
+      setPresetsState("error");
+      setPresetsError(cleanError(err));
+    }
+  }, []);
+
   // Reset the form each time the dialog opens.
   useEffect(() => {
     if (!open) {
@@ -65,6 +118,12 @@ export function SlotFormDialog({
     }
     setError(null);
     setSubmitting(false);
+    setPresetId(null);
+    setPresetsError(null);
+    setModelFilter("");
+    setModels(null);
+    setModelListState("idle");
+    setModelListError(null);
     if (editing) {
       setAdapter(editing.adapter);
       setBaseUrl(editing.baseUrl);
@@ -76,27 +135,115 @@ export function SlotFormDialog({
       setModel("");
       setApiKey("");
     }
-  }, [open, editing]);
+    void loadPresets();
+  }, [open, editing, loadPresets]);
 
   const showBaseUrl = adapter === SlotAdapter.SlotAdapterOpenAI;
+  const selectedPreset = useMemo(
+    () => presets.find((preset) => preset.id === presetId) ?? null,
+    [presets, presetId],
+  );
+  const activePreset = useMemo(() => {
+    if (!isEdit) return selectedPreset;
+    if (!adapter) return null;
+    return findPreset(presets, adapter, showBaseUrl ? baseUrl : "");
+  }, [isEdit, selectedPreset, presets, adapter, showBaseUrl, baseUrl]);
+
   // A saved key stays only while the slot keeps its adapter and address
   // (scheme, host and port); the backend removes it otherwise, so it is
   // never sent to a server it wasn't given for.
   const moved =
     editing !== null &&
-    editing !== undefined &&
     (adapter !== editing.adapter ||
       (showBaseUrl && originOf(baseUrl) !== originOf(editing.baseUrl)));
   const keepsKey = (editing?.hasKey ?? false) && !moved;
   const dropsKey = (editing?.hasKey ?? false) && moved;
-  // Anthropic always needs a key, except when keeping a saved one.
-  const anthropicNeedsKey =
-    adapter === SlotAdapter.SlotAdapterAnthropic && !keepsKey;
+  const providerNeedsKey = activePreset?.needsKey ?? false;
+  const keyRequired =
+    !keepsKey &&
+    (adapter === SlotAdapter.SlotAdapterAnthropic || providerNeedsKey);
+  const keyNotNeeded = Boolean(
+    activePreset && !activePreset.needsKey && activePreset.local,
+  );
   const keyPlaceholder = keepsKey
     ? "Saved — leave blank to keep"
-    : anthropicNeedsKey
+    : keyRequired
       ? "Required"
-      : "Optional";
+      : keyNotNeeded
+        ? "Not needed"
+        : "Optional";
+
+  // Once a key is entered (or none is needed), ask the provider for its
+  // model list. The short delay avoids a request on every keystroke.
+  const addressReady =
+    adapter !== null && (!showBaseUrl || baseUrl.trim() !== "");
+  const needsKeyForModels =
+    adapter === SlotAdapter.SlotAdapterAnthropic || providerNeedsKey;
+  const hasKeyForModels = keepsKey || apiKey.trim() !== "";
+  const canLoadModels =
+    adapter !== null &&
+    addressReady &&
+    (!needsKeyForModels || hasKeyForModels);
+
+  useEffect(() => {
+    if (!open) return;
+    const seq = ++modelRequest.current;
+    if (!canLoadModels || !adapter) {
+      setModels(null);
+      setModelListState("idle");
+      setModelListError(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      if (modelRequest.current !== seq) return;
+      setModelListState("loading");
+      setModelListError(null);
+      try {
+        const input: ModelListInput = {
+          adapter,
+          baseUrl: showBaseUrl ? baseUrl.trim() : "",
+          apiKey: apiKey.trim(),
+          slotId: editing?.id ?? 0,
+        };
+        const list = await RouterService.ListProviderModels(input);
+        if (modelRequest.current !== seq) return;
+        setModels(list ?? []);
+        setModelFilter("");
+        setModelListState("ready");
+      } catch (err) {
+        if (modelRequest.current !== seq) return;
+        setModels(null);
+        setModelListError(cleanError(err));
+        setModelListState("failed");
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    open,
+    canLoadModels,
+    adapter,
+    showBaseUrl,
+    baseUrl,
+    apiKey,
+    editing?.id,
+  ]);
+
+  const filteredModels = useMemo(() => {
+    if (!models) return [];
+    const needle = modelFilter.trim().toLowerCase();
+    if (!needle) return models;
+    return models.filter((name) => name.toLowerCase().includes(needle));
+  }, [models, modelFilter]);
+
+  const pickPreset = (preset: ProviderPreset) => {
+    setPresetId(preset.id);
+    setAdapter(preset.adapter);
+    setBaseUrl(preset.baseUrl);
+    setApiKey("");
+    setModel("");
+    setModelFilter("");
+    setError(null);
+  };
 
   const submit = async () => {
     if (!adapter) return;
@@ -126,10 +273,11 @@ export function SlotFormDialog({
   const title = isEdit
     ? `Edit ${editing?.model ?? "provider"}`
     : "Add provider";
+  const showDetails = isEdit || selectedPreset !== null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -140,27 +288,112 @@ export function SlotFormDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="slot-adapter">Provider</Label>
-            <Select
-              value={adapter ?? undefined}
-              onValueChange={(value) => setAdapter(value as SlotAdapter)}
-            >
-              <SelectTrigger id="slot-adapter">
-                <SelectValue placeholder="Choose a provider" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={SlotAdapter.SlotAdapterOpenAI}>
-                  OpenAI-compatible
-                </SelectItem>
-                <SelectItem value={SlotAdapter.SlotAdapterAnthropic}>
-                  Anthropic
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {!isEdit ? (
+            <div className="space-y-2">
+              <Label id="slot-provider-label">Provider</Label>
+              {presetsState === "loading" || presetsState === "idle" ? (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground"
+                >
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  Loading providers…
+                </div>
+              ) : presetsState === "error" ? (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+                >
+                  <p>{presetsError ?? "Couldn't load providers. Try again."}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void loadPresets()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              ) : presets.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No providers are available.
+                </p>
+              ) : (
+                <div
+                  role="radiogroup"
+                  aria-labelledby="slot-provider-label"
+                  className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-border p-1"
+                >
+                  {presets.map((preset) => {
+                    const selected = preset.id === presetId;
+                    return (
+                      <label
+                        key={preset.id}
+                        className={cn(
+                          "relative flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-accent",
+                          selected && "bg-accent",
+                        )}
+                      >
+                        <input
+                          type="radio"
+                          name="slot-provider-preset"
+                          value={preset.id}
+                          checked={selected}
+                          onChange={() => pickPreset(preset)}
+                          className="peer sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                            selected ? "border-primary" : "border-input",
+                          )}
+                        >
+                          {selected ? (
+                            <span className="size-2 rounded-full bg-primary" />
+                          ) : null}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {preset.name}
+                        </span>
+                        {preset.freeTier ? (
+                          <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                            Free tier
+                          </span>
+                        ) : null}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 rounded-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="slot-adapter">Provider</Label>
+              <Select
+                value={adapter ?? undefined}
+                onValueChange={(value) => setAdapter(value as SlotAdapter)}
+              >
+                <SelectTrigger id="slot-adapter">
+                  <SelectValue placeholder="Choose a provider" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={SlotAdapter.SlotAdapterOpenAI}>
+                    OpenAI-compatible
+                  </SelectItem>
+                  <SelectItem value={SlotAdapter.SlotAdapterAnthropic}>
+                    Anthropic
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
-          {showBaseUrl ? (
+          {showDetails && showBaseUrl ? (
             <div className="space-y-2">
               <Label htmlFor="slot-base-url">Base URL</Label>
               <Input
@@ -176,45 +409,139 @@ export function SlotFormDialog({
             </div>
           ) : null}
 
-          <div className="space-y-2">
-            <Label htmlFor="slot-model">Model</Label>
-            <Input
-              id="slot-model"
-              value={model}
-              placeholder="Model name"
-              onChange={(event) => setModel(event.target.value)}
-            />
-          </div>
+          {showDetails ? (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="slot-model">Model</Label>
+                <Input
+                  id="slot-model"
+                  value={model}
+                  placeholder="Model name"
+                  aria-describedby={
+                    modelListState === "failed"
+                      ? "slot-model-error"
+                      : undefined
+                  }
+                  onChange={(event) => setModel(event.target.value)}
+                />
+                {modelListState === "loading" ? (
+                  <p
+                    role="status"
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <Loader2
+                      className="size-3 animate-spin"
+                      aria-hidden="true"
+                    />
+                    Loading models…
+                  </p>
+                ) : null}
+                {modelListState === "failed" ? (
+                  <p
+                    id="slot-model-error"
+                    role="alert"
+                    className="text-xs text-destructive-text"
+                  >
+                    {modelListError ??
+                      "Couldn't get the model list from this provider. Type the model name."}
+                  </p>
+                ) : null}
+                {modelListState === "ready" && models !== null ? (
+                  models.length > 0 ? (
+                    <div className="space-y-2">
+                      <Label
+                        htmlFor="slot-model-filter"
+                        className="text-xs font-normal text-muted-foreground"
+                      >
+                        Filter models
+                      </Label>
+                      <Input
+                        id="slot-model-filter"
+                        value={modelFilter}
+                        placeholder="Filter models"
+                        onChange={(event) =>
+                          setModelFilter(event.target.value)
+                        }
+                      />
+                      {filteredModels.length > 0 ? (
+                        <ul className="max-h-40 overflow-y-auto rounded-md border border-border p-1">
+                          {filteredModels.map((name) => {
+                            const selected = model === name;
+                            return (
+                              <li key={name}>
+                                <button
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() => setModel(name)}
+                                  className={cn(
+                                    "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                                    selected && "bg-accent font-medium",
+                                  )}
+                                >
+                                  <span className="truncate">{name}</span>
+                                  {selected ? (
+                                    <Check
+                                      className="size-4 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          No models match.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      No models listed. Type the model name.
+                    </p>
+                  )
+                ) : null}
+              </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="slot-api-key">
-              API key
-              {anthropicNeedsKey ? (
-                <span className="text-destructive" aria-hidden="true">
-                  *
-                </span>
-              ) : null}
-            </Label>
-            <Input
-              id="slot-api-key"
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              placeholder={keyPlaceholder}
-              onChange={(event) => setApiKey(event.target.value)}
-            />
-            {keepsKey ? (
-              <p className="text-xs text-muted-foreground">
-                A key is saved. Leave blank to keep it.
-              </p>
-            ) : null}
-            {dropsKey ? (
-              <p className="text-xs text-muted-foreground">
-                The saved key was for the old address, so it will be removed.
-                Enter the key for this address if it needs one.
-              </p>
-            ) : null}
-          </div>
+              <div className="space-y-2">
+                <Label htmlFor="slot-api-key">
+                  API key
+                  {keyRequired ? (
+                    <span className="text-destructive" aria-hidden="true">
+                      *
+                    </span>
+                  ) : null}
+                </Label>
+                <Input
+                  id="slot-api-key"
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  placeholder={keyPlaceholder}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+                {keepsKey ? (
+                  <p className="text-xs text-muted-foreground">
+                    A key is saved. Leave blank to keep it.
+                  </p>
+                ) : null}
+                {dropsKey ? (
+                  <p className="text-xs text-muted-foreground">
+                    The saved key was for the old address, so it will be
+                    removed. Enter the key for this address if it needs one.
+                  </p>
+                ) : null}
+                {activePreset?.needsKey && activePreset.keyUrl ? (
+                  <p className="text-xs">
+                    <ExternalLink href={activePreset.keyUrl}>
+                      Get an API key
+                    </ExternalLink>
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </div>
 
         {error ? (

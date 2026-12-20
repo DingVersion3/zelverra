@@ -77,10 +77,10 @@ function CheckResult({ slot, passMark }: { slot: Slot; passMark: number }) {
 }
 
 /**
- * One slot in the router's ranked list: a drag handle, its rank, the adapter,
- * model, base URL and Local/Cloud label, its check-set result, the status
- * badge (with countdown) and its last error, plus the move / check / edit /
- * remove actions.
+ * One slot in the router's ranked list: a drag handle, its rank, the provider
+ * name (or adapter when unnamed), model, base URL and Local/Cloud label, its
+ * check-set result, the status badge (with countdown) and its last error,
+ * plus the move / check / edit / remove actions.
  */
 export function SlotRow({
   slot,
@@ -103,6 +103,13 @@ export function SlotRow({
 }: SlotRowProps) {
   const running = slot.check.state === CheckState.CheckRunning;
   const openai = slot.adapter === SlotAdapter.SlotAdapterOpenAI;
+  // The managed local model slot keeps the adapter label as before; any
+  // other slot shows its named provider when the backend recognizes one.
+  const providerLabel = slot.managed
+    ? adapterLabel(slot.adapter)
+    : slot.provider?.trim()
+      ? slot.provider
+      : adapterLabel(slot.adapter);
 
   return (
     <li
@@ -134,7 +141,7 @@ export function SlotRow({
               {slot.model}
             </span>
             {slot.managed ? <Badge variant="secondary">Local model</Badge> : null}
-            <Badge variant="outline">{adapterLabel(slot.adapter)}</Badge>
+            <Badge variant="outline">{providerLabel}</Badge>
             <Badge variant="muted">{slot.local ? "Local" : "Cloud"}</Badge>
             {isActive ? <Badge>In use</Badge> : null}
             <SlotStatusBadge
