@@ -1527,7 +1527,8 @@ export interface Project {
 export interface ProviderPreset {
     /**
      * ID is stable: "openai", "anthropic", "xai", "gemini", "mistral",
-     * "deepseek", "meta", "openrouter", "groq", "ollama", "custom".
+     * "deepseek", "meta", "openrouter", "groq", "ollama", "custom". An ID
+     * stays when a provider renames: "meta" is now Meta's Muse models.
      */
     "id": string;
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/desktop"
 	"github.com/DingVersion3/zelverra/internal/secrets"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // Router events.
@@ -155,6 +157,13 @@ type RouterService struct {
 	router  *ai.Router
 	checker SlotChecker
 
+	// hc asks providers for their model lists (ListProviderModels), with
+	// the AI client's address and redirect rules; listTimeout bounds one
+	// call. anthropicOpts are extra Anthropic SDK options for tests.
+	hc            *http.Client
+	listTimeout   time.Duration
+	anthropicOpts []option.RequestOption
+
 	// Waiting counts postings waiting for an AI model to read them.
 	// Extraction provides it; nil counts none. Set it before the app runs.
 	Waiting func(ctx context.Context) (int, error)
@@ -192,6 +201,7 @@ func NewRouterService(db *sql.DB, sec secrets.Store, emit Emitter, router *ai.Ro
 	s := &RouterService{
 		db: db, q: store.New(db), secrets: sec, emit: emit, router: router, checker: checker,
 		base: base, stop: stop, runs: map[int64]*checkRun{}, shutdownWait: desktop.QuitTimeout,
+		hc: ai.NewHTTPClient(), listTimeout: modelListTimeout,
 	}
 	router.SetOnChange(s.slotChanged)
 	if checker != nil {
