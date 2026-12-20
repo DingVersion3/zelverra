@@ -459,7 +459,7 @@ func (m *Manager) stopStale() {
 	if v, err := ServerVersion(ctx, addr); err != nil || v != PinnedVersion {
 		return
 	}
-	stopStaleCopy(pid, m.binary())
+	stopStaleCopy(pid, m.binary(), m.installDir())
 }
 
 // stopStaleCopy is killStale. Tests replace it to see whether stopStale

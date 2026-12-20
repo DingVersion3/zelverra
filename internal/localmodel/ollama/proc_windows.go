@@ -116,7 +116,7 @@ func ownProcess(pid int) bool { return pid == os.Getpid() }
 // killStale stops pid, a copy left over from an earlier run, but only when
 // it runs bin, the copy's own program. The check and the kill use one
 // handle, so the pid can't change hands in between.
-func killStale(pid int, bin string) {
+func killStale(pid int, bin, _ string) {
 	if !staleCandidate(pid) {
 		return
 	}

@@ -403,7 +403,7 @@ func TestStopStaleRefusesDangerousPIDs(t *testing.T) {
 	addr := strings.TrimPrefix(ver.URL, "http://")
 	var signalled []int
 	old := stopStaleCopy
-	stopStaleCopy = func(pid int, _ string) { signalled = append(signalled, pid) }
+	stopStaleCopy = func(pid int, _, _ string) { signalled = append(signalled, pid) }
 	t.Cleanup(func() { stopStaleCopy = old })
 
 	m, err := New(t.TempDir())
@@ -437,7 +437,7 @@ func TestStopStaleRefusesDangerousPIDs(t *testing.T) {
 	}
 	// killStale refuses them too, whoever calls it.
 	for _, pid := range []int{1, 0, -1, os.Getpid(), syscall.Getpgrp()} {
-		killStale(pid, os.Args[0]) // the test binary: would pass the program check
+		killStale(pid, os.Args[0], filepath.Dir(os.Args[0])) // the test binary: would pass the program check
 	}
 }
 
@@ -462,13 +462,13 @@ func TestKillStaleChecksTheProgram(t *testing.T) {
 		return cmd, done
 	}
 	cmd, done := start()
-	killStale(cmd.Process.Pid, filepath.Join(t.TempDir(), "not-ollama"))
+	killStale(cmd.Process.Pid, filepath.Join(t.TempDir(), "not-ollama"), t.TempDir())
 	select {
 	case <-done:
 		t.Fatal("killStale stopped a process whose program it could not confirm")
 	case <-time.After(300 * time.Millisecond):
 	}
-	killStale(cmd.Process.Pid, m.binary())
+	killStale(cmd.Process.Pid, m.binary(), m.installDir())
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):

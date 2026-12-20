@@ -69,14 +69,14 @@ func TestKillStaleChecksTheProgram(t *testing.T) {
 	go func() { _ = cmd.Wait(); close(done) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	killStale(os.Getpid(), os.Args[0]) // refused: Zelverra itself
-	killStale(cmd.Process.Pid, filepath.Join(t.TempDir(), "not-ollama.exe"))
+	killStale(os.Getpid(), os.Args[0], "") // refused: Zelverra itself
+	killStale(cmd.Process.Pid, filepath.Join(t.TempDir(), "not-ollama.exe"), "")
 	select {
 	case <-done:
 		t.Fatal("killStale stopped a process whose program it could not confirm")
 	case <-time.After(300 * time.Millisecond):
 	}
-	killStale(cmd.Process.Pid, m.binary())
+	killStale(cmd.Process.Pid, m.binary(), m.installDir())
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
