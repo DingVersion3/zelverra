@@ -311,3 +311,44 @@ func FuzzBuild(f *testing.F) {
 		}
 	})
 }
+
+// A server that sends an endless reply is cut off at MaxServerBytes, long
+// before the timeout, instead of filling memory.
+func TestSendCapsServerReply(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	sent := make(chan int64, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		n, _ := c.Write([]byte("220 "))
+		total := int64(n)
+		chunk := []byte(strings.Repeat("a", 64<<10))
+		for total < 64*mailer.MaxServerBytes {
+			m, err := c.Write(chunk)
+			total += int64(m)
+			if err != nil {
+				break
+			}
+		}
+		sent <- total
+	}()
+	a := mailer.Account{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Security: mailer.StartTLS, Username: user, Password: pass, To: user}
+	start := time.Now()
+	err = (&mailer.Client{Timeout: 20 * time.Second}).Send(context.Background(), a, message(t))
+	if !mailer.IsKind(err, mailer.KindServer) || time.Since(start) > 10*time.Second {
+		t.Fatalf("endless reply: %v after %v", err, time.Since(start))
+	}
+	if strings.Contains(err.Error(), "aaaa") {
+		t.Fatalf("error holds the server's reply: %v", err)
+	}
+	if n := <-sent; n >= 64*mailer.MaxServerBytes {
+		t.Fatalf("client read all %d bytes", n)
+	}
+}

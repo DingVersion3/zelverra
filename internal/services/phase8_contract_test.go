@@ -78,7 +78,14 @@ func TestAlertsContract(t *testing.T) {
 		v.Email.To != "pat.alerts@example.com" || !v.Email.HasPassword {
 		t.Fatalf("resave without a password = %+v, %v", v, err)
 	}
-	if v, err = s.SaveEmail(ctx, EmailAccountInput{PresetID: "other", Host: "Mail.Example.com", Port: 465, Security: EmailSecurityTLS, Username: "pat@example.com"}); err != nil ||
+	// Another server needs the password again: the saved one is never sent
+	// anywhere else.
+	other := EmailAccountInput{PresetID: "other", Host: "Mail.Example.com", Port: 465, Security: EmailSecurityTLS, Username: "pat@example.com"}
+	if _, err = s.SaveEmail(ctx, other); !errors.Is(err, ErrEmailPassword) {
+		t.Fatalf("other server without a password = %v, want ErrEmailPassword", err)
+	}
+	other.AppPassword = "made-up-2"
+	if v, err = s.SaveEmail(ctx, other); err != nil ||
 		v.Email.Host != "mail.example.com" || v.Email.Port != 465 {
 		t.Fatalf("other server = %+v, %v", v, err)
 	}

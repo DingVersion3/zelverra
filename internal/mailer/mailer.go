@@ -46,6 +46,31 @@ type Account struct {
 	To string
 }
 
+// MaxServerBytes caps everything read from the server in one send. Its
+// replies are a few short lines.
+const MaxServerBytes = 1 << 20
+
+// errServerTooLong: the server sent more than MaxServerBytes.
+var errServerTooLong = errors.New("the mail server sent too much")
+
+// cappedConn fails reads once left bytes have been read.
+type cappedConn struct {
+	net.Conn
+	left int64
+}
+
+func (c *cappedConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errServerTooLong
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.Conn.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
 // Default timeouts.
 const (
 	DefaultDialTimeout = 30 * time.Second
@@ -158,6 +183,9 @@ func (c *Client) Send(ctx context.Context, a Account, msg []byte) (err error) {
 		return c.classify(ctx, a, KindUnreachable, err)
 	}
 	defer conn.Close()
+	// A server (or anyone between it and STARTTLS) can't fill memory with
+	// an endless reply before the deadline.
+	conn = &cappedConn{Conn: conn, left: MaxServerBytes}
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return fail(KindServer, err)
@@ -248,6 +276,8 @@ func (c *Client) classify(ctx context.Context, a Account, def Kind, err error) e
 	var tpErr *textproto.Error
 	var netErr net.Error
 	switch {
+	case errors.Is(err, errServerTooLong):
+		k = KindServer
 	case errors.Is(ctx.Err(), context.Canceled):
 		k = KindCanceled
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
