@@ -818,9 +818,12 @@ func TestLocalModelResumeRecreatesCopy(t *testing.T) {
 	_ = s2.ServiceShutdown()
 
 	// With the copy there, the next start makes nothing.
+	// Warm-ups are best-effort: s2's shutdown may cancel its own before it
+	// is sent, so count from here rather than from the start.
+	warmed := len(le.own.warms())
 	s3, _ := le.newService(&fakeMgr{})
 	ResumeLocalModel(s3)
-	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) == 3 })
+	waitUntil(t, "the warm-up", func() bool { return len(le.own.warms()) > warmed })
 	if n := len(le.own.creates()); n != 2 {
 		t.Errorf("%d creates, want 2", n)
 	}
