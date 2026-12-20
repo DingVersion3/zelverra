@@ -347,25 +347,34 @@ func (p *alertPass) sendInstants(ctx context.Context, qs []qualified) error {
 			continue // removed meanwhile
 		}
 		state := alertPending
+		tried := false
+		var sendErr error
 		if !p.failing {
-			err := p.s.send(ctx, p.st, instantMessage(r, q))
-			if ctx.Err() != nil {
+			sendErr = p.s.send(ctx, true, instantMessage(r, q))
+			switch {
+			case errors.Is(sendErr, errAlertsStopped):
+				return nil // turned off or removed meanwhile: nothing sent
+			case sendErr != nil && ctx.Err() != nil:
 				return ctx.Err() // stopped: tried again next time
-			}
-			if _, rerr := p.s.recordSend(ctx, err); rerr != nil {
-				return rerr
-			}
-			p.changed = true
-			if err == nil {
+			case sendErr == nil:
 				state = alertSent
-			} else {
-				p.failing = true
 			}
+			tried = true
 		}
-		if err := p.s.q.RecordAlert(ctx, store.RecordAlertParams{
+		// A sent alert is recorded even when ctx ended just after, and
+		// before anything else is saved, so it is never sent twice.
+		rctx := context.WithoutCancel(ctx)
+		if err := p.s.q.RecordAlert(rctx, store.RecordAlertParams{
 			PostingID: q.id, Kind: alertInstant, State: state, At: dbtime.Format(p.s.now()),
 		}); err != nil {
 			return fmt.Errorf("record an instant alert: %w", err)
+		}
+		if tried {
+			if _, err := p.s.recordSend(rctx, sendErr); err != nil {
+				return err
+			}
+			p.changed = true
+			p.failing = sendErr != nil
 		}
 	}
 	return nil
@@ -396,10 +405,16 @@ func (p *alertPass) digest(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	sendErr := s.send(ctx, p.st, digestMessage(items))
-	if ctx.Err() != nil {
-		return ctx.Err()
+	sendErr := s.send(ctx, true, digestMessage(items))
+	switch {
+	case errors.Is(sendErr, errAlertsStopped):
+		return nil // turned off or removed meanwhile: nothing sent
+	case sendErr != nil && ctx.Err() != nil:
+		return ctx.Err() // stopped: tried again next time
 	}
+	// A sent digest is recorded even when ctx ended just after, so it is
+	// never sent twice.
+	ctx = context.WithoutCancel(ctx)
 	p.changed = true
 	if sendErr == nil {
 		err := runInTx(ctx, s.db, s.q, func(q *store.Queries) error {
@@ -490,14 +505,40 @@ func boolOrder(first bool) int {
 	return 1
 }
 
-// send sends msg from the account to its To address.
-func (s *AlertService) send(ctx context.Context, st store.AlertSetting, msg mailer.Message) error {
+// errAlertsStopped: the account was removed, or (for alerts) alerts were
+// turned off, since the pass began. Nothing was sent.
+var errAlertsStopped = errors.New("email alerts were turned off")
+
+// account reads the saved account and its password together under mu, as
+// SaveEmail writes them, so the password only ever goes to the server and
+// login it was saved with, even when the account changes during a pass.
+// needOn: alerts must be on (errAlertsStopped otherwise).
+func (s *AlertService) account(ctx context.Context, needOn bool) (store.AlertSetting, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load(ctx)
+	if err != nil {
+		return st, "", err
+	}
+	if !hasAccount(st) || (needOn && st.Enabled == 0) {
+		return st, "", errAlertsStopped
+	}
 	pw, err := s.sec.Get(ctx, AlertPasswordName)
 	if errors.Is(err, secrets.ErrNotFound) {
-		return errNoPassword
+		return st, "", errNoPassword
 	}
 	if err != nil {
-		return errReadPassword
+		return st, "", errReadPassword
+	}
+	return st, pw, nil
+}
+
+// send sends msg from the saved account to its To address, reading both
+// fresh (see account). needOn: only while alerts are on.
+func (s *AlertService) send(ctx context.Context, needOn bool, msg mailer.Message) error {
+	st, pw, err := s.account(ctx, needOn)
+	if err != nil {
+		return err
 	}
 	raw, err := mailer.Build(st.Username, st.ToAddress, s.now().In(s.loc), msg)
 	if err != nil {

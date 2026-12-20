@@ -115,8 +115,9 @@ type AlertsView struct {
 
 // EmailAccountInput saves the account. PresetID "other" uses Host, Port and
 // Security as given; any other preset fills them in and ignores them. An
-// empty AppPassword keeps the saved one; the first save needs one. An empty
-// To means Username.
+// empty AppPassword keeps the saved one while the host, port and Username
+// stay the same; the first save, and a new host, port or Username, need one
+// (ErrEmailPassword), and the old one is deleted. An empty To means Username.
 type EmailAccountInput struct {
 	PresetID    string        `json:"presetId"`
 	Host        string        `json:"host"`
@@ -232,9 +233,27 @@ func (s *AlertService) SaveEmail(ctx context.Context, in EmailAccountInput) (Ale
 		s.mu.Unlock()
 		return AlertsView{}, err
 	}
-	if pw == "" && st.HasPassword == 0 {
+	// The saved password belongs to one login on one server, as a slot's
+	// API key belongs to its address (UpdateSlot): moving the account to
+	// another host, port or username needs it typed again, so it is never
+	// sent anywhere it wasn't saved for.
+	moved := st.Host != acct.Host || st.Port != int64(acct.Port) || st.Username != acct.Username
+	if pw == "" && (st.HasPassword == 0 || moved) {
 		s.mu.Unlock()
 		return AlertsView{}, ErrEmailPassword
+	}
+	if moved && st.HasPassword == 1 {
+		// The old password goes first, so it can't outlive its account
+		// even if saving the new one fails.
+		if err := s.sec.Delete(ctx, AlertPasswordName); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			s.mu.Unlock()
+			return AlertsView{}, errors.New("couldn't remove the old app password from your system's credential store")
+		}
+		st.HasPassword = 0
+		if err := s.save(ctx, st); err != nil {
+			s.mu.Unlock()
+			return AlertsView{}, err
+		}
 	}
 	if pw != "" {
 		if err := s.sec.Set(ctx, AlertPasswordName, pw); err != nil {
@@ -291,8 +310,12 @@ func (s *AlertService) SendTestEmail(ctx context.Context) (AlertsView, error) {
 	if !hasAccount(st) {
 		return AlertsView{}, ErrNoEmail
 	}
-	sendErr := s.send(ctx, st, testMessage())
-	st, err = s.recordSend(ctx, sendErr)
+	sendErr := s.send(ctx, false, testMessage())
+	if errors.Is(sendErr, errAlertsStopped) {
+		// Removed while the password was being read.
+		return AlertsView{}, ErrNoEmail
+	}
+	st, err = s.recordSend(context.WithoutCancel(ctx), sendErr)
 	if err != nil {
 		return AlertsView{}, err
 	}

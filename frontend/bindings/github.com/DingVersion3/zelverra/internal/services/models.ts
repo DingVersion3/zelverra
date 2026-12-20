@@ -380,8 +380,9 @@ export interface EmailAccount {
 /**
  * EmailAccountInput saves the account. PresetID "other" uses Host, Port and
  * Security as given; any other preset fills them in and ignores them. An
- * empty AppPassword keeps the saved one; the first save needs one. An empty
- * To means Username.
+ * empty AppPassword keeps the saved one while the host, port and Username
+ * stay the same; the first save, and a new host, port or Username, need one
+ * (ErrEmailPassword), and the old one is deleted. An empty To means Username.
  */
 export interface EmailAccountInput {
     "presetId": string;
