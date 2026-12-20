@@ -615,17 +615,25 @@ func digestSince(st store.AlertSetting) string {
 // digestSlot is the latest time the digest was scheduled for at or before
 // now: today at hhmm local time, or yesterday's if that is still ahead.
 func digestSlot(now time.Time, hhmm string, loc *time.Location) time.Time {
-	h, m := 8, 0
-	if len(hhmm) == 5 {
-		h, _ = strconv.Atoi(hhmm[:2])
-		m, _ = strconv.Atoi(hhmm[3:])
-	}
+	h, m := digestClock(hhmm)
 	n := now.In(loc)
 	slot := time.Date(n.Year(), n.Month(), n.Day(), h, m, 0, 0, loc)
 	if slot.After(n) {
 		slot = time.Date(n.Year(), n.Month(), n.Day()-1, h, m, 0, 0, loc)
 	}
 	return slot
+}
+
+// digestClock reads "HH:MM" (00:00 to 23:59). Anything else, such as a
+// damaged saved value like "99:99" that would land days ahead, is the
+// default 08:00.
+func digestClock(hhmm string) (h, m int) {
+	if !digestTimeRe.MatchString(hhmm) {
+		return 8, 0
+	}
+	h, _ = strconv.Atoi(hhmm[:2])
+	m, _ = strconv.Atoi(hhmm[3:])
+	return h, m
 }
 
 // nextSlot is the scheduled time after slot.
@@ -794,5 +802,10 @@ func safeLink(raw string) string {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return ""
 	}
-	return u.String()
+	// Escaping can make a link three times longer: the cap holds for the
+	// link as written too.
+	if out := u.String(); len(out) <= 2000 {
+		return out
+	}
+	return ""
 }

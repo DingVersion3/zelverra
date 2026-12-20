@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/mail"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -505,7 +505,7 @@ func checkEmailInput(in EmailAccountInput) (EmailAccount, error) {
 	a := EmailAccount{PresetID: p.ID, Host: p.Host, Port: p.Port, Security: p.Security, Username: user, To: to}
 	if p.ID == "other" {
 		host := strings.TrimSpace(in.Host)
-		if len(host) > 253 || !mailHostRe.MatchString(host) || in.Port < 1 || in.Port > 65535 {
+		if !plainMailHost(host) || in.Port < 1 || in.Port > 65535 {
 			return EmailAccount{}, ErrEmailServer
 		}
 		if in.Security != EmailSecurityTLS && in.Security != EmailSecurityStartTLS {
@@ -516,11 +516,33 @@ func checkEmailInput(in EmailAccountInput) (EmailAccount, error) {
 	return a, nil
 }
 
-// plainAddress accepts a bare address (no display name, no line breaks).
+// plainMailHost reports whether host is a plain host name (labels of 1 to
+// 63 letters, digits and inner hyphens, 253 bytes at most) or an IPv4
+// address. A name that ends in a number must be a whole IPv4 address, so
+// "999.1.1.1" or "1.2.3" is refused rather than looked up as a name.
+func plainMailHost(host string) bool {
+	if len(host) > 253 || !mailHostRe.MatchString(host) {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels {
+		if len(l) > 63 {
+			return false
+		}
+	}
+	last := labels[len(labels)-1]
+	if strings.Trim(last, "0123456789") != "" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is4() && ip.String() == host
+}
+
+// plainAddress accepts a bare address (no display name, no spaces, line
+// breaks or control characters): the same addresses the mailer sends to.
 func plainAddress(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	addr, err := mail.ParseAddress(s)
-	if err != nil || addr.Name != "" || addr.Address != s || strings.ContainsAny(s, "\r\n") {
+	if !mailer.ValidAddress(s) {
 		return "", ErrEmailAddress
 	}
 	return s, nil
