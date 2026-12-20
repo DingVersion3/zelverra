@@ -11,9 +11,35 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const mib uint64 = 1 << 20
+
+// maxMemoryBytes is the most memory or graphics memory a reading may
+// claim: 1 PiB, far beyond any computer Zelverra runs on. A larger figure
+// is a misread, so it counts as unknown (0) rather than a huge machine.
+const maxMemoryBytes uint64 = 1 << 50
+
+// saneMemory returns n, or 0 (unknown) when n is beyond maxMemoryBytes.
+func saneMemory(n uint64) uint64 {
+	if n > maxMemoryBytes {
+		return 0
+	}
+	return n
+}
+
+// cleanName makes a name read from a probe fit for one line of the UI:
+// control characters (NULs, carriage returns, tabs and the like) become
+// spaces, and runs of spaces fold into one, with none at either end.
+func cleanName(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
 
 // parseMeminfo returns MemTotal from /proc/meminfo in bytes, or 0.
 func parseMeminfo(text string) uint64 {
@@ -37,9 +63,9 @@ func parseMeminfo(text string) uint64 {
 		}
 		switch unit {
 		case "kb":
-			return mulNoOverflow(n, 1024)
+			return saneMemory(mulNoOverflow(n, 1024))
 		case "b":
-			return n
+			return saneMemory(n)
 		default:
 			return 0
 		}
@@ -60,7 +86,7 @@ func parseCPUInfo(text string) (name string, cores int) {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		val = strings.Join(strings.Fields(val), " ")
+		val = cleanName(val)
 		switch key {
 		case "processor":
 			if _, err := strconv.Atoi(val); err == nil {
@@ -97,19 +123,21 @@ func parseNvidiaSMI(text string) []GPU {
 	var gpus []GPU
 	sc := bufio.NewScanner(strings.NewReader(text))
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := sc.Text()
 		i := strings.LastIndex(line, ",")
 		if i < 0 {
 			continue
 		}
-		name := strings.TrimSpace(line[:i])
+		name := cleanName(line[:i])
 		memField := strings.TrimSpace(line[i+1:])
 		if name == "" || strings.HasPrefix(name, "[") {
 			continue
 		}
+		// The field is in MiB; more than maxMemoryBytes is a misread and
+		// counts as unknown, like "[N/A]".
 		var memBytes uint64
 		if n, err := strconv.ParseFloat(memField, 64); err == nil && n >= 0 && n < 1<<40 {
-			memBytes = uint64(n) * mib
+			memBytes = saneMemory(uint64(n) * mib)
 		} else if !strings.HasPrefix(memField, "[") {
 			continue
 		}
@@ -157,17 +185,25 @@ const (
 
 // parseRegMemory reads a display adapter's memory size from a raw registry
 // value: HardwareInformation.qwMemorySize is a QWORD, while the older
-// HardwareInformation.MemorySize is a DWORD or 4 bytes of REG_BINARY.
+// HardwareInformation.MemorySize is a DWORD or 4 bytes of REG_BINARY. A
+// value of another shape, or a size beyond maxMemoryBytes, is not read
+// (false), so the caller tries the next value.
 func parseRegMemory(valType uint32, data []byte) (uint64, bool) {
+	var n uint64
 	switch {
 	case valType == regQWORD && len(data) == 8:
-		return binary.LittleEndian.Uint64(data), true
+		n = binary.LittleEndian.Uint64(data)
 	case (valType == regDWORD || valType == regBinary) && len(data) == 4:
-		return uint64(binary.LittleEndian.Uint32(data)), true
+		n = uint64(binary.LittleEndian.Uint32(data))
 	case valType == regBinary && len(data) == 8:
-		return binary.LittleEndian.Uint64(data), true
+		n = binary.LittleEndian.Uint64(data)
+	default:
+		return 0, false
 	}
-	return 0, false
+	if n > maxMemoryBytes {
+		return 0, false
+	}
+	return n, true
 }
 
 // regAdapter is one display adapter's values under the registry class key
@@ -186,8 +222,8 @@ type regAdapter struct {
 func windowsGPUs(fromSMI []GPU, adapters []regAdapter) []GPU {
 	gpus := append([]GPU(nil), fromSMI...)
 	for _, a := range adapters {
-		name := strings.TrimSpace(a.DriverDesc)
-		provider := strings.TrimSpace(a.ProviderName)
+		name := cleanName(a.DriverDesc)
+		provider := cleanName(a.ProviderName)
 		if name == "" || strings.EqualFold(provider, "Microsoft") {
 			continue
 		}
@@ -195,7 +231,7 @@ func windowsGPUs(fromSMI []GPU, adapters []regAdapter) []GPU {
 		if kind == GPUNvidia && len(fromSMI) > 0 {
 			continue
 		}
-		gpus = append(gpus, GPU{Name: name, Kind: kind, MemoryBytes: a.MemoryBytes})
+		gpus = append(gpus, GPU{Name: name, Kind: kind, MemoryBytes: saneMemory(a.MemoryBytes)})
 	}
 	return gpus
 }
@@ -234,9 +270,9 @@ func sysfsGPUs(drm fs.FS, includeNvidia bool) []GPU {
 		}
 		var memBytes uint64
 		if n, err := strconv.ParseUint(readTrim(drm, path.Join(dev, "mem_info_vram_total")), 10, 64); err == nil {
-			memBytes = n
+			memBytes = saneMemory(n)
 		}
-		name := readTrim(drm, path.Join(dev, "product_name"))
+		name := cleanName(readTrim(drm, path.Join(dev, "product_name")))
 		if name == "" {
 			name = map[GPUKind]string{GPUAMD: "AMD GPU", GPUIntel: "Intel GPU", GPUNvidia: "NVIDIA GPU"}[kind]
 		}
@@ -267,13 +303,13 @@ type sysctls interface {
 // Intel build under Rosetta; uname's machine field is the fallback.
 func darwinFacts(s sysctls) (cpuName string, cores int, ramBytes uint64, appleSilicon bool) {
 	if v, err := s.str("machdep.cpu.brand_string"); err == nil {
-		cpuName = strings.Join(strings.Fields(strings.TrimRight(v, "\x00")), " ")
+		cpuName = cleanName(v) // NULs pad the end, often mixed with spaces
 	}
 	if v, err := s.u32("hw.ncpu"); err == nil && v < 1<<16 {
 		cores = int(v)
 	}
 	if v, err := s.u64("hw.memsize"); err == nil {
-		ramBytes = v
+		ramBytes = saneMemory(v)
 	}
 	if v, err := s.u32("hw.optional.arm64"); err == nil {
 		appleSilicon = v == 1

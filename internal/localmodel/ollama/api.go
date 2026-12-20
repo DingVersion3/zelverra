@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -66,6 +67,11 @@ func baseURL(addr string) (string, error) {
 	if err != nil || !ip.Unmap().IsLoopback() || ip.Zone() != "" {
 		return "", ErrNotLocal
 	}
+	// Digits only: strconv.Atoi would take "+80", which no URL parser
+	// reads as a port.
+	if port == "" || len(port) > 5 || strings.Trim(port, "0123456789") != "" {
+		return "", fmt.Errorf("%w: bad port %q", ErrNotLocal, port)
+	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		return "", fmt.Errorf("%w: bad port %q", ErrNotLocal, port)
 	}
@@ -75,9 +81,33 @@ func baseURL(addr string) (string, error) {
 // modelName matches names like "qwen3.5:0.8b" or "library/llama3:8b".
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\-/:]{0,199}$`)
 
+// checkModel accepts a model name: [host[:port]/][namespace/]model[:tag],
+// with every part non-empty, a colon only in the host and before the tag,
+// and nothing that could change the JSON or path it is put in.
 func checkModel(name string) error {
 	if !modelName.MatchString(name) || strings.Contains(name, "..") {
 		return ErrBadModelName
+	}
+	parts := strings.Split(name, "/")
+	for i, p := range parts {
+		if p == "" {
+			return ErrBadModelName
+		}
+		host, port, hasPort := strings.Cut(p, ":")
+		switch {
+		case i == len(parts)-1:
+			// model[:tag]
+			if host == "" || (hasPort && (port == "" || strings.Contains(port, ":"))) {
+				return ErrBadModelName
+			}
+		case i == 0 && len(parts) > 1:
+			// host[:port]
+			if hasPort && (host == "" || port == "" || strings.Contains(port, ":")) {
+				return ErrBadModelName
+			}
+		case hasPort:
+			return ErrBadModelName
+		}
 	}
 	return nil
 }
@@ -327,6 +357,14 @@ func Show(ctx context.Context, addr, model string) (ModelInfo, error) {
 	return info, nil
 }
 
+// addSat adds two counts of zero or more, stopping at math.MaxInt64.
+func addSat(a, b int64) int64 {
+	if b > math.MaxInt64-a {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
 func withTag(name string) string {
 	if name == "" {
 		return ""
@@ -351,10 +389,12 @@ func Pull(ctx context.Context, addr, model string, progress func(done, total int
 	type layer struct{ done, total int64 }
 	layers := map[string]layer{}
 	var order []string
+	// sum adds up the layers, stopping at math.MaxInt64 rather than
+	// wrapping round to a negative total.
 	sum := func() (done, total int64) {
 		for _, d := range order {
-			done += layers[d].done
-			total += layers[d].total
+			done = addSat(done, layers[d].done)
+			total = addSat(total, layers[d].total)
 		}
 		return done, total
 	}
@@ -379,7 +419,9 @@ func Pull(ctx context.Context, addr, model string, progress func(done, total int
 			if _, ok := layers[msg.Digest]; !ok {
 				order = append(order, msg.Digest)
 			}
-			layers[msg.Digest] = layer{done: min(msg.Completed, msg.Total), total: msg.Total}
+			// Ollama is not ours to trust: a negative count is 0, and a
+			// layer is never more than done.
+			layers[msg.Digest] = layer{done: min(max(msg.Completed, 0), msg.Total), total: msg.Total}
 			if progress != nil {
 				progress(sum())
 			}

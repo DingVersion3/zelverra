@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"runtime"
@@ -196,14 +197,28 @@ const localModelPrefix = "zelverra/"
 // localModelName is the name of base's copy with LocalContextLength
 // saved in it, the model the slot calls: "qwen3.5:9b" becomes
 // "zelverra/qwen3.5:9b". A namespace or host in base is folded into the
-// model part, since Ollama names have one namespace.
-func localModelName(base string) string {
+// model part, since Ollama names have one namespace. It fails when base
+// is not a model name, or its copy's name would not be one (too long).
+//
+// Folding can give two bases one copy ("a/b:1" and "a-b:1" both become
+// "zelverra/a-b:1"). That is safe: Zelverra only ever installs catalog
+// models (localmodel.Named), whose copies' names a test keeps distinct,
+// and the copy is checked against the model it was made from before use
+// (checkCopy).
+func localModelName(base string) (string, error) {
+	if !ollama.ValidModelName(base) {
+		return "", fmt.Errorf("name the copy of %q: %w", base, ollama.ErrBadModelName)
+	}
 	name, tag := base, "latest"
 	if i := strings.LastIndex(base, ":"); i > strings.LastIndex(base, "/") {
 		name, tag = base[:i], base[i+1:]
 	}
 	name = strings.TrimPrefix(name, "library/")
-	return localModelPrefix + strings.NewReplacer("/", "-", ":", "-").Replace(name) + ":" + tag
+	derived := localModelPrefix + strings.NewReplacer("/", "-", ":", "-").Replace(name) + ":" + tag
+	if !ollama.ValidModelName(derived) {
+		return "", fmt.Errorf("name the copy of %q: %q: %w", base, derived, ollama.ErrBadModelName)
+	}
+	return derived, nil
 }
 
 // localModelParams are the Modelfile parameters of the slot's copy.
@@ -561,7 +576,7 @@ func (s *LocalModelService) loadRecord(ctx context.Context) (localRecord, error)
 	if !rec.Enabled || rec.Model == "" || (rec.Source != OllamaSourceExisting && rec.Source != OllamaSourcePrivate) {
 		return localRecord{}, nil
 	}
-	if !ollama.ValidModelName(rec.Model) || !ollama.ValidModelName(localModelName(rec.Model)) {
+	if _, err := localModelName(rec.Model); err != nil {
 		// Only Zelverra writes it, so a bad name means it was tampered
 		// with: never pass it on to Ollama.
 		log.Printf("local model: the saved setting names no valid model; local models start off")
@@ -727,13 +742,22 @@ func (s *LocalModelService) tierLocked() (hardware.TierName, []hardware.Shortfal
 	return tier, short, model
 }
 
+// viewBytes converts a size for the view, whose sizes are int64: one
+// past math.MaxInt64 would turn negative, so it stops there.
+func viewBytes(n uint64) int64 {
+	if n > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(n)
+}
+
 // viewLocked builds the view. s.mu must be held.
 func (s *LocalModelService) viewLocked() LocalModelView {
 	tier, short, model := s.tierLocked()
 	v := LocalModelView{
 		Hardware: Hardware{
 			OS: s.info.OS, Arch: s.info.Arch, CPUName: s.info.CPUName, CPUCores: s.info.CPUCores,
-			RAMBytes: int64(s.info.TotalRAMBytes), GPUs: []GPUInfo{},
+			RAMBytes: viewBytes(s.info.TotalRAMBytes), GPUs: []GPUInfo{},
 		},
 		Tier:       LocalTier(tier),
 		Shortfalls: []Shortfall{},
@@ -746,13 +770,13 @@ func (s *LocalModelService) viewLocked() LocalModelView {
 		v.Hardware.CheckedAt = s.checkedAt.UTC().Format(time.RFC3339)
 	}
 	if s.info.DiskKnown {
-		v.Hardware.FreeDiskBytes = int64(s.info.DiskFreeBytes)
+		v.Hardware.FreeDiskBytes = viewBytes(s.info.DiskFreeBytes)
 	}
 	for _, g := range s.info.GPUs {
-		v.Hardware.GPUs = append(v.Hardware.GPUs, GPUInfo{Name: g.Name, Kind: string(g.Kind), MemoryBytes: int64(g.MemoryBytes)})
+		v.Hardware.GPUs = append(v.Hardware.GPUs, GPUInfo{Name: g.Name, Kind: string(g.Kind), MemoryBytes: viewBytes(g.MemoryBytes)})
 	}
 	for _, sf := range short {
-		v.Shortfalls = append(v.Shortfalls, Shortfall{Part: sf.Part, Message: sf.Message, Have: int64(sf.Have), Need: int64(sf.Need)})
+		v.Shortfalls = append(v.Shortfalls, Shortfall{Part: sf.Part, Message: sf.Message, Have: viewBytes(sf.Have), Need: viewBytes(sf.Need)})
 	}
 	switch src := s.sourceLocked(); src {
 	case OllamaSourcePrivate:
@@ -1027,7 +1051,11 @@ func (s *LocalModelService) install(job *localJob, plan localPlan) {
 	if ctx.Err() != nil {
 		return
 	}
-	derived := localModelName(plan.model.Name)
+	derived, err := localModelName(plan.model.Name)
+	if err != nil {
+		s.fail(ctx, errCreateModel, "name the local model's copy", err)
+		return
+	}
 	s.mu.Lock()
 	job.created = !plan.private
 	s.mu.Unlock()
@@ -1117,6 +1145,8 @@ func installError(err error) string {
 		return "Ollama has no version for this kind of computer."
 	case errors.Is(err, ollama.ErrBusy), errors.Is(err, ollama.ErrRunning):
 		return "Zelverra's copy of Ollama is busy. Try again in a moment."
+	case errors.Is(err, ollama.ErrUnsafeFolder):
+		return "Zelverra's folder for Ollama is a link or a file, not a normal folder, so nothing was installed into it."
 	}
 	return "Ollama couldn't be downloaded. Check your internet connection and try again."
 }
@@ -1203,7 +1233,11 @@ func (s *LocalModelService) resumeJob(job *localJob, rec localRecord) {
 	if !ok {
 		return
 	}
-	derived := localModelName(rec.Model)
+	derived, err := localModelName(rec.Model)
+	if err != nil {
+		s.fail(ctx, errCreateModel, "name the local model's copy", err)
+		return
+	}
 	if !s.setLive(rec.Source, addr) {
 		s.fail(ctx, errPrivateStopped, "start the private Ollama", errors.New("it quit"))
 		return
@@ -1245,7 +1279,11 @@ func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec loc
 	if rec.Source == OllamaSourcePrivate {
 		reach, gone = "Zelverra couldn't reach its copy of Ollama. Try again.", "Zelverra's copy of Ollama no longer has the local model. Try again to download it."
 	}
-	derived := localModelName(rec.Model)
+	derived, err := localModelName(rec.Model)
+	if err != nil {
+		s.fail(ctx, errCreateModel, "name the local model's copy", err)
+		return "", false
+	}
 	have, err := s.deps.has(ctx, addr, derived)
 	if err != nil {
 		s.fail(ctx, reach, "list the models in Ollama", err)
@@ -1296,7 +1334,10 @@ func (s *LocalModelService) ensureCopy(ctx context.Context, addr string, rec loc
 // system prompt, saved messages, adapters and other parameters. It
 // returns the copy's digest.
 func (s *LocalModelService) checkCopy(ctx context.Context, addr, base, want string) (string, error) {
-	derived := localModelName(base)
+	derived, err := localModelName(base)
+	if err != nil {
+		return "", err
+	}
 	digest, err := s.deps.digest(ctx, addr, derived)
 	if err != nil {
 		return "", fmt.Errorf("read the copy's digest: %w", err)
@@ -1418,14 +1459,18 @@ func (s *LocalModelService) cleanUp(ctx context.Context, withDB bool) error {
 		}
 	}
 	if rec.Enabled && rec.Source == OllamaSourceExisting {
-		add(localModelName(rec.Model))
+		if derived, err := localModelName(rec.Model); err == nil {
+			add(derived)
+		}
 		if !rec.KeepModel {
 			add(rec.Model)
 		}
 	}
 	if last != nil && last.source == OllamaSourceExisting {
 		if last.created {
-			add(localModelName(last.model))
+			if derived, err := localModelName(last.model); err == nil {
+				add(derived)
+			}
 		}
 		if last.pulling {
 			add(last.model)

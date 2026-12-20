@@ -62,6 +62,9 @@ func ForTier(tier hardware.TierName) (Model, bool) {
 	return m, ok
 }
 
+// Known returns every model Zelverra installs or has installed.
+func Known() []Model { return append([]Model(nil), known...) }
+
 // Named returns the model with an Ollama tag, for a model installed under
 // an earlier tier; false if Zelverra does not know it.
 func Named(name string) (Model, bool) {

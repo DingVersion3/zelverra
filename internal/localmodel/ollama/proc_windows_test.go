@@ -3,7 +3,12 @@
 package ollama
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -43,5 +48,38 @@ func TestStartRunsInsideJob(t *testing.T) {
 	}
 	if in == 0 {
 		t.Fatal("the program is not in its job object")
+	}
+}
+
+// TestKillStaleChecksTheProgram: killStale stops a process that runs the
+// copy's program, leaves alone one that runs another, and never touches
+// Zelverra itself.
+func TestKillStaleChecksTheProgram(t *testing.T) {
+	m := installedManager(t)
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(m.binary(), "serve")
+	cmd.Env = []string{"OLLAMA_HOST=127.0.0.1:" + strconv.Itoa(port)}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+	killStale(os.Getpid(), os.Args[0]) // refused: Zelverra itself
+	killStale(cmd.Process.Pid, filepath.Join(t.TempDir(), "not-ollama.exe"))
+	select {
+	case <-done:
+		t.Fatal("killStale stopped a process whose program it could not confirm")
+	case <-time.After(300 * time.Millisecond):
+	}
+	killStale(cmd.Process.Pid, m.binary())
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("killStale left the copy's own program running")
 	}
 }

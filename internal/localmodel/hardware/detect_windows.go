@@ -56,7 +56,7 @@ func (windowsProber) ramBytes(context.Context) uint64 {
 	if r, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms))); r == 0 {
 		return 0
 	}
-	return ms.totalPhys
+	return saneMemory(ms.totalPhys)
 }
 
 // gpus asks nvidia-smi, which the NVIDIA driver installs in System32 (or

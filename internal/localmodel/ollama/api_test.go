@@ -310,7 +310,8 @@ func TestServerVersion(t *testing.T) {
 }
 
 func TestOnlyLoopbackAllowed(t *testing.T) {
-	for _, addr := range []string{"192.168.1.5:11434", "example.com:11434", "0.0.0.0:11434", "[fe80::1%eth0]:11434", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999"} {
+	for _, addr := range []string{"192.168.1.5:11434", "example.com:11434", "0.0.0.0:11434", "[fe80::1%eth0]:11434", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999",
+		"127.0.0.1:+80", "127.0.0.1:-1", "127.0.0.1: 80", "127.0.0.1:0x50", "127.0.0.1:000080"} {
 		if _, err := baseURL(addr); !errors.Is(err, ErrNotLocal) {
 			t.Errorf("%q: err = %v, want ErrNotLocal", addr, err)
 		}
@@ -336,12 +337,14 @@ func TestOnlyLoopbackAllowed(t *testing.T) {
 }
 
 func TestModelNames(t *testing.T) {
-	for _, ok := range []string{"qwen3.5:0.8b", "llama3", "library/llama3:8b", "hf.co/org/model:Q4_K_M"} {
+	for _, ok := range []string{"qwen3.5:0.8b", "llama3", "library/llama3:8b", "hf.co/org/model:Q4_K_M", "localhost:5000/x/y:tag1"} {
 		if err := checkModel(ok); err != nil {
 			t.Errorf("%q refused", ok)
 		}
 	}
-	for _, bad := range []string{"", ":x", "a b", "a\"b", "../x", strings.Repeat("a", 201), "x?y"} {
+	for _, bad := range []string{"", ":x", "a b", "a\"b", "../x", strings.Repeat("a", 201), "x?y",
+		// an empty name, tag or part, or a colon where none belongs
+		"a:", "a/", "a//b", "a/:b", "a:b:c", "a/b:c/d", "h:/a", "a/b/:latest"} {
 		if err := checkModel(bad); !errors.Is(err, ErrBadModelName) {
 			t.Errorf("%q allowed", bad)
 		}
@@ -483,5 +486,41 @@ func TestShowAndDigest(t *testing.T) {
 	}
 	if !ValidModelName("qwen3.5:9b") || ValidModelName("../etc") || ValidModelName("") {
 		t.Error("ValidModelName disagrees with checkModel")
+	}
+}
+
+// TestPullProgressFromHostileOllama: whatever counts Ollama sends,
+// progress stays 0 <= done <= total, without overflowing.
+func TestPullProgressFromHostileOllama(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"negative completed": {[]string{`{"status":"pulling","digest":"a","total":10,"completed":-5}`}, "[{0 10} {10 10}]"},
+		"negative total":     {[]string{`{"status":"pulling","digest":"a","total":-10,"completed":5}`}, "[{0 0}]"},
+		"done past total":    {[]string{`{"status":"pulling","digest":"a","total":10,"completed":50}`}, "[{10 10} {10 10}]"},
+		"totals overflow": {[]string{
+			`{"status":"pulling","digest":"a","total":9223372036854775807,"completed":9223372036854775807}`,
+			`{"status":"pulling","digest":"b","total":9223372036854775807,"completed":1}`,
+		}, "[{9223372036854775807 9223372036854775807} {9223372036854775807 9223372036854775807} {9223372036854775807 9223372036854775807}]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for _, l := range tc.lines {
+					fmt.Fprintln(w, l)
+				}
+				fmt.Fprintln(w, `{"status":"success"}`)
+			}))
+			t.Cleanup(srv.Close)
+			type step struct{ done, total int64 }
+			var steps []step
+			err := Pull(t.Context(), strings.TrimPrefix(srv.URL, "http://"), "qwen3.5:0.8b", func(d, n int64) { steps = append(steps, step{d, n}) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprint(steps); got != tc.want {
+				t.Fatalf("progress = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }

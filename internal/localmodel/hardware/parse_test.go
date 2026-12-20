@@ -362,3 +362,63 @@ func TestDarwinGPUs(t *testing.T) {
 		t.Errorf("unnamed chip = %q", got[0].Name)
 	}
 }
+
+// TestAbsurdSizesAreUnknown: a memory figure past 1 PiB is a misread, and
+// counts as unknown rather than a huge machine (or, past 2^63, a negative
+// one once it reaches the view's int64).
+func TestAbsurdSizesAreUnknown(t *testing.T) {
+	if got := parseMeminfo("MemTotal: 2251799813685248 kB\n"); got != 0 {
+		t.Errorf("meminfo of 2 PiB = %d, want 0", got)
+	}
+	if got := parseMeminfo("MemTotal: 9223372036854775808 b\n"); got != 0 {
+		t.Errorf("meminfo of 2^63 bytes = %d, want 0", got)
+	}
+	if got := parseMeminfo("MemTotal: 1099511627776 kB\n"); got != maxMemoryBytes {
+		t.Errorf("meminfo of exactly 1 PiB = %d, want %d", got, maxMemoryBytes)
+	}
+	if got, ok := parseRegMemory(regQWORD, le64(1<<63)); ok || got != 0 {
+		t.Errorf("registry qword 2^63 = (%d, %v), want (0, false)", got, ok)
+	}
+	if got, ok := parseRegMemory(regBinary, le64(maxMemoryBytes+1)); ok || got != 0 {
+		t.Errorf("registry binary past 1 PiB = (%d, %v), want (0, false)", got, ok)
+	}
+	if got := parseNvidiaSMI("NVIDIA X, 1073741825\n"); len(got) != 1 || got[0].MemoryBytes != 0 {
+		t.Errorf("nvidia-smi past 1 PiB = %+v, want the card with its memory unknown", got)
+	}
+	drm := fstest.MapFS{
+		"card0/device/vendor":              {Data: []byte("0x1002\n")},
+		"card0/device/mem_info_vram_total": {Data: []byte("18446744073709551615\n")},
+	}
+	if got := sysfsGPUs(drm, false); len(got) != 1 || got[0].MemoryBytes != 0 {
+		t.Errorf("sysfs vram of 2^64-1 = %+v, want the card with its memory unknown", got)
+	}
+	if got := windowsGPUs(nil, []regAdapter{{DriverDesc: "AMD Radeon", ProviderName: "AMD", MemoryBytes: 1 << 63}}); len(got) != 1 || got[0].MemoryBytes != 0 {
+		t.Errorf("registry adapter of 2^63 bytes = %+v, want its memory unknown", got)
+	}
+	_, _, ram, _ := darwinFacts(fuzzSysctls{brand: "Apple M2", mem: 1 << 63, arm64: 1})
+	if ram != 0 {
+		t.Errorf("hw.memsize of 2^63 = %d, want 0", ram)
+	}
+}
+
+// TestNamesAreOneCleanLine: control characters in a probe's names, such
+// as a carriage return from nvidia-smi or the NULs that pad macOS's brand
+// string (mixed with spaces), never reach the UI.
+func TestNamesAreOneCleanLine(t *testing.T) {
+	if got := parseNvidiaSMI("NVIDIA\rGeForce\x00 RTX\t4070 , 12282\n"); len(got) != 1 || got[0].Name != "NVIDIA GeForce RTX 4070" {
+		t.Errorf("nvidia-smi name = %+v, want NVIDIA GeForce RTX 4070", got)
+	}
+	if got := parseNvidiaSMI("\r\x00, 5\n"); len(got) != 0 {
+		t.Errorf("a name of control characters only gave %+v", got)
+	}
+	cpu, _, _, _ := darwinFacts(fuzzSysctls{brand: "Apple M2 Pro\x00 \x00  \x00", mem: 16 * GiB, arm64: 1})
+	if cpu != "Apple M2 Pro" {
+		t.Errorf("brand string = %q, want Apple M2 Pro", cpu)
+	}
+	if name, _ := parseCPUInfo("processor : 0\nmodel name : Intel\x1b[31m Core\n"); name != "Intel [31m Core" {
+		t.Errorf("cpuinfo name = %q", name)
+	}
+	if got := windowsGPUs(nil, []regAdapter{{DriverDesc: "AMD\r\nRadeon\x00", ProviderName: "AMD"}}); len(got) != 1 || got[0].Name != "AMD Radeon" {
+		t.Errorf("registry adapter name = %+v, want AMD Radeon", got)
+	}
+}
