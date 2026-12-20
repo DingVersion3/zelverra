@@ -23,13 +23,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
 type PresetsState = "idle" | "loading" | "error" | "ready";
 type ModelListState = "idle" | "loading" | "ready" | "failed";
@@ -139,15 +132,23 @@ export function SlotFormDialog({
   }, [open, editing, loadPresets]);
 
   const showBaseUrl = adapter === SlotAdapter.SlotAdapterOpenAI;
-  const selectedPreset = useMemo(
-    () => presets.find((preset) => preset.id === presetId) ?? null,
-    [presets, presetId],
-  );
-  const activePreset = useMemo(() => {
-    if (!isEdit) return selectedPreset;
-    if (!adapter) return null;
-    return findPreset(presets, adapter, showBaseUrl ? baseUrl : "");
-  }, [isEdit, selectedPreset, presets, adapter, showBaseUrl, baseUrl]);
+  // On edit, the slot's own provider is picked, or "custom" when none
+  // matches; picking another preset replaces that initial match.
+  const editPreset = useMemo(() => {
+    if (!editing) return null;
+    return (
+      findPreset(presets, editing.adapter, editing.baseUrl) ??
+      presets.find((preset) => preset.id === "custom") ??
+      null
+    );
+  }, [editing, presets]);
+  const selectedPreset = useMemo(() => {
+    return (
+      presets.find((preset) => preset.id === presetId) ??
+      (isEdit ? editPreset : null)
+    );
+  }, [presets, presetId, isEdit, editPreset]);
+  const activePreset = selectedPreset;
 
   // A saved key stays only while the slot keeps its adapter and address
   // (scheme, host and port); the backend removes it otherwise, so it is
@@ -306,110 +307,88 @@ export function SlotFormDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          {!isEdit ? (
-            <div className="space-y-2">
-              <Label id="slot-provider-label">Provider</Label>
-              {presetsState === "loading" || presetsState === "idle" ? (
-                <div
-                  role="status"
-                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground"
+          <div className="space-y-2">
+            <Label id="slot-provider-label">Provider</Label>
+            {presetsState === "loading" || presetsState === "idle" ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground"
+              >
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                Loading providers…
+              </div>
+            ) : presetsState === "error" ? (
+              <div
+                role="alert"
+                className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
+              >
+                <p>{presetsError ?? "Couldn't load providers. Try again."}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadPresets()}
                 >
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Loading providers…
-                </div>
-              ) : presetsState === "error" ? (
-                <div
-                  role="alert"
-                  className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
-                >
-                  <p>{presetsError ?? "Couldn't load providers. Try again."}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void loadPresets()}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              ) : presets.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No providers are available.
-                </p>
-              ) : (
-                <div
-                  role="radiogroup"
-                  aria-labelledby="slot-provider-label"
-                  className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-border p-1"
-                >
-                  {presets.map((preset) => {
-                    const selected = preset.id === presetId;
-                    return (
-                      <label
-                        key={preset.id}
+                  Try again
+                </Button>
+              </div>
+            ) : presets.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No providers are available.
+              </p>
+            ) : (
+              <div
+                role="radiogroup"
+                aria-labelledby="slot-provider-label"
+                className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-border p-1"
+              >
+                {presets.map((preset) => {
+                  const selected = preset.id === selectedPreset?.id;
+                  return (
+                    <label
+                      key={preset.id}
+                      className={cn(
+                        "relative flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-accent",
+                        selected && "bg-accent",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="slot-provider-preset"
+                        value={preset.id}
+                        checked={selected}
+                        onChange={() => pickPreset(preset)}
+                        className="peer sr-only"
+                      />
+                      <span
+                        aria-hidden="true"
                         className={cn(
-                          "relative flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-accent",
-                          selected && "bg-accent",
+                          "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                          selected ? "border-primary" : "border-input",
                         )}
                       >
-                        <input
-                          type="radio"
-                          name="slot-provider-preset"
-                          value={preset.id}
-                          checked={selected}
-                          onChange={() => pickPreset(preset)}
-                          className="peer sr-only"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-                            selected ? "border-primary" : "border-input",
-                          )}
-                        >
-                          {selected ? (
-                            <span className="size-2 rounded-full bg-primary" />
-                          ) : null}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">
-                          {preset.name}
-                        </span>
-                        {preset.freeTier ? (
-                          <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                            Free tier
-                          </span>
+                        {selected ? (
+                          <span className="size-2 rounded-full bg-primary" />
                         ) : null}
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 rounded-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <Label htmlFor="slot-adapter">Provider</Label>
-              <Select
-                value={adapter ?? undefined}
-                onValueChange={(value) => setAdapter(value as SlotAdapter)}
-              >
-                <SelectTrigger id="slot-adapter">
-                  <SelectValue placeholder="Choose a provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={SlotAdapter.SlotAdapterOpenAI}>
-                    OpenAI-compatible
-                  </SelectItem>
-                  <SelectItem value={SlotAdapter.SlotAdapterAnthropic}>
-                    Anthropic
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {preset.name}
+                      </span>
+                      {preset.freeTier ? (
+                        <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                          Free tier
+                        </span>
+                      ) : null}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {showDetails && showBaseUrl ? (
             <div className="space-y-2">
