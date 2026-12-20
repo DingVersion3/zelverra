@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DingVersion3/zelverra/internal/db/store"
 	"github.com/DingVersion3/zelverra/internal/dbtime"
 	"github.com/DingVersion3/zelverra/internal/extract"
 	"github.com/DingVersion3/zelverra/internal/mailer"
@@ -766,6 +768,27 @@ func TestDigestSlots(t *testing.T) {
 	}
 	if got := nextSlot(at("2026-12-31 08:00"), "08:00", loc); !got.Equal(at("2027-01-01 08:00")) {
 		t.Errorf("next = %v", got)
+	}
+
+	// One digest a day: after today's 08:00 digest, moving the time to
+	// 08:30 waits until tomorrow; the next day is due as usual.
+	done := func(s string) store.AlertSetting {
+		return store.AlertSetting{Enabled: 1, DigestTime: "08:30",
+			DigestSlot: sql.NullString{String: dbtime.Format(at(s)), Valid: true}}
+	}
+	st := done("2026-12-20 08:00")
+	if digestDue(st, at("2026-12-20 09:00"), loc) {
+		t.Error("a second digest is due the same day")
+	}
+	if got := nextDigestAt(st, at("2026-12-20 09:00"), loc); !got.Equal(at("2026-12-21 08:30")) {
+		t.Errorf("next after a moved time = %v", got)
+	}
+	if !digestDue(st, at("2026-12-21 08:30"), loc) {
+		t.Error("the next day's digest isn't due")
+	}
+	// Done late yesterday, moved earlier: today's is still due.
+	if !digestDue(done("2026-12-19 23:00"), at("2026-12-20 09:00"), loc) {
+		t.Error("today's digest isn't due after yesterday's late one")
 	}
 }
 

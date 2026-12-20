@@ -571,7 +571,8 @@ func nextSlot(slot time.Time, hhmm string, loc *time.Location) time.Time {
 }
 
 // digestDue reports whether a digest is due: its latest scheduled time
-// has passed since the last digest tried.
+// has passed, on a later local day than the last digest tried. One digest
+// a day at most, even when the digest time moves later the same day.
 func digestDue(st store.AlertSetting, now time.Time, loc *time.Location) bool {
 	slot := digestSlot(now, st.DigestTime, loc)
 	return slotAfterDone(st, slot)
@@ -582,7 +583,16 @@ func slotAfterDone(st store.AlertSetting, slot time.Time) bool {
 		return true
 	}
 	done, err := dbtime.Parse(st.DigestSlot.String)
-	return err != nil || slot.After(done)
+	if err != nil {
+		return true
+	}
+	return localDay(slot, slot.Location()) > localDay(done, slot.Location())
+}
+
+// localDay numbers t's calendar day in loc, so days compare in order.
+func localDay(t time.Time, loc *time.Location) int {
+	y, m, d := t.In(loc).Date()
+	return y*10000 + int(m)*100 + d
 }
 
 // nextDigestAt is when the next digest is due: the latest scheduled time
