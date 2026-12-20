@@ -173,8 +173,11 @@ export function SlotFormDialog({
         ? "Not needed"
         : "Optional";
 
-  // Once a key is entered (or none is needed), ask the provider for its
-  // model list. The short delay avoids a request on every keystroke.
+  // Once a key is entered (or none is needed), the model list can be
+  // fetched. It loads automatically only when the address is exactly the
+  // selected preset's own address (or Anthropic, which has no address
+  // field); otherwise the user asks for it with the button, so a partial
+  // address typed on the way to another one never receives the key.
   const addressReady =
     adapter !== null && (!showBaseUrl || baseUrl.trim() !== "");
   const needsKeyForModels =
@@ -184,49 +187,64 @@ export function SlotFormDialog({
     adapter !== null &&
     addressReady &&
     (!needsKeyForModels || hasKeyForModels);
+  const autoLoads =
+    !isEdit &&
+    adapter !== null &&
+    (adapter === SlotAdapter.SlotAdapterAnthropic ||
+      (selectedPreset !== null &&
+        selectedPreset.baseUrl.trim() !== "" &&
+        sameBaseUrl(selectedPreset.baseUrl, baseUrl)));
 
+  // Drop a list (and cancel any pending request) as soon as the address
+  // or key changes, so a loaded list never belongs to another provider.
   useEffect(() => {
+    modelRequest.current += 1;
     if (!open) return;
+    setModels(null);
+    setModelListState("idle");
+    setModelListError(null);
+  }, [open, adapter, showBaseUrl, baseUrl, apiKey, editing?.id]);
+
+  const loadModels = useCallback(async () => {
+    if (!open || !adapter || !canLoadModels) return;
     const seq = ++modelRequest.current;
-    if (!canLoadModels || !adapter) {
-      setModels(null);
-      setModelListState("idle");
-      setModelListError(null);
-      return;
-    }
-    const timer = window.setTimeout(async () => {
+    setModelListState("loading");
+    setModelListError(null);
+    try {
+      const input: ModelListInput = {
+        adapter,
+        baseUrl: showBaseUrl ? baseUrl.trim() : "",
+        apiKey: apiKey.trim(),
+        slotId: editing?.id ?? 0,
+      };
+      const list = await RouterService.ListProviderModels(input);
       if (modelRequest.current !== seq) return;
-      setModelListState("loading");
-      setModelListError(null);
-      try {
-        const input: ModelListInput = {
-          adapter,
-          baseUrl: showBaseUrl ? baseUrl.trim() : "",
-          apiKey: apiKey.trim(),
-          slotId: editing?.id ?? 0,
-        };
-        const list = await RouterService.ListProviderModels(input);
-        if (modelRequest.current !== seq) return;
-        setModels(list ?? []);
-        setModelFilter("");
-        setModelListState("ready");
-      } catch (err) {
-        if (modelRequest.current !== seq) return;
-        setModels(null);
-        setModelListError(cleanError(err));
-        setModelListState("failed");
-      }
-    }, 400);
-    return () => window.clearTimeout(timer);
+      setModels(list ?? []);
+      setModelFilter("");
+      setModelListState("ready");
+    } catch (err) {
+      if (modelRequest.current !== seq) return;
+      setModels(null);
+      setModelListError(cleanError(err));
+      setModelListState("failed");
+    }
   }, [
     open,
-    canLoadModels,
     adapter,
+    canLoadModels,
     showBaseUrl,
     baseUrl,
     apiKey,
     editing?.id,
   ]);
+
+  useEffect(() => {
+    if (!open || !autoLoads || !canLoadModels || !adapter) return;
+    const timer = window.setTimeout(() => {
+      void loadModels();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [open, autoLoads, canLoadModels, adapter, loadModels]);
 
   const filteredModels = useMemo(() => {
     if (!models) return [];
@@ -413,17 +431,31 @@ export function SlotFormDialog({
             <>
               <div className="space-y-2">
                 <Label htmlFor="slot-model">Model</Label>
-                <Input
-                  id="slot-model"
-                  value={model}
-                  placeholder="Model name"
-                  aria-describedby={
-                    modelListState === "failed"
-                      ? "slot-model-error"
-                      : undefined
-                  }
-                  onChange={(event) => setModel(event.target.value)}
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="slot-model"
+                    value={model}
+                    placeholder="Model name"
+                    aria-describedby={
+                      modelListState === "failed"
+                        ? "slot-model-error"
+                        : undefined
+                    }
+                    onChange={(event) => setModel(event.target.value)}
+                  />
+                  {!autoLoads ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void loadModels()}
+                      disabled={
+                        !canLoadModels || modelListState === "loading"
+                      }
+                    >
+                      Load models
+                    </Button>
+                  ) : null}
+                </div>
                 {modelListState === "loading" ? (
                   <p
                     role="status"
