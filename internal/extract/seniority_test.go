@@ -10,6 +10,7 @@ func TestStatedSeniority(t *testing.T) {
 		{"senior", "Senior Software Engineer", "", "senior"},
 		{"senior", "Sr. Data Analyst", "", "senior"},
 		{"lead", "Lead Cashier", "", "lead"},
+		{"lead", "Shift Leader", "", "lead"},
 		{"lead", "Staff Engineer, Payments", "", "lead"},
 		{"lead", "Principal Designer", "", "lead"},
 		{"director", "Director of Nursing", "", "director"},

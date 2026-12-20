@@ -24,7 +24,7 @@ var seniorityEvidence = map[string]struct{ title, text *regexp.Regexp }{
 		text:  words(`senior[- ]level|mid[- ]senior`),
 	},
 	"lead": {
-		title: words(`lead|leads|staff|principal`),
+		title: words(`lead|leads|leader|staff|principal`),
 		text:  words(`lead[- ]level|staff[- ]level|principal[- ]level`),
 	},
 	"director": {
