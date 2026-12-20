@@ -467,7 +467,7 @@ func TestLocalModelViewFromHardware(t *testing.T) {
 		tier  LocalTier
 		model localmodel.Model
 	}{
-		{"gpu", gpuComputer, LocalTierStandard, localmodel.Qwen35_9B},
+		{"gpu", gpuComputer, LocalTierStandard, localmodel.Standard},
 		{"cpu", cpuComputer, LocalTierSmall, localmodel.Qwen35_4B},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -539,13 +539,13 @@ func TestLocalModelBelowMinimum(t *testing.T) {
 		t.Error("something was installed below the minimum")
 	}
 
-	// A disk too small for the 9B model, though big enough for the rest,
+	// A disk too small for the 4B model, though big enough for the rest,
 	// is below the minimum too.
 	info := gpuComputer
 	info.DiskFreeBytes = 3 << 30
 	le = newLocalEnv(t, info)
 	v, _ = le.s.GetLocalModel(ctx)
-	need := int64(hardware.NeedDiskBytes(uint64(ollama.DiskNeeded([]ollama.Asset{{Size: testOllamaBytes}})), uint64(localmodel.Qwen35_9B.SizeBytes)))
+	need := int64(hardware.NeedDiskBytes(uint64(ollama.DiskNeeded([]ollama.Asset{{Size: testOllamaBytes}})), uint64(localmodel.Standard.SizeBytes)))
 	if v.Tier != LocalTierBelowMinimum || len(v.Shortfalls) != 1 || v.Shortfalls[0].Part != "disk" || v.Shortfalls[0].Need != need {
 		t.Errorf("disk-short view = %+v", v)
 	}
@@ -589,18 +589,18 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 		t.Errorf("TurnOn when ready = %+v, %v", again, err)
 	}
 	if ready.Ollama != (OllamaInfo{Source: OllamaSourcePrivate, Version: ollama.PinnedVersion, Running: true}) ||
-		ready.Progress != (LocalProgress{}) || ready.Error != "" || ready.SlotID == 0 || ready.Model.Name != "qwen3.5:9b" {
+		ready.Progress != (LocalProgress{}) || ready.Error != "" || ready.SlotID == 0 || ready.Model.Name != "qwen3.5:4b" {
 		t.Errorf("ready = %+v", ready)
 	}
 	if le.mgr.ctxLen != 8192 {
 		t.Errorf("context length = %d, want 8192", le.mgr.ctxLen)
 	}
-	if !le.api.has("qwen3.5:9b") {
+	if !le.api.has("qwen3.5:4b") {
 		t.Error("the model was not pulled into the private copy")
 	}
 	// The private copy gets the 8192-token copy of the model too, so the
 	// context doesn't rest on OLLAMA_CONTEXT_LENGTH alone.
-	if c := le.api.creates(); !slices.Equal(c, []fakeCreate{{"zelverra/qwen3.5:9b", "qwen3.5:9b", 8192}}) || !le.api.has("zelverra/qwen3.5:9b") {
+	if c := le.api.creates(); !slices.Equal(c, []fakeCreate{{"zelverra/qwen3.5:4b", "qwen3.5:4b", 8192}}) || !le.api.has("zelverra/qwen3.5:4b") {
 		t.Errorf("creates = %+v", c)
 	}
 
@@ -614,7 +614,7 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	}
 	sl := rv.Slots[0]
 	if sl.ID != ready.SlotID || !sl.Managed || sl.Rank != 1 || sl.Adapter != SlotAdapterOpenAI ||
-		sl.BaseURL != "http://"+le.api.addr+"/v1" || sl.Model != "zelverra/qwen3.5:9b" || !sl.Local || sl.HasKey {
+		sl.BaseURL != "http://"+le.api.addr+"/v1" || sl.Model != "zelverra/qwen3.5:4b" || !sl.Local || sl.HasKey {
 		t.Errorf("managed slot = %+v", sl)
 	}
 	if rv.Slots[1].ID != cloud.ID || rv.Slots[1].Managed || rv.Slots[1].Rank != 2 {
@@ -624,10 +624,10 @@ func TestLocalModelPrivateInstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(le.record()), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec != (localRecord{Enabled: true, Source: OllamaSourcePrivate, Model: "qwen3.5:9b", SlotID: sl.ID, Port: portOf(le.api.addr)}) {
+	if rec != (localRecord{Enabled: true, Source: OllamaSourcePrivate, Model: "qwen3.5:4b", SlotID: sl.ID, Port: portOf(le.api.addr)}) {
 		t.Errorf("record = %+v", rec)
 	}
-	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.api.warms(), []string{"zelverra/qwen3.5:9b"}) })
+	waitUntil(t, "the warm-up", func() bool { return slices.Equal(le.api.warms(), []string{"zelverra/qwen3.5:4b"}) })
 
 	// Events: downloading_ollama, downloading_model, ready, in order, with
 	// progress that never goes back within a download.
@@ -851,7 +851,7 @@ func TestLocalModelResumeRecreatesCopy(t *testing.T) {
 
 func TestLocalModelName(t *testing.T) {
 	for base, want := range map[string]string{
-		"qwen3.5:9b":              "zelverra/qwen3.5:9b",
+		"qwen3.5:4b":              "zelverra/qwen3.5:4b",
 		"qwen3.5":                 "zelverra/qwen3.5:latest",
 		"library/llama3:8b":       "zelverra/llama3:8b",
 		"someone/model:q4":        "zelverra/someone-model:q4",
@@ -1052,7 +1052,7 @@ func TestLocalModelResumePrivate(t *testing.T) {
 
 	// The next run: the old port is taken, so the copy runs elsewhere.
 	other := newFakeAPI(t)
-	other.addModel("qwen3.5:9b")
+	other.addModel("qwen3.5:4b")
 	mgr2 := &fakeMgr{installed: true, startAddr: other.addr}
 	s2, ev2 := le.newService(mgr2)
 	if v, _ := s2.GetLocalModel(ctx); v.State != LocalModelReady || v.SlotID != first.SlotID || v.Ollama.Running {
@@ -1273,7 +1273,7 @@ func TestLocalModelJSON(t *testing.T) {
 		Hardware: Hardware{OS: "linux", Arch: "amd64", CPUName: "Example CPU 8-core", CPUCores: 8, RAMBytes: 16 << 30,
 			GPUs: []GPUInfo{{Name: "Example GPU", Kind: "nvidia", MemoryBytes: 8 << 30}}, FreeDiskBytes: 200 << 30, CheckedAt: "2026-12-19T00:00:00Z"},
 		Tier: LocalTierStandard, Shortfalls: []Shortfall{},
-		Model:  MatchedModel{Name: "qwen3.5:9b", Label: "Qwen 3.5, 9B", SizeBytes: 6550825373, OnGPU: true},
+		Model:  MatchedModel{Name: "qwen3.5:4b", Label: "Qwen 3.5, 4B", SizeBytes: 3324173757, OnGPU: true},
 		Ollama: OllamaInfo{Source: OllamaSourceNone, DownloadBytes: 1727167319},
 		State:  LocalModelOff,
 	}
@@ -1286,7 +1286,7 @@ func TestLocalModelJSON(t *testing.T) {
 		`"gpus":[{"name":"Example GPU","kind":"nvidia","memoryBytes":`,
 		`"freeDiskBytes":`, `"checkedAt":"`,
 		`"tier":"standard"`, `"shortfalls":[]`,
-		`"model":{"name":"qwen3.5:9b","label":"Qwen 3.5, 9B","sizeBytes":6550825373,"onGpu":true}`,
+		`"model":{"name":"qwen3.5:4b","label":"Qwen 3.5, 4B","sizeBytes":3324173757,"onGpu":true}`,
 		`"ollama":{"source":"none","version":"","running":false,"downloadBytes":1727167319}`,
 		`"state":"off"`, `"progress":{"doneBytes":0,"totalBytes":0}`, `"error":""`, `"slotId":0`,
 	} {
