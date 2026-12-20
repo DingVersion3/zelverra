@@ -71,7 +71,6 @@ export function ollamaSourceLabel(source: OllamaSource): string {
 const GPU_KIND_LABELS: Record<string, string> = {
   nvidia: "NVIDIA",
   amd: "AMD",
-  apple: "Apple",
   intel: "Intel",
   other: "Other",
 };
