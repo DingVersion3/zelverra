@@ -134,7 +134,13 @@ function FirstRunGate() {
   }
 
   if (!view.done) {
-    return <FirstRunSetup view={view} onViewChange={setView} />;
+    return (
+      <FirstRunSetup
+        view={view}
+        onViewChange={setView}
+        onReload={() => void load()}
+      />
+    );
   }
 
   return <MainShell />;

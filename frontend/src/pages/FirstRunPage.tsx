@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   ArrowLeft,
@@ -213,6 +213,7 @@ type PendingAction = "back" | "skip" | "next" | null;
 export interface FirstRunSetupProps {
   view: FirstRunView;
   onViewChange: (view: FirstRunView) => void;
+  onReload: () => void;
 }
 
 /**
@@ -220,14 +221,20 @@ export interface FirstRunSetupProps {
  * place of Home and the sidebar until setup is done. Each step reuses its
  * screen's settings component and its own service.
  */
-export function FirstRunSetup({ view, onViewChange }: FirstRunSetupProps) {
+export function FirstRunSetup({
+  view,
+  onViewChange,
+  onReload,
+}: FirstRunSetupProps) {
   const navigate = useNavigate();
   const [action, setAction] = useState<PendingAction>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     setAction(null);
     setActionError(null);
+    headingRef.current?.focus();
   }, [view.step]);
 
   const steps = view.steps ?? [];
@@ -279,6 +286,7 @@ export function FirstRunSetup({ view, onViewChange }: FirstRunSetupProps) {
           className="w-full max-w-md"
           title="Couldn't show setup"
           message="The setup steps could not be loaded."
+          onRetry={onReload}
         />
       </div>
     );
@@ -306,7 +314,9 @@ export function FirstRunSetup({ view, onViewChange }: FirstRunSetupProps) {
               </p>
               <h2
                 id="first-run-step-title"
-                className="mt-1 text-base font-semibold text-foreground"
+                ref={headingRef}
+                tabIndex={-1}
+                className="mt-1 rounded-sm text-base font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 {meta.title}
               </h2>

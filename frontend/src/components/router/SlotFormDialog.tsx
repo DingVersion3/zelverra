@@ -215,7 +215,7 @@ export function SlotFormDialog({
         adapter,
         baseUrl: showBaseUrl ? baseUrl.trim() : "",
         apiKey: apiKey.trim(),
-        slotId: editing?.id ?? 0,
+        slotId: moved ? 0 : (editing?.id ?? 0),
       };
       const list = await RouterService.ListProviderModels(input);
       if (modelRequest.current !== seq) return;
@@ -442,6 +442,7 @@ export function SlotFormDialog({
                   id="slot-api-key"
                   type="password"
                   autoComplete="off"
+                  aria-required={keyRequired || undefined}
                   value={apiKey}
                   placeholder={keyPlaceholder}
                   onChange={(event) => setApiKey(event.target.value)}
