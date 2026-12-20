@@ -17,7 +17,12 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
  * lists each failing source with its error and links to the Sources screen,
  * reloading on every `sources:health` event. Hidden when nothing is failing.
  */
-export function SourceFailureBanner() {
+export function SourceFailureBanner({
+  showSourcesLink = true,
+}: {
+  /** Whether to offer the link to the Sources screen. */
+  showSourcesLink?: boolean;
+}) {
   const [failures, setFailures] = useState<SourceFailure[]>([]);
   const navigate = useNavigate();
   const location = useLocation();
@@ -78,7 +83,7 @@ export function SourceFailureBanner() {
               </li>
             ))}
           </ul>
-          {!onSourcesScreen ? (
+          {showSourcesLink && !onSourcesScreen ? (
             <button
               type="button"
               onClick={() => navigate("/settings/sources")}
