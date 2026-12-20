@@ -83,9 +83,32 @@ func TestCheckSetChecker(t *testing.T) {
 	}
 
 	// A model that answers badly scores low but the check itself succeeds.
-	score, err = c.Check(context.Background(), &fakeDoer{replies: []any{json.RawMessage(`"nonsense"`)}})
-	if err != nil || score != 0 {
+	answers := checkSetAnswers()
+	shifted := append(answers[1:], answers[0]) // each posting gets the next one's facts
+	score, err = c.Check(context.Background(), &fakeDoer{replies: shifted})
+	if err != nil || score >= c.PassMark() {
 		t.Errorf("bad answers: score %v, err %v", score, err)
+	}
+
+	// Some replies unreadable, the rest right: a score, no error.
+	mixed := checkSetAnswers()
+	mixed[0] = json.RawMessage(`"nonsense"`)
+	score, err = c.Check(context.Background(), &fakeDoer{replies: mixed})
+	if err != nil || score <= 0 || score >= 1 {
+		t.Errorf("mixed answers: score %v, err %v", score, err)
+	}
+
+	// Not one usable reply: the check says why instead of scoring 0.
+	var noReply *ai.NoReplyError
+	_, err = c.Check(context.Background(), &fakeDoer{replies: []any{json.RawMessage(`"nonsense"`)}})
+	var out *ai.OutputError
+	if !errors.As(err, &noReply) || !errors.As(err, &out) {
+		t.Errorf("unreadable answers: err = %v", err)
+	}
+	_, err = c.Check(context.Background(), &fakeDoer{replies: []any{&ai.ConfigError{Err: errors.New("HTTP 404: model not found")}}})
+	var cfg *ai.ConfigError
+	if !errors.As(err, &noReply) || !errors.As(err, &cfg) || !strings.Contains(err.Error(), "model not found") {
+		t.Errorf("rejected requests: err = %v", err)
 	}
 
 	// A refused key means the check could not be judged.

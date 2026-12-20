@@ -564,7 +564,12 @@ func (s *RouterService) runCheck(ctx context.Context, id int64, run *checkRun) {
 	switch {
 	case err != nil:
 		key, _ := s.secrets.Get(wctx, ai.SlotKeyName(id))
-		lastErr = "The check set could not run: " + ai.PlainError(err, key)
+		var noReply *ai.NoReplyError
+		if errors.As(err, &noReply) {
+			lastErr = "No check-set posting got a usable reply. The first error: " + ai.PlainError(noReply.Err, key)
+		} else {
+			lastErr = "The check set could not run: " + ai.PlainError(err, key)
+		}
 	case score >= s.checker.PassMark():
 		state, sc = ai.CheckPassed, &score
 	default:

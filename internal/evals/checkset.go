@@ -64,5 +64,21 @@ func (c CheckSetChecker) Check(ctx context.Context, d ai.Doer) (float64, error) 
 			return 0, fmt.Errorf("check set: posting %s: %w", res.ID, res.err)
 		}
 	}
+	// Not one posting got a usable reply: the requests themselves failed
+	// (a model name the provider doesn't know, a request it rejects, or
+	// replies Zelverra can't read), which says nothing about how well the
+	// model reads postings. Say why instead of scoring 0 in silence.
+	var first *CaseResult
+	for i := range r.Results {
+		if r.Results[i].ErrorKind == "" {
+			return r.Overall, nil
+		}
+		if first == nil {
+			first = &r.Results[i]
+		}
+	}
+	if first != nil {
+		return 0, &ai.NoReplyError{Err: first.err}
+	}
 	return r.Overall, nil
 }
