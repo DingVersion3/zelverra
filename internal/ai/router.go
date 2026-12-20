@@ -40,6 +40,16 @@ const (
 	CheckFailed   = "failed"
 )
 
+// NoReplyError is a check-set run where not one posting got a usable
+// reply. Err is the first posting's error.
+type NoReplyError struct{ Err error }
+
+func (e *NoReplyError) Error() string {
+	return "no posting in the check set got a usable reply: " + e.Err.Error()
+}
+
+func (e *NoReplyError) Unwrap() error { return e.Err }
+
 // SlotState is whether the router can use a slot now.
 type SlotState string
 

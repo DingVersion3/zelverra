@@ -81,6 +81,7 @@ func (p providerFunc) Complete(ctx context.Context, req ai.Request) (json.RawMes
 type fakeChecker struct {
 	mu    sync.Mutex
 	score *float64
+	err   error // returned after the request, when set
 	gate  chan struct{}
 	runs  int
 }
@@ -91,7 +92,7 @@ func (c *fakeChecker) PassMark() float64 { return 0.8 }
 func (c *fakeChecker) Check(ctx context.Context, d ai.Doer) (float64, error) {
 	c.mu.Lock()
 	c.runs++
-	gate, score := c.gate, c.score
+	gate, score, cerr := c.gate, c.score, c.err
 	c.mu.Unlock()
 	if gate != nil {
 		select {
@@ -102,6 +103,9 @@ func (c *fakeChecker) Check(ctx context.Context, d ai.Doer) (float64, error) {
 	}
 	if _, err := d.Do(ctx, ai.Request{SchemaName: "check"}, nil); err != nil {
 		return 0, err
+	}
+	if cerr != nil {
+		return 0, cerr
 	}
 	if score != nil {
 		return *score, nil
@@ -481,6 +485,24 @@ func TestRouterServiceCheckResults(t *testing.T) {
 	if failed.Check.Score != nil || !strings.Contains(failed.LastError, "refused the key") || strings.Contains(failed.LastError, "sk-test-1") {
 		t.Errorf("slot whose check could not run = %+v", failed)
 	}
+
+	// Not one check-set posting got a usable reply: failed, no score, and
+	// the provider's own error, not a silent 0%.
+	e.ai.set("cloud-model", nil)
+	checker.mu.Lock()
+	checker.err = &ai.NoReplyError{Err: &ai.ConfigError{Err: errors.New("HTTP 404: model sk-test-1 not found")}}
+	checker.mu.Unlock()
+	if _, err := e.svc.CheckSlot(ctx, sl.ID); err != nil {
+		t.Fatal(err)
+	}
+	failed = e.waitFor(t, sl.ID, CheckFailed)
+	if failed.Check.Score != nil || !strings.HasPrefix(failed.LastError, "No check-set posting got a usable reply. The first error: ") ||
+		!strings.Contains(failed.LastError, "not found") || strings.Contains(failed.LastError, "sk-test-1") {
+		t.Errorf("slot with no usable reply = %+v", failed)
+	}
+	checker.mu.Lock()
+	checker.err = nil
+	checker.mu.Unlock()
 
 	e.ai.set("cloud-model", nil)
 	if _, err := e.svc.CheckSlot(ctx, sl.ID); err != nil {
