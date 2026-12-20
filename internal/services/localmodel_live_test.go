@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -243,6 +245,47 @@ func TestManagedSlotCheckNotSentWhenNotLive(t *testing.T) {
 	}
 	if sent != 0 || sl.Check.State != CheckUntested || sl.LastError != "" {
 		t.Errorf("after a check on a slot that is not live: sent %d, slot %+v", sent, sl)
+	}
+}
+
+// TestManagedSlotCheckCutByQuit: on quit the local model's Ollama can stop
+// while a check-set run is still sending, and the request ends with a
+// dropped connection. That is no result, not a failed check: the slot stays
+// untested so the next start runs the check again. A slot the user added
+// still fails when its provider can't be reached.
+func TestManagedSlotCheckCutByQuit(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	c := checkerFunc(func(context.Context, ai.Doer) (float64, error) {
+		return 0, fmt.Errorf("check set: posting check-10: %w", &ai.UnavailableError{Err: io.ErrUnexpectedEOF})
+	})
+	rs := NewRouterService(e.conn, e.sec, func(string, any) {}, ai.NewRouter(e.conn, e.sec, nil), c)
+	t.Cleanup(func() { _ = rs.ServiceShutdown() })
+
+	id, err := rs.putManagedSlot(ctx, "http://127.0.0.1:45678/v1", "zelverra/qwen3.5:4b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the managed run to end", func() bool {
+		sl, err := rs.slot(ctx, id)
+		return err == nil && !rs.running(id) && sl.Check.State != CheckRunning
+	})
+	if sl, err := rs.slot(ctx, id); err != nil || sl.Check.State != CheckUntested || sl.LastError != "" {
+		t.Errorf("managed slot after its Ollama went away mid-check = %+v, %v", sl, err)
+	}
+
+	own, err := rs.AddSlot(ctx, SlotInput{Adapter: SlotAdapterOpenAI, BaseURL: "http://127.0.0.1:45679/v1", Model: "made-up-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// running() turns false before the result is written: wait for it.
+	waitUntil(t, "the user's run to end", func() bool {
+		sl, err := rs.slot(ctx, own.ID)
+		return err == nil && sl.LastError != ""
+	})
+	if sl, err := rs.slot(ctx, own.ID); err != nil || sl.Check.State != CheckFailed ||
+		!strings.HasPrefix(sl.LastError, "The check set could not run") {
+		t.Errorf("user's slot with an unreachable provider = %+v, %v", sl, err)
 	}
 }
 
