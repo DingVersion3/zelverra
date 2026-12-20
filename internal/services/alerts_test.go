@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -458,6 +459,51 @@ func TestAlertsHeaderInjectionInTitle(t *testing.T) {
 	}
 	if strings.Contains(ms[0].Body, "\nBcc:") {
 		t.Errorf("title broke a line: %s", ms[0].Body)
+	}
+}
+
+// At most maxInstantPerHour instant alerts an hour; the rest are held for
+// the digest, never sent on their own later.
+func TestAlertsInstantCap(t *testing.T) {
+	ctx := context.Background()
+	e := newAlertsEnv(t, mailtest.StartTLS)
+	t0 := e.now()
+	digestAt := t0.Add(5 * time.Hour)
+	if _, err := e.alerts.SetDigestTime(ctx, hhmm(digestAt, e.loc)); err != nil {
+		t.Fatal(err)
+	}
+	e.on(t)
+	for i := range maxInstantPerHour + 2 {
+		e.job(t, fmt.Sprintf("t:%d", i), "Acme Robotics", fmt.Sprintf("Backend Engineer %d", i), "Go", "SQL")
+	}
+	e.pass(t, false)
+	if n := len(e.mails(t)); n != maxInstantPerHour {
+		t.Fatalf("%d instant alerts, want %d", n, maxInstantPerHour)
+	}
+	if v := e.view(t); v.WaitingForDigest != 2 {
+		t.Fatalf("waiting = %d, want the 2 held", v.WaitingForDigest)
+	}
+
+	// An hour on there is room again: a new match goes at once, but the
+	// held ones stay for the digest.
+	e.setClock(t0.Add(61 * time.Minute))
+	e.job(t, "t:new", "Acme Robotics", "Platform Engineer", "Go", "SQL")
+	e.pass(t, false)
+	got := subjects(e.mails(t))
+	if len(got) != maxInstantPerHour+1 || !strings.Contains(got[len(got)-1], "Platform Engineer") {
+		t.Fatalf("after an hour = %q", got)
+	}
+
+	e.setClock(digestAt.Add(time.Minute))
+	e.pass(t, false)
+	ms := e.mails(t)
+	last := ms[len(ms)-1]
+	if len(ms) != maxInstantPerHour+2 || last.Subject != "Zelverra daily digest: 2 new jobs" ||
+		!strings.Contains(last.Body, "Backend Engineer 5") || !strings.Contains(last.Body, "Backend Engineer 6") {
+		t.Fatalf("digest = %q\n%s", subjects(ms), last.Body)
+	}
+	if v := e.view(t); v.WaitingForDigest != 0 {
+		t.Errorf("waiting after the digest = %d", v.WaitingForDigest)
 	}
 }
 
