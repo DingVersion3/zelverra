@@ -1,12 +1,12 @@
-//go:build !windows && !linux && !darwin
+//go:build !windows && !linux
 
 package ollama
 
 import "os"
 
-// Elsewhere Zelverra can't tell which program a process runs, so it says
-// no: a stale copy is left running rather than risk stopping another
-// program.
+// Zelverra ships for Windows and Linux only. Elsewhere it can't tell which
+// program a process runs, so it says no: a stale copy is left running rather
+// than risk stopping another program.
 
 func killStalePidfd(int, string, string) bool { return false }
 func exePath(int) (string, bool)              { return "", false }

@@ -1,7 +1,7 @@
 // Package secrets stores API keys and account secrets.
 //
 // Secrets go to the operating system's credential store: Windows Credential
-// Manager, macOS Keychain or Linux Secret Service. When that store is not
+// Manager or Linux Secret Service. When that store is not
 // available (for example Linux without a Secret Service running), secrets fall
 // back to the database, encrypted with AES-256-GCM. The fallback's key lives in
 // a file readable only by the user, next to the database. That protects

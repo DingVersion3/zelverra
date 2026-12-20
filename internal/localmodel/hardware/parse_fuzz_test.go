@@ -8,7 +8,6 @@ package hardware
 
 import (
 	"encoding/binary"
-	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -218,58 +217,6 @@ func FuzzSysfsGPUs(f *testing.F) {
 			}
 			fitsView(t, "vram", g.MemoryBytes)
 		}
-	})
-}
-
-// fuzzSysctls answers from fixed values; an empty str or a value with err
-// set fails.
-type fuzzSysctls struct {
-	brand            string
-	ncpu, arm64      uint32
-	mem              uint64
-	failNcpu, failAr bool
-	mach             string
-}
-
-func (s fuzzSysctls) str(string) (string, error) { return s.brand, nil }
-func (s fuzzSysctls) u32(name string) (uint32, error) {
-	switch {
-	case name == "hw.ncpu" && !s.failNcpu:
-		return s.ncpu, nil
-	case name == "hw.optional.arm64" && !s.failAr:
-		return s.arm64, nil
-	}
-	return 0, errors.New("no such sysctl")
-}
-func (s fuzzSysctls) u64(string) (uint64, error) { return s.mem, nil }
-func (s fuzzSysctls) machine() string            { return s.mach }
-
-func FuzzDarwinFacts(f *testing.F) {
-	f.Add("\x00 ", uint32(2), uint64(16<<30), uint32(1), false, true, "0")
-	f.Add("Apple M2 Pro\x00\x00", uint32(12), uint64(16<<30), uint32(1), false, false, "arm64")
-	f.Add("  Intel(R)   Core(TM) i9  ", uint32(1<<20), uint64(math.MaxUint64), uint32(0), false, true, "x86_64")
-	f.Fuzz(func(t *testing.T, brand string, ncpu uint32, mem uint64, arm64 uint32, failNcpu, failAr bool, mach string) {
-		s := fuzzSysctls{brand: brand, ncpu: ncpu, mem: mem, arm64: arm64, failNcpu: failNcpu, failAr: failAr, mach: mach}
-		name, cores, ram, apple := darwinFacts(s)
-		if cores < 0 || cores >= 1<<16 {
-			t.Fatalf("cores = %d", cores)
-		}
-		oneLineName(t, "cpu name", name)
-		if strings.HasSuffix(name, "\x00") {
-			t.Fatalf("cpu name %q keeps a trailing NUL", name)
-		}
-		want := mem
-		if mem > maxMemoryBytes {
-			want = 0 // a misread counts as unknown
-		}
-		if ram != want {
-			t.Fatalf("ram %d, want %d", ram, want)
-		}
-		gpus := darwinGPUs(name, ram, apple)
-		if apple != (len(gpus) == 1) {
-			t.Fatalf("apple = %v but %d GPUs", apple, len(gpus))
-		}
-		fitsView(t, "hw.memsize", ram)
 	})
 }
 

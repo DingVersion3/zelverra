@@ -4,16 +4,16 @@
 // Detect reads the operating system, processor, memory, graphics cards and
 // free disk space. Tier turns that into one of three tiers: below_minimum
 // (the computer cannot run a local model), small (a small model on the
-// processor or a modest graphics card) or standard (a graphics card or Apple
-// silicon with room for the standard model).
+// processor or a modest graphics card) or standard (a graphics card with
+// room for the standard model).
 //
 // Detection never fails because one probe fails: a missing nvidia-smi, an
 // unreadable registry key or an odd /proc file just leaves that part empty.
 // Nothing here logs, and none of the facts it collects are personal.
 //
-// Sizes are bytes. Messages show them in GB counted the way Windows, macOS
-// and most Linux tools display memory, as 1024^3 bytes, so "8.0 GB" here
-// matches what the user sees in Task Manager or About This Mac.
+// Sizes are bytes. Messages show them in GB counted the way Windows and most
+// Linux tools display memory, as 1024^3 bytes, so "8.0 GB" here matches what
+// the user sees in Task Manager.
 package hardware
 
 import (
@@ -48,10 +48,6 @@ const (
 	// few MiB less, so the bar has the same half-GiB slack as MinRAMBytes.
 	StandardGPUBytes = 15 * GiB / 2 // 7.5 GiB
 
-	// StandardAppleRAMBytes is the least unified memory Apple silicon needs
-	// for the standard tier: nominally 16 GB, with half a GiB of slack.
-	StandardAppleRAMBytes = 31 * GiB / 2 // 15.5 GiB
-
 	// DiskHeadroomBytes is the free space kept on top of Ollama and the
 	// model, so installing them never fills the disk.
 	DiskHeadroomBytes = 2 * GiB
@@ -73,7 +69,6 @@ type GPUKind string
 const (
 	GPUNvidia GPUKind = "nvidia"
 	GPUAMD    GPUKind = "amd"
-	GPUApple  GPUKind = "apple"
 	GPUIntel  GPUKind = "intel"
 	GPUOther  GPUKind = "other"
 )
@@ -83,8 +78,7 @@ type GPU struct {
 	Name string
 	Kind GPUKind
 	// MemoryBytes is the card's dedicated memory; 0 when it could not be
-	// read. For Apple silicon it is the unified memory, the same as the
-	// computer's RAM.
+	// read.
 	MemoryBytes uint64
 }
 
@@ -141,8 +135,7 @@ func Detect(ctx context.Context, dataDir string) (Info, error) {
 type prober interface {
 	cpu(ctx context.Context) (name string, cores int)
 	ramBytes(ctx context.Context) uint64
-	// gpus may use the RAM already read, for Apple silicon's unified memory.
-	gpus(ctx context.Context, ramBytes uint64) []GPU
+	gpus(ctx context.Context) []GPU
 	diskFree(dir string) (uint64, error)
 }
 
@@ -157,7 +150,7 @@ func detectWith(ctx context.Context, dataDir string, p prober) (Info, error) {
 		info.CPUCores = runtime.NumCPU()
 	}
 	info.TotalRAMBytes = p.ramBytes(ctx)
-	info.GPUs = p.gpus(ctx, info.TotalRAMBytes)
+	info.GPUs = p.gpus(ctx)
 
 	if dir, ok := nearestExistingDir(dataDir); ok {
 		if free, err := p.diskFree(dir); err == nil {
@@ -227,10 +220,6 @@ func Tier(info Info, needDiskBytes uint64) (TierName, []Shortfall) {
 		switch g.Kind {
 		case GPUNvidia, GPUAMD:
 			if g.MemoryBytes >= StandardGPUBytes {
-				return TierStandard, nil
-			}
-		case GPUApple:
-			if info.TotalRAMBytes >= StandardAppleRAMBytes {
 				return TierStandard, nil
 			}
 		}

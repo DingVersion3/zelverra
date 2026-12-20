@@ -192,10 +192,6 @@ func findBinary() string {
 		if d := os.Getenv("LOCALAPPDATA"); d != "" {
 			candidates = append(candidates, filepath.Join(d, "Programs", "Ollama", "ollama.exe"))
 		}
-	case "darwin":
-		candidates = append(candidates,
-			"/Applications/Ollama.app/Contents/Resources/ollama",
-			"/usr/local/bin/ollama", "/opt/homebrew/bin/ollama")
 	default:
 		candidates = append(candidates, "/usr/local/bin/ollama", "/usr/bin/ollama")
 	}

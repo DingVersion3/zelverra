@@ -39,9 +39,6 @@ func TestTier(t *testing.T) {
 		{"other GPU never standard", with(32*GiB, []GPU{{Kind: GPUOther, MemoryBytes: 16 * GiB}}), TierSmall, nil},
 		{"NVIDIA memory unknown", with(32*GiB, nvidia(0)), TierSmall, nil},
 		{"second GPU is the big one", with(32*GiB, append(nvidia(4*GiB), nvidia(12*GiB)...)), TierStandard, nil},
-		{"Apple silicon 16 GB", with(16*GiB, []GPU{{Kind: GPUApple, MemoryBytes: 16 * GiB}}), TierStandard, nil},
-		{"Apple silicon 8 GB", with(8*GiB, []GPU{{Kind: GPUApple, MemoryBytes: 8 * GiB}}), TierSmall, nil},
-		{"Apple silicon just under 15.5 GiB", with(StandardAppleRAMBytes-1, []GPU{{Kind: GPUApple}}), TierSmall, nil},
 		{"disk short", Info{TotalRAMBytes: 32 * GiB, GPUs: nvidia(24 * GiB), DiskFreeBytes: need - 1, DiskKnown: true}, TierBelowMinimum, []string{PartDisk}},
 		{"disk exactly enough", Info{TotalRAMBytes: 32 * GiB, DiskFreeBytes: need, DiskKnown: true}, TierSmall, nil},
 		{"full disk", Info{TotalRAMBytes: 32 * GiB, DiskFreeBytes: 0, DiskKnown: true}, TierBelowMinimum, []string{PartDisk}},
@@ -103,7 +100,6 @@ type fakeProber struct {
 	name    string
 	cores   int
 	ram     uint64
-	gotRAM  uint64
 	gpuList []GPU
 	free    uint64
 	diskErr error
@@ -112,10 +108,7 @@ type fakeProber struct {
 
 func (f *fakeProber) cpu(context.Context) (string, int) { return f.name, f.cores }
 func (f *fakeProber) ramBytes(context.Context) uint64   { return f.ram }
-func (f *fakeProber) gpus(_ context.Context, ram uint64) []GPU {
-	f.gotRAM = ram
-	return f.gpuList
-}
+func (f *fakeProber) gpus(context.Context) []GPU        { return f.gpuList }
 func (f *fakeProber) diskFree(dir string) (uint64, error) {
 	f.diskDir = dir
 	return f.free, f.diskErr
@@ -136,9 +129,6 @@ func TestDetectWith(t *testing.T) {
 	}
 	if p.diskDir != base {
 		t.Errorf("disk measured at %q, want the nearest existing folder %q", p.diskDir, base)
-	}
-	if p.gotRAM != 16*GiB {
-		t.Errorf("gpus got RAM %d, want %d", p.gotRAM, 16*GiB)
 	}
 
 	t.Run("failed probes are not fatal", func(t *testing.T) {

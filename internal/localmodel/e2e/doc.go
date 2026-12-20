@@ -17,5 +17,5 @@
 //	ZELVERRA_E2E_MODEL           the model to pull (default qwen3.5:0.8b)
 //	ZELVERRA_E2E_EXTRACT_RUNS    how many times to read the posting (default 1)
 //
-// CI runs it on Linux, Windows and macOS: .github/workflows/localmodel.yml.
+// CI runs it on Linux and Windows: .github/workflows/localmodel.yml.
 package e2e

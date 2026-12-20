@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux
 
 package ollama
 
@@ -22,7 +22,6 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"hash/crc32"
@@ -167,18 +166,12 @@ func buildZip(entries []fuzzEntry) []byte {
 	return buf.Bytes()
 }
 
-func compress(format byte, tarData []byte) (string, []byte) {
+func compress(tarData []byte) (string, []byte) {
 	var buf bytes.Buffer
-	if format%2 == 0 {
-		zw, _ := zstd.NewWriter(&buf)
-		_, _ = zw.Write(tarData)
-		_ = zw.Close()
-		return "fuzz.tar.zst", buf.Bytes()
-	}
-	gw := gzip.NewWriter(&buf)
-	_, _ = gw.Write(tarData)
-	_ = gw.Close()
-	return "fuzz.tgz", buf.Bytes()
+	zw, _ := zstd.NewWriter(&buf)
+	_, _ = zw.Write(tarData)
+	_ = zw.Close()
+	return "fuzz.tar.zst", buf.Bytes()
 }
 
 // sandbox is a base folder holding root (the target) and outside (with a
@@ -258,7 +251,7 @@ func (s sandbox) check(t *testing.T, budgetLeft int64, err error) {
 	t.Helper()
 	if err != nil && !errors.Is(err, ErrUnsafeArchive) && !errors.Is(err, ErrArchiveTooLarge) &&
 		!strings.Contains(err.Error(), "read tar archive") && !strings.Contains(err.Error(), "zip") &&
-		!strings.Contains(err.Error(), "unpack") && !strings.Contains(err.Error(), "gzip") &&
+		!strings.Contains(err.Error(), "unpack") &&
 		!strings.Contains(err.Error(), "zstd") {
 		t.Fatalf("unexpected kind of error: %v", err)
 	}
@@ -374,10 +367,10 @@ func FuzzExtractEntries(f *testing.F) {
 		var archives [][2]any
 		for i, part := range [][]fuzzEntry{entries[:cut], entries[cut:]} {
 			f := format + byte(i)
-			if f%3 == 2 {
+			if f%2 == 1 {
 				archives = append(archives, [2]any{"fuzz.zip", buildZip(part)})
 			} else {
-				name, d := compress(f, buildTar(part))
+				name, d := compress(buildTar(part))
 				archives = append(archives, [2]any{name, d})
 			}
 		}
@@ -393,22 +386,20 @@ func FuzzExtractEntries(f *testing.F) {
 
 // FuzzExtractRaw feeds raw bytes to each decoder.
 func FuzzExtractRaw(f *testing.F) {
-	f.Add(byte(0), buildTar([]fuzzEntry{{kind: 1, name: "a", body: []byte("x"), declared: 1}}))
-	f.Add(byte(1), buildZip([]fuzzEntry{{kind: 2, name: "l", link: "../x"}}))
-	f.Add(byte(2), []byte{})
+	f.Add(byte(0), buildZip([]fuzzEntry{{kind: 2, name: "l", link: "../x"}}))
+	f.Add(byte(1), []byte{})
+	f.Add(byte(2), buildTar([]fuzzEntry{{kind: 1, name: "a", body: []byte("x"), declared: 1}}))
 	f.Fuzz(func(t *testing.T, format byte, data []byte) {
 		s := newSandbox(t)
 		b := &budget{left: fuzzBudget}
 		var err error
-		switch format % 4 {
+		switch format % 3 {
 		case 0:
-			err = extractFile(t, "raw.tgz", data, s.root, b)
-		case 1:
 			err = extractFile(t, "raw.zip", data, s.root, b)
-		case 2:
+		case 1:
 			err = extractFile(t, "raw.tar.zst", data, s.root, b)
 		default:
-			name, d := compress(format>>2, data)
+			name, d := compress(data)
 			err = extractFile(t, name, d, s.root, b)
 		}
 		s.check(t, b.left, err)

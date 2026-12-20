@@ -406,8 +406,6 @@ func passEnv(goos string) []string {
 			"CommonProgramFiles", "ProgramData", "NUMBER_OF_PROCESSORS",
 			"PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "OS",
 		}, gpu...)
-	case "darwin":
-		return append([]string{"PATH", "TMPDIR", "LANG"}, gpu...)
 	}
 	// LD_LIBRARY_PATH is passed only because some systems point it at the
 	// graphics driver; the program finds its own bundled libraries next to
@@ -427,8 +425,10 @@ func freePort() (int, error) {
 }
 
 // The pid file names the running copy, so a copy left behind when
-// Zelverra crashed (possible on macOS, which has no way to tie a child's
-// life to its parent) is stopped on the next Start.
+// Zelverra crashed is stopped on the next Start. Linux and Windows already
+// tie the copy's life to Zelverra's (a parent-death signal, a Job Object);
+// this is the safety net for a copy that outlives it anyway, such as one
+// that does not finish quitting on Linux's SIGTERM.
 func (m *Manager) pidFile() string { return filepath.Join(m.root, "serve.pid") }
 
 func (m *Manager) writePIDFile(p *process) {

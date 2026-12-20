@@ -12,16 +12,11 @@ import (
 	"github.com/DingVersion3/zelverra/internal/services"
 )
 
-// The tray icon is the app icon (build/appicon.png) at 64 pixels. macOS
-// draws tray icons as templates: only the shape, coloured to suit the menu
-// bar, so it gets the icon's dark marks on a clear background. Make both
+// The tray icon is the app icon (build/appicon.png) at 64 pixels. Make it
 // again from build/appicon.png when the app icon changes.
-var (
-	//go:embed build/trayicon.png
-	trayIcon []byte
-	//go:embed build/trayicon-template.png
-	trayTemplateIcon []byte
-)
+//
+//go:embed build/trayicon.png
+var trayIcon []byte
 
 func init() {
 	application.RegisterEvent[services.CheckingPausedEvent](services.EventCheckingPaused)
@@ -30,7 +25,7 @@ func init() {
 // startTray puts Zelverra in the system tray while it runs, with the menu
 // docs/frontend-spec.md describes: Open Zelverra, Check now, Pause or
 // Resume checking, and Quit. Clicking the icon opens the window where the
-// platform reports clicks (Windows, macOS, most Linux trays); the menu is
+// platform reports clicks (Windows, most Linux trays); the menu is
 // on a right-click. Closing the window still quits: the tray never keeps
 // Zelverra running on its own.
 //
@@ -72,17 +67,11 @@ func startTray(ctx context.Context, app *application.App, window *application.We
 	}
 
 	tray := app.SystemTray.New()
-	switch runtime.GOOS {
-	case "darwin":
-		tray.SetTemplateIcon(trayTemplateIcon)
-	case "linux":
+	if runtime.GOOS == "linux" {
 		// The item's name for the tray host, which would say "Wails".
-		// (On macOS a label is text beside the icon, so not there.)
 		tray.SetLabel("Zelverra")
-		tray.SetIcon(trayIcon)
-	default:
-		tray.SetIcon(trayIcon)
 	}
+	tray.SetIcon(trayIcon)
 	tray.SetTooltip("Zelverra")
 	tray.SetMenu(menu).OnClick(open)
 

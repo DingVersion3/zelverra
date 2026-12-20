@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-// longPath resolves symlinks in dir (macOS's /var is /private/var), so it
-// matches the paths processes report.
+// longPath resolves symlinks in dir, so it matches the paths processes
+// report.
 func longPath(dir string) string {
 	if p, err := filepath.EvalSymlinks(dir); err == nil {
 		return p

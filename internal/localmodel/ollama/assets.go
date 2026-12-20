@@ -78,11 +78,6 @@ var (
 		Size:   461115271,
 		SHA256: "e10e01b07c6d50cd744e3e4c8d0cd9e03ffc0b5e4c3c0ef810d82c6f072b7e6e",
 	}
-	assetDarwin = Asset{
-		Name:   "ollama-darwin.tgz",
-		Size:   195073699,
-		SHA256: "c80e7b0e96d5ba001f5c3a46c4d9eab36274c8a108c1523d093f68d0550a8eb1",
-	}
 )
 
 // Assets lists the files to install on this computer, main archive first.
@@ -106,8 +101,6 @@ func assetsFor(goos, goarch string, opts InstallOptions) ([]Asset, error) {
 		return []Asset{assetWindowsAMD64}, nil
 	case "windows/arm64":
 		return []Asset{assetWindowsARM64}, nil
-	case "darwin/amd64", "darwin/arm64":
-		return []Asset{assetDarwin}, nil
 	}
 	return nil, fmt.Errorf("%w (%s/%s)", ErrUnsupportedPlatform, goos, goarch)
 }
@@ -133,8 +126,6 @@ func binaryRel(goos string) string {
 	switch goos {
 	case "windows":
 		return "ollama.exe"
-	case "darwin":
-		return "ollama"
 	}
 	return "bin/ollama"
 }

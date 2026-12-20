@@ -28,8 +28,6 @@ func TestAssetsFor(t *testing.T) {
 		{"windows", "amd64", false, []string{"ollama-windows-amd64.zip"}},
 		{"windows", "amd64", true, []string{"ollama-windows-amd64.zip", "ollama-windows-amd64-rocm.zip"}},
 		{"windows", "arm64", false, []string{"ollama-windows-arm64.zip"}},
-		{"darwin", "arm64", false, []string{"ollama-darwin.tgz"}},
-		{"darwin", "amd64", true, []string{"ollama-darwin.tgz"}},
 	} {
 		got, err := assetsFor(tc.goos, tc.goarch, InstallOptions{AMD: tc.amd})
 		if err != nil {
@@ -49,8 +47,10 @@ func TestAssetsFor(t *testing.T) {
 			t.Errorf("%s/%s amd=%v = %v", tc.goos, tc.goarch, tc.amd, names)
 		}
 	}
-	if _, err := assetsFor("freebsd", "amd64", InstallOptions{}); !errors.Is(err, ErrUnsupportedPlatform) {
-		t.Fatalf("freebsd: err = %v", err)
+	for _, goos := range []string{"darwin", "freebsd"} {
+		if _, err := assetsFor(goos, "amd64", InstallOptions{}); !errors.Is(err, ErrUnsupportedPlatform) {
+			t.Fatalf("%s: err = %v", goos, err)
+		}
 	}
 	if n := DiskNeeded([]Asset{{Size: 100}}); n != 300 {
 		t.Fatalf("DiskNeeded = %d", n)
@@ -67,7 +67,7 @@ func TestNewNeedsAbsoluteDir(t *testing.T) {
 
 func TestInstall(t *testing.T) {
 	data := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	var hits atomic.Int64
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -124,7 +124,7 @@ func TestInstall(t *testing.T) {
 
 func TestInstallBadHashLeavesNothing(t *testing.T) {
 	data := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	a.SHA256 = strings.Repeat("0", 64)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	m := testManager(t, dl, srv.URL+"/", []Asset{a})
@@ -140,8 +140,8 @@ func TestInstallBadHashLeavesNothing(t *testing.T) {
 }
 
 func TestInstallUnsafeArchiveLeavesNothing(t *testing.T) {
-	data := tgzBytes(t, []entry{{name: binaryRel(runtime.GOOS), body: "x", mode: 0o755}, {name: "../escape", body: "x"}})
-	a := assetOf("ollama-test.tgz", data)
+	data := tarZstBytes(t, []entry{{name: binaryRel(runtime.GOOS), body: "x", mode: 0o755}, {name: "../escape", body: "x"}})
+	a := assetOf("ollama-test.tar.zst", data)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	m := testManager(t, dl, srv.URL+"/", []Asset{a})
 	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrUnsafeArchive) {
@@ -160,7 +160,7 @@ func TestInstallUnsafeArchiveLeavesNothing(t *testing.T) {
 
 func TestInstallKeepsDownloadAfterNetworkFailure(t *testing.T) {
 	data := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	var fail atomic.Bool
 	fail.Store(true)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,8 +193,8 @@ func TestInstallKeepsDownloadAfterNetworkFailure(t *testing.T) {
 }
 
 func TestInstallWithoutProgram(t *testing.T) {
-	data := tgzBytes(t, []entry{{name: "README", body: "x"}})
-	a := assetOf("ollama-test.tgz", data)
+	data := tarZstBytes(t, []entry{{name: "README", body: "x"}})
+	a := assetOf("ollama-test.tar.zst", data)
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	m := testManager(t, dl, srv.URL+"/", []Asset{a})
 	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrUnsafeArchive) {
@@ -207,7 +207,7 @@ func TestInstallWithoutProgram(t *testing.T) {
 
 func TestInstallCancelled(t *testing.T) {
 	data := fakeRelease(t)
-	a := assetOf("ollama-test.tgz", data)
+	a := assetOf("ollama-test.tar.zst", data)
 	ctx, cancel := context.WithCancel(t.Context())
 	srv, dl := tlsServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		cancel()
@@ -226,7 +226,7 @@ func TestInstallCancelled(t *testing.T) {
 }
 
 func TestInstallBusy(t *testing.T) {
-	m := testManager(t, nil, "", []Asset{{Name: "x.tgz"}})
+	m := testManager(t, nil, "", []Asset{{Name: "x.tar.zst"}})
 	m.busy.Lock()
 	defer m.busy.Unlock()
 	if err := m.Install(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrBusy) {

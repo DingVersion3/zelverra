@@ -62,7 +62,7 @@ func (windowsProber) ramBytes(context.Context) uint64 {
 // gpus asks nvidia-smi, which the NVIDIA driver installs in System32 (or
 // NVSMI on old drivers), then reads the display adapters from the registry.
 // WMI's AdapterRAM is not used: it is 32 bits and stops at 4 GB.
-func (windowsProber) gpus(ctx context.Context, _ uint64) []GPU {
+func (windowsProber) gpus(ctx context.Context) []GPU {
 	var fallbacks []string
 	if sys, err := windows.GetSystemDirectory(); err == nil {
 		fallbacks = append(fallbacks, filepath.Join(sys, "nvidia-smi.exe"))
