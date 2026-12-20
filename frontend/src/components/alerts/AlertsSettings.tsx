@@ -1040,6 +1040,10 @@ export function AlertsSettings({ header }: { header?: ReactNode }) {
               the review queue, not ghost-flagged, and at most one of the
               posting's skills missing.
             </p>
+            <p>
+              At most 5 instant alerts go out an hour; matches over that go in
+              the next digest.
+            </p>
             <p>Every other match goes in the daily digest.</p>
             <p>
               Alerts contain only public job information: title, company, place,
