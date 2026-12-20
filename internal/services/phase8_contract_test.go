@@ -182,8 +182,13 @@ func TestProviderPresetsContract(t *testing.T) {
 		t.Errorf("custom name = %q", got)
 	}
 
-	if ms, err := rs.ListProviderModels(ctx, ModelListInput{Adapter: SlotAdapterAnthropic, APIKey: "made-up"}); err != nil || len(ms) == 0 || !slices.IsSorted(ms) {
-		t.Errorf("anthropic models = %v, %v", ms, err)
+	if got := providerName(SlotAdapterOpenAI, "https://API.x.ai/v1"); got != "Grok (xAI)" {
+		t.Errorf("xai's old host name = %q", got)
+	}
+
+	srv := newModelServer(t, "model-b", "model-a")
+	if ms, err := rs.ListProviderModels(ctx, ModelListInput{Adapter: SlotAdapterOpenAI, BaseURL: srv.URL + "/v1", APIKey: "made-up"}); err != nil || len(ms) != 2 || !slices.IsSorted(ms) {
+		t.Errorf("models = %v, %v", ms, err)
 	}
 	if _, err := rs.ListProviderModels(ctx, ModelListInput{Adapter: SlotAdapterOpenAI}); !errors.Is(err, ErrModelList) {
 		t.Errorf("no address = %v", err)
