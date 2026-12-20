@@ -8,7 +8,13 @@ name: Evals
 # skipped with a notice. The pass marks are repository variables, set from
 # the first real runs: EVAL_PASS_MARK (push and pull requests, the CI subset
 # on qwen3:1.7b) and EVAL_PASS_MARK_NIGHTLY (nightly, the full set on
-# qwen3:4b). Unset, they are 0 and the run only reports.
+# qwen3.5:4b, the model the app installs; see internal/localmodel/models.go).
+# Unset, they are 0 and the run only reports.
+#
+# Ollama runs as the app runs its own copy: the same release
+# (internal/localmodel/ollama/assets.go), an 8192-token context, and
+# thinking off (internal/ai asks local servers for reasoning_effort "none",
+# and the eval runner uses the same adapter).
 #
 # This repository is public, so its run summaries and artifacts are too:
 # the run writes only aggregate scores to the summary, and the report
@@ -42,10 +48,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OLLAMA_VERSION: v0.40.22
+  # The release the app installs (ollama.PinnedVersion); keep them equal.
+  OLLAMA_VERSION: v0.40.24
   # sha256 of ollama-linux-amd64.tar.zst for that version (from the
   # release's asset digest); change both together.
-  OLLAMA_SHA256: 6145ff43ff5238ad5ff4ddec271f45ab87e6f068dd6be8c288b95417e78c4bc2
+  OLLAMA_SHA256: 0c19ca9dd31b1c942442ddbe2eb901a9961ee55d127e3d0828f34cb4beef2245
+  # The context the app's local model runs with (LocalContextLength).
+  OLLAMA_CONTEXT_LENGTH: "8192"
 
 jobs:
   # The evals only say something when a change can affect how postings are
@@ -103,11 +112,11 @@ jobs:
     runs-on: ubuntu-24.04
     # The CI subset takes about 16 minutes on a CPU runner (measured with
     # qwen3:1.7b, thinking off). The nightly full set is 110 postings on
-    # qwen3:4b, a few times slower, so it gets 3 hours.
+    # qwen3.5:4b; on qwen3:4b it took 62 to 116 minutes, so it gets 3 hours.
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full) && 180 || 60 }}
     env:
       HAS_EVALS_KEY: ${{ secrets.EVALS_DEPLOY_KEY != '' }}
-      MODEL: ${{ inputs.model || (github.event_name == 'schedule' && 'qwen3:4b') || 'qwen3:1.7b' }}
+      MODEL: ${{ inputs.model || (github.event_name == 'schedule' && 'qwen3.5:4b') || 'qwen3:1.7b' }}
       FULL_SET: ${{ github.event_name == 'schedule' || inputs.full == true }}
       PASS_MARK: ${{ (github.event_name == 'workflow_dispatch' && inputs.pass_mark) || (github.event_name == 'schedule' && vars.EVAL_PASS_MARK_NIGHTLY) || (github.event_name != 'schedule' && vars.EVAL_PASS_MARK) || '0' }}
     steps:
@@ -149,11 +158,10 @@ jobs:
           path: ~/.ollama/models
           key: ollama-${{ env.MODEL }}
 
+      # OLLAMA_CONTEXT_LENGTH (set above) is its default context: Ollama's
+      # own is too short for a long posting plus the schema.
       - name: Start Ollama
         if: env.HAS_EVALS_KEY == 'true'
-        env:
-          # The default context is too short for a long posting plus the schema.
-          OLLAMA_CONTEXT_LENGTH: "8192"
         run: |
           nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
           for _ in $(seq 60); do
@@ -172,6 +180,25 @@ jobs:
         with:
           path: ~/.ollama/models
           key: ollama-${{ env.MODEL }}
+
+      # Loads the model and checks it runs with the app's context, so a
+      # change in how Ollama reads OLLAMA_CONTEXT_LENGTH can't quietly
+      # score the model on cut-off postings.
+      - name: Check the model's context
+        if: env.HAS_EVALS_KEY == 'true'
+        run: |
+          jq -n --arg m "$MODEL" '{model: $m, keep_alive: "30m"}' |
+            curl -fsS http://localhost:11434/api/generate -d @- > /dev/null
+          got=$(curl -fsS http://localhost:11434/api/ps |
+            jq -r --arg m "$MODEL" '[.models[] | select(.name == $m or .model == $m) | .context_length // empty] | first // empty')
+          if [ -z "$got" ]; then
+            echo "::warning title=Context not reported::Ollama did not report the loaded model's context; expected $OLLAMA_CONTEXT_LENGTH."
+          elif [ "$got" != "$OLLAMA_CONTEXT_LENGTH" ]; then
+            echo "::error::The model runs with a $got-token context, not $OLLAMA_CONTEXT_LENGTH as in the app."
+            exit 1
+          else
+            echo "The model runs with a $got-token context."
+          fi
 
       - name: Run the evals
         if: env.HAS_EVALS_KEY == 'true'
