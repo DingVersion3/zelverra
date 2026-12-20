@@ -436,9 +436,13 @@ func (m *Manager) writePIDFile(p *process) {
 	_ = os.WriteFile(m.pidFile(), []byte(line), 0o600)
 }
 
-// stopStale stops a copy an earlier run of Zelverra left running. It acts
-// only if the pid file's address still answers as the pinned version, so
-// it never touches an unrelated program that reused the pid.
+// stopStale stops a copy an earlier run of Zelverra left running. The pid
+// file can be stale or tampered with, so it acts only when all of these
+// hold: the pid is not 1 (on Unix, kill(-1) signals every process the
+// user owns), nor Zelverra itself or its process group; the pid file's
+// address still answers as the pinned version; and the process runs this
+// copy's own program (checked by killStale). An unrelated program that
+// reused the pid is never signalled.
 func (m *Manager) stopStale() {
 	b, err := os.ReadFile(m.pidFile())
 	if err != nil {
@@ -447,7 +451,7 @@ func (m *Manager) stopStale() {
 	defer os.Remove(m.pidFile())
 	pidStr, addr, ok := strings.Cut(strings.TrimSpace(string(b)), " ")
 	pid, err := strconv.Atoi(pidStr)
-	if !ok || err != nil || pid <= 0 {
+	if !ok || err != nil || !staleCandidate(pid) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -455,7 +459,18 @@ func (m *Manager) stopStale() {
 	if v, err := ServerVersion(ctx, addr); err != nil || v != PinnedVersion {
 		return
 	}
-	killStale(pid)
+	stopStaleCopy(pid, m.binary(), m.installDir())
+}
+
+// stopStaleCopy is killStale. Tests replace it to see whether stopStale
+// would signal a pid it must never signal, such as 1.
+var stopStaleCopy = killStale
+
+// staleCandidate reports whether a pid file's pid may name a stale copy:
+// not 0, 1 or a negative pid (each a whole group of processes to kill on
+// Unix), and not Zelverra itself or its process group.
+func staleCandidate(pid int) bool {
+	return pid > 1 && !ownProcess(pid)
 }
 
 // cappedLog writes the program's output to a file of at most capBytes,

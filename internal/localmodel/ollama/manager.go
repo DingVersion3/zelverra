@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,6 +23,9 @@ var (
 	ErrBusy = errors.New("zelverra's private ollama is busy installing or removing")
 	// ErrRunning means the private copy must be stopped first.
 	ErrRunning = errors.New("zelverra's private ollama is running")
+	// ErrUnsafeFolder means a folder of the private copy is a link or a
+	// file, so Install won't write into it.
+	ErrUnsafeFolder = errors.New("zelverra's private ollama folder is not a plain folder")
 )
 
 // DefaultContextLength is the context window, in tokens, the private copy
@@ -319,7 +323,7 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions, progress fun
 		if fromCache && errors.Is(err, ErrHashMismatch) {
 			// The cached copy is damaged: fetch deleted it from the
 			// download folder; drop it from the cache and download.
-			_ = os.Remove(m.cachePath(a))
+			m.dropCached(a)
 			fromCache = false
 			err = m.dl.fetch(ctx, m.baseURL+a.Name, a, part, report)
 		}
@@ -329,8 +333,10 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions, progress fun
 			return fmt.Errorf("download %s: %w", a.Name, err)
 		}
 		if !fromCache {
+			// The cache only saves later downloads: failing to fill it
+			// never fails the install.
 			if err := m.saveCached(a, part); err != nil {
-				return fmt.Errorf("save %s to the download cache: %w", a.Name, err)
+				log.Printf("ollama: not caching %s: %v", a.Name, err)
 			}
 		}
 		done += a.Size
@@ -470,8 +476,18 @@ func removeAll(dir string) error {
 	return err
 }
 
-// makePrivateDir creates dir readable by its owner only.
+// makePrivateDir creates dir readable by its owner only. A dir that is
+// already there must be a real folder: a link (to a folder elsewhere that
+// Install would fill and make private) or a file is refused, before
+// anything is created or changed.
 func makePrivateDir(dir string) error {
+	info, err := os.Lstat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		return fmt.Errorf("%w: %s is not a folder (a link or a file is in its place)", ErrUnsafeFolder, filepath.Base(dir))
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("check %s: %w", filepath.Base(dir), err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Base(dir), diskErr(err))
 	}

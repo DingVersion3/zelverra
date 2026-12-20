@@ -4,6 +4,7 @@ package ollama
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -109,12 +110,39 @@ func (j *job) close() {
 	}
 }
 
-// killStale stops a copy left over from an earlier run.
-func killStale(pid int) {
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+// ownProcess reports whether pid is Zelverra itself.
+func ownProcess(pid int) bool { return pid == os.Getpid() }
+
+// killStale stops pid, a copy left over from an earlier run, but only when
+// it runs bin, the copy's own program. The check and the kill use one
+// handle, so the pid can't change hands in between.
+func killStale(pid int, bin, _ string) {
+	if !staleCandidate(pid) {
+		return
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return
 	}
 	defer windows.CloseHandle(h)
+	if !imageIs(h, bin) {
+		return
+	}
 	_ = windows.TerminateProcess(h, 1)
+}
+
+// imageIs reports whether the process h runs the program bin, comparing
+// the files themselves, not their paths.
+func imageIs(h windows.Handle, bin string) bool {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
+		return false
+	}
+	exe, err := os.Stat(windows.UTF16ToString(buf[:size]))
+	if err != nil {
+		return false
+	}
+	want, err := os.Stat(bin)
+	return err == nil && os.SameFile(exe, want)
 }

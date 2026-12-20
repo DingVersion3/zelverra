@@ -3,9 +3,9 @@
 package ollama
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
-	"time"
 )
 
 // platformProc needs nothing on Unix: the program leads its own process
@@ -27,15 +27,7 @@ func (platformProc) kill(cmd *exec.Cmd) {
 
 func (platformProc) close() {}
 
-// killStale stops a copy left over from an earlier run, and its runners.
-func killStale(pid int) {
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if syscall.Kill(pid, 0) != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+// ownProcess reports whether pid is Zelverra itself or its process group.
+func ownProcess(pid int) bool {
+	return pid == os.Getpid() || pid == syscall.Getpgrp()
 }

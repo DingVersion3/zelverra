@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -984,9 +985,48 @@ func TestLocalModelName(t *testing.T) {
 		"someone/model:q4":        "zelverra/someone-model:q4",
 		"localhost:5000/x/y:tag1": "zelverra/localhost-5000-x-y:tag1",
 	} {
-		if got := localModelName(base); got != want {
-			t.Errorf("localModelName(%q) = %q, want %q", base, got, want)
+		if got, err := localModelName(base); err != nil || got != want {
+			t.Errorf("localModelName(%q) = %q, %v; want %q", base, got, err, want)
 		}
+	}
+	// A name whose copy's name would not be a model name fails instead
+	// of giving one: an empty name or tag, or a copy name past the
+	// 200-character limit.
+	for _, base := range []string{"", "a:", "a/", "library/:x", "a/:b", "a:b:c", "../x", strings.Repeat("a", 192) + ":x", strings.Repeat("a", 194)} {
+		if got, err := localModelName(base); err == nil {
+			t.Errorf("localModelName(%q) = %q, want an error", base, got)
+		}
+	}
+	// Folding can give two names one copy; the catalog's never do.
+	seen := map[string]string{}
+	for _, m := range localmodel.Known() {
+		derived, err := localModelName(m.Name)
+		if err != nil {
+			t.Fatalf("catalog model %s: %v", m.Name, err)
+		}
+		if other, ok := seen[derived]; ok {
+			t.Errorf("catalog models %s and %s share the copy %s", other, m.Name, derived)
+		}
+		seen[derived] = m.Name
+	}
+}
+
+// TestLocalModelViewHugeSizes: a size past math.MaxInt64 reaches the view
+// as math.MaxInt64, never as a negative number.
+func TestLocalModelViewHugeSizes(t *testing.T) {
+	info := gpuComputer
+	info.TotalRAMBytes, info.DiskFreeBytes = 1<<63, math.MaxUint64
+	info.GPUs = []hardware.GPU{{Name: "Example GPU", Kind: hardware.GPUNvidia, MemoryBytes: 1<<63 + 5}}
+	le := newLocalEnv(t, info)
+	v, err := le.s.GetLocalModel(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Hardware.RAMBytes != math.MaxInt64 || v.Hardware.FreeDiskBytes != math.MaxInt64 || v.Hardware.GPUs[0].MemoryBytes != math.MaxInt64 {
+		t.Errorf("hardware = %+v", v.Hardware)
+	}
+	if got := viewBytes(12); got != 12 {
+		t.Errorf("viewBytes(12) = %d", got)
 	}
 }
 
@@ -1382,7 +1422,7 @@ func TestLocalModelEraseHook(t *testing.T) {
 func TestLocalModelPlainErrors(t *testing.T) {
 	for _, err := range []error{
 		ollama.ErrDiskFull, ollama.ErrHashMismatch, ollama.ErrSizeMismatch, ollama.ErrUnsafeArchive,
-		ollama.ErrUnsupportedPlatform, ollama.ErrBusy, errors.New("dial tcp: lookup github.com: no such host"),
+		ollama.ErrUnsupportedPlatform, ollama.ErrBusy, ollama.ErrUnsafeFolder, errors.New("dial tcp: lookup github.com: no such host"),
 	} {
 		msg := installError(fmt.Errorf("download /home/example-person/x: %w", err))
 		if msg == "" || strings.Contains(msg, "/") || strings.Contains(msg, "example-person") {
