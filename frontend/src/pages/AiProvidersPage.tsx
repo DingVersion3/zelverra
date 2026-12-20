@@ -43,6 +43,10 @@ export function AiProvidersPage() {
 
   // Mirrors the current slots so the event handler can compare statuses.
   const slotsRef = useRef<Slot[]>([]);
+  // Coalesce router refreshes from bursts of router:slot events: at most one
+  // fetch in flight, plus one more queued if another event arrives meanwhile.
+  const routerRefreshBusy = useRef(false);
+  const routerRefreshQueued = useRef(false);
 
   const reload = useCallback(async () => {
     try {
@@ -50,6 +54,29 @@ export function AiProvidersPage() {
     } catch {
       toast.error("Couldn't refresh providers.");
     }
+  }, []);
+
+  const refreshRouter = useCallback(() => {
+    const run = async () => {
+      routerRefreshBusy.current = true;
+      try {
+        const next = await RouterService.GetRouter();
+        setView(next);
+      } catch {
+        toast.error("Couldn't refresh providers.");
+      } finally {
+        routerRefreshBusy.current = false;
+        if (routerRefreshQueued.current) {
+          routerRefreshQueued.current = false;
+          void run();
+        }
+      }
+    };
+    if (routerRefreshBusy.current) {
+      routerRefreshQueued.current = true;
+      return;
+    }
+    void run();
   }, []);
 
   const load = useCallback(async () => {
@@ -97,9 +124,10 @@ export function AiProvidersPage() {
           toast.success(`${slot.model} is ready again.`);
         }
       }
+      refreshRouter();
     });
     return off;
-  }, []);
+  }, [refreshRouter]);
 
   const slots = view?.slots ?? [];
 
