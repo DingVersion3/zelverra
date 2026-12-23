@@ -18,7 +18,7 @@ It never applies for you. You stay in control of what gets sent.
 
 Built as a [Boot.dev](https://www.boot.dev) capstone project.
 
-## Quick start
+## Quick Start
 
 You need Go 1.26, Node.js 26 and the [Wails v3](https://v3.wails.io) CLI (`wails3`, v3.1.0). Linux also needs `pkg-config libgtk-4-dev libwebkitgtk-6.0-dev`.
 
