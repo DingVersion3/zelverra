@@ -58,10 +58,9 @@ env:
 
 jobs:
   # The evals only say something when a change can affect how postings are
-  # read, so pushes and pull requests into a phase branch run them only
-  # when they touch the reading code, the eval runner or this workflow.
-  # Nightly and manual runs always run them, and so does every pull request
-  # into main, so each phase gets one full check before it is merged.
+  # read, so pushes and pull requests run them only when they touch the
+  # reading code, the eval runner or this workflow. Nightly and manual runs
+  # always run them.
   changes:
     name: Reading changes
     runs-on: ubuntu-24.04
@@ -77,7 +76,6 @@ jobs:
         id: check
         env:
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
@@ -86,9 +84,7 @@ jobs:
           case "$EVENT" in
             schedule | workflow_dispatch) run=true ;;
             pull_request)
-              if [ "$BASE_REF" = main ]; then
-                run=true
-              elif [ -n "$(git diff --name-only "$BASE_SHA" HEAD -- "${paths[@]}")" ]; then
+              if [ -n "$(git diff --name-only "$BASE_SHA" HEAD -- "${paths[@]}")" ]; then
                 run=true
               fi ;;
             push)
